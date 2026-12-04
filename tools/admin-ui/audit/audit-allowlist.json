@@ -35,6 +35,13 @@
 		"reason": "Dev-only tooling (glob 13.0.7 via jest: @jest/reporters, jest-config and jest-runtime require glob ^13.0.6), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); no glob 13.x fix exists, only 14.0.6, a major that changes pattern and ignore matching (the Dependabot security update failed 2026-12-01 for this reason); owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	},
 	{
+		"id": "GHSA-c6wh-w8c3-cv3g",
+		"package": "glob",
+		"severity": "moderate",
+		"expires": "2027-03-04",
+		"reason": "Dev-only tooling (glob 13.0.7 via jest, 10.5.0 via test-exclude, 7.2.3 via @wordpress/scripts > npm-packlist), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the only fix is glob 14.0.6, a major outside every dependent's range that changes pattern and ignore matching; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
+	},
+	{
 		"id": "GHSA-g3hv-75wg-m249",
 		"package": "minimatch",
 		"severity": "moderate",
@@ -47,5 +54,12 @@
 		"severity": "moderate",
 		"expires": "2027-03-04",
 		"reason": "Dev-only tooling (minimatch 10.2.6 via eslint 10, markdownlint-cli, test-exclude and glob 13; minimatch 9.0.9 via glob 10), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in minimatch 11.0.8+, outside the dependents' ^9/^10 ranges; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
+	},
+	{
+		"id": "GHSA-3924-r96c-gp9w",
+		"package": "minimatch",
+		"severity": "low",
+		"expires": "2027-01-15",
+		"reason": "Dev-only tooling (minimatch 11.0.9 via typescript-eslint and lighthouse > @sentry/node > glob 14), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 11.0.10 was published 2026-11-30 and is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
 	}
 ]
