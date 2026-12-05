@@ -37,9 +37,16 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_DONE = 'Hardening program (repository-executable fix loop) — **DONE / VERIFIED**';
     /** The hardening program evidence record. */
     private const HARDENING_EVIDENCE = 'docs/project/evidence/HARDENING-PROGRAM-2026-10-23.md';
-    /** Deterministic package at the batches 5 and 6 head with the WordPress 6.9.11 / 7.0.8 / 7.1.4 certification (built twice, byte-identical). */
+    /** Deterministic package at the batches 5 and 6 head with the WordPress 6.9.11 / 7.0.8 / 7.1.4 certification (built twice, byte-identical); the hardening program's record, historical since the 2026-12 maintenance. */
     private const HARDENING_PACKAGE_FILES = 233;
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
+    /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
+    private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
+    /** The current development package: the 2026-12 maintenance (dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 and WooCommerce 11.3), built twice, byte-identical. */
+    private const CURRENT_PACKAGE_FILES = 233;
+    private const CURRENT_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
+    /** The last commit of the 2026-12 maintenance that changes distributable bytes. */
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the WordPress 6.9.12/7.0.9/7.1.5 and WooCommerce 11.2/11.3 certification change of the 2026-12 maintenance PR (header `WC tested up to: 11.3`)';
     /** The batches 5 and 6 package before the WordPress point-release certification moved the admin-schemes provenance. */
     private const PRE_WP_POINT_RELEASE_PACKAGE_SHA256 = '1b7a5aca04ee09a79fae816cf2d18e34177c55f63a851bb95f0a113d9e91812f';
     /** The batch 4 package (#226); historical once batches 5 and 6 changed distributable bytes. */
@@ -299,7 +306,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('Current state (authoritative)', $road);
         $start = self::read_repository_file('docs/project/START-HERE.md');
         self::assertStringContainsString('external-certification-release-readiness', $start);
-        self::assertStringContainsString('**Last reconciled:** 2026-10-23', $status_hdr);
+        self::assertStringContainsString('**Last reconciled:** 2026-12-05', $status_hdr);
         self::assertStringContainsString('Plan: `docs/superpowers/plans/2026-09-26-external-certification-release-readiness.md`', $handoff);
         self::assertStringContainsString('Next release dependency: **fresh owner acceptance of a package containing PR #138**', $handoff);
         // Owner decision 2026-10-08: the account probe is an accepted resolution path, so every
@@ -878,9 +885,10 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // The package record sits next to the historical ones; the SP1 record stays.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            'Hardening program (batches 5 and 6): **' . self::HARDENING_PACKAGE_FILES . ' files**, SHA-256 `' . self::HARDENING_PACKAGE_SHA256 . '`',
+            'Historical hardening batches 5 and 6 package (#228, superseded by the 2026-12 maintenance): **' . self::HARDENING_PACKAGE_FILES . ' files**, SHA-256 `' . self::HARDENING_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringNotContainsString('Hardening program (batches 5 and 6): **', $release);
         self::assertStringContainsString(
             'Historical hardening batch 4 package (#226, superseded by batches 5 and 6): **233 files**, SHA-256 `' . self::BATCH_4_PACKAGE_SHA256 . '`',
             $release
@@ -927,6 +935,87 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    hardening_tooling_backlog: none', $contract);
         self::assertStringContainsString('    hardening_parked: none', $contract);
         self::assertStringNotContainsString('a2_02_https_only_live_redirect_waits_on_provider_question_12', $contract);
+    }
+
+    public function test_the_2026_12_maintenance_package_and_reconciled_living_records(): void {
+        $living = array('docs/project/START-HERE.md', 'docs/project/PROJECT-STATUS.md', 'docs/project/NEW-CHAT-HANDOFF.md', 'docs/project/OWNER-HANDOFF.md');
+        foreach ($living as $path) {
+            $content = self::read_repository_file($path);
+            // The current package is the maintenance build; batches 5 and 6 merged through #228.
+            self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $content, $path);
+            self::assertStringContainsString('#228', $content, $path);
+            self::assertStringContainsString(substr(self::BATCH_5_6_MERGED_MAIN, 0, 7), $content, $path);
+            self::assertStringContainsString('WordPress 6.9.12, 7.0.9 and 7.1.5', $content, $path);
+            self::assertStringContainsString('WooCommerce 11.3', $content, $path);
+            self::assertStringNotContainsString('one PR, open', $content, $path);
+            // The owner confirmed on 2026-10-27 that staging email is blocked on purpose, so the action is gone.
+            self::assertStringNotContainsString('confirm whether staging email', strtolower($content), $path);
+            self::assertStringContainsString('Current executable gate: **Revamp information architecture and branding from the owner (Sub-project 2+) — NEXT (owner input)**', $content, $path);
+        }
+        self::assertStringContainsString('we blocked everything so no one gets emails by mistake', self::read_repository_file('docs/project/PROJECT-STATUS.md'));
+
+        // The remaining owner-side items appear in every owner list.
+        foreach (array('docs/project/START-HERE.md', 'docs/project/PROJECT-STATUS.md', 'docs/project/OWNER-HANDOFF.md') as $path) {
+            $content = self::read_repository_file($path);
+            foreach (array(
+                'native Arabic review',
+                'UPayments support questions',
+                'UPayments support questions (reduced and reworded 2026-10-28)',
+                'LiteSpeed/Cloudflare purge',
+                'save-card, selected-card and subscription checkout',
+            ) as $item) {
+                self::assertStringContainsString($item, $content, $path . ' owner list missing: ' . $item);
+            }
+            self::assertStringNotContainsString('14 UPayments support questions', $content, $path);
+        }
+
+        // The release owner action queue names the current main package; #138's package stays history.
+        $start = self::read_repository_file('docs/project/START-HERE.md');
+        self::assertStringContainsString('### Release owner action queue (reconciled 2026-12-05)', $start);
+        self::assertStringNotContainsString('### Release owner action queue (reconciled 2026-10-13)', $start);
+        self::assertStringContainsString('961aa4727d030d317ec892e8d3ee47e10b209bbabfc53a8fbba8ee6ece8f3133', $start);
+        self::assertStringNotContainsString('with PR #138 the candidate package is', $start);
+
+        // Package record.
+        $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
+        self::assertStringContainsString(
+            '**Revamp development package (NOT owner accepted):** Maintenance 2026-12: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change that changes distributable bytes:** ' . self::CURRENT_PACKAGE_LAST_BYTE_CHANGE, $release);
+        // Branch commit SHAs are rewritten by the squash merge, so the record names changes, not branch SHAs.
+        foreach (array('d40a9e9', '7678984', '7876f64', '31f0ca6') as $branch_sha) {
+            self::assertStringNotContainsString($branch_sha, $release);
+        }
+        // Migration cells follow the release-artifact latest and floor pins.
+        self::assertStringContainsString('WordPress 7.1.5 / WooCommerce 11.3.1 / PHP 8.3', $release);
+        self::assertStringContainsString('WordPress 6.9.12 / WooCommerce 10.8.1 / PHP 8.3', $release);
+        self::assertStringNotContainsString('WordPress 7.1 / WooCommerce 11.1.0 / PHP 8.3', $release);
+        self::assertStringContainsString('2027-03-04', $release);
+        self::assertStringNotContainsString('expiring 2026-11-15', $release);
+        self::assertStringContainsString('`@wordpress/scripts` 37.0.0', $release);
+        self::assertStringContainsString('PHPStan 2.3.4', $release);
+
+        $contract = self::read_repository_file('.ai-architect/architecture-contract.yaml');
+        self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
+        self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    hardening_batch_5_6_merged_main: ' . self::BATCH_5_6_MERGED_MAIN, $contract);
+        self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, self::read_repository_file('.ai-architect/implementation-plan.md'));
+        $agents = self::read_repository_file('AGENTS.md');
+        self::assertStringContainsString('Maintenance 2026-12', $agents);
+        self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $agents);
+        $project_context = self::read_repository_file('.ai-architect/project-context.md');
+        self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $project_context);
+        self::assertStringContainsString('Current state (2026-12-05)', $project_context);
+        self::assertStringNotContainsString('Current state (2026-10-23)', $project_context);
+
+        // WPML/WCML: bounded owner-run evidence on one store, not CI certification.
+        $compatibility = self::read_repository_file('docs/COMPATIBILITY.md');
+        self::assertStringNotContainsString('which is in progress and not yet evidence', $compatibility);
+        self::assertStringContainsString('TAKEOVER-REHEARSAL-2026-10-18.md', $compatibility);
+        self::assertStringContainsString('OWNER-STAGING-VERIFICATION-HARDENED-2026-10-24.md', $compatibility);
+        self::assertStringContainsString('not CI certification', $compatibility);
     }
 
     public function test_the_threat_model_census_names_every_current_entry_point(): void {

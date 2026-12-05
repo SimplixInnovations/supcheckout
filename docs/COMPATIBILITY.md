@@ -92,7 +92,7 @@ SUPCheckout no longer defines the constants `UP_PLUGIN_URL`, `UP_PLUGIN_PATH` an
 - an in-place update from the last pre-0b SUPCheckout package, including H12 saved-card provenance;
 - 10,000 orders (3.1.1, legacy storage) with no batch over 50 orders.
 
-The matrix sends no provider traffic. Other official plugin versions are not exercised. WCML and FunnelKit gateway settings are **report-only**: the matrix seeds WCML's option shapes and asserts that Preflight reports them and that they stay byte-for-byte unchanged. Real WPML/WCML is never installed in CI and stays **External/manual**. It is covered by the owner's staging rehearsal, which is in progress and not yet evidence.
+The matrix sends no provider traffic. Other official plugin versions are not exercised. WCML and FunnelKit gateway settings are **report-only**: the matrix seeds WCML's option shapes and asserts that Preflight reports them and that they stay byte-for-byte unchanged. Real WPML/WCML is never installed in CI and stays **External/manual**. Owner-run evidence on one store: the owner's takeover rehearsal passed on 2026-10-18 on the My Organic World staging copy, which runs real WPML/WCML (`docs/project/evidence/TAKEOVER-REHEARSAL-2026-10-18.md`), and the 2026-10-24 owner staging verification passed English and Arabic checkout in KWD, AED and OMR (`docs/project/evidence/OWNER-STAGING-VERIFICATION-HARDENED-2026-10-24.md`). That is owner-run evidence on one store, not CI certification, so WPML/WCML/multilingual/multicurrency stays External/manual in the capability matrix.
 
 ### Onboarding API boundary (Sub-project 0c)
 
