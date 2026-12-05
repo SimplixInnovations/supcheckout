@@ -13,9 +13,9 @@ TOOL = ROOT / "scripts" / "check-release-upstream-currentness.py"
 
 FAILS = []
 
-# The certified pins (re-certified 2026-10-29). Every pin below must equal these.
-CERTIFIED_WP = "6.9.11,7.0.8,7.1.4"
-CERTIFIED_WC = "10.8.1,11.0.1,11.1.2"
+# The certified pins (re-certified 2026-12-05). Every pin below must equal these.
+CERTIFIED_WP = "6.9.12,7.0.9,7.1.5"
+CERTIFIED_WC = "10.8.1,11.1.2,11.2.2,11.3.1"
 
 
 def check(cond: bool, label: str) -> None:
@@ -50,11 +50,9 @@ def run(wp_payload, wc_payload, wp_cert=CERTIFIED_WP, wc_cert=CERTIFIED_WC):
 
 
 WP_BASE = {"offers": [{"version": v} for v in CERTIFIED_WP.split(",")]}
-WC_BASE = [
-    {"tag_name": "10.8.1"},
+WC_BASE = [{"tag_name": v} for v in CERTIFIED_WC.split(",")] + [
     {"tag_name": "11.0.1"},
-    {"tag_name": "11.1.2"},
-    {"tag_name": "11.2.0-beta.1"},
+    {"tag_name": "11.4.0-beta.1"},
 ]
 
 
@@ -67,9 +65,12 @@ def check_pins_in_sync() -> None:
     check(f'CERTIFIED_WC="{CERTIFIED_WC}"' in shell, "shell pin check certifies the same WC releases")
     tool = TOOL.read_text(encoding="utf-8")
     check(f"--wp-certified {CERTIFIED_WP} \\" in tool, "tool usage names the certified WP releases")
+    check(f"--wc-certified {CERTIFIED_WC} \\" in tool, "tool usage names the certified WC releases")
     matrix = (ROOT / ".github" / "workflows" / "compatibility-certification.yml").read_text(encoding="utf-8")
     for version in CERTIFIED_WP.split(","):
         check(f"wordpress: '{version}'" in matrix, f"compatibility matrix runs certified WP {version}")
+    for version in CERTIFIED_WC.split(","):
+        check(f"woocommerce: '{version}'" in matrix, f"compatibility matrix runs certified WC {version}")
 
 
 def main() -> int:
@@ -78,36 +79,30 @@ def main() -> int:
     rc, out = run(WP_BASE, WC_BASE)
     check(rc == 0 and "CURRENT" in out, "exact match → PASS")
 
-    wp_new = {"offers": [{"version": "6.9.11"}, {"version": "7.0.8"}, {"version": "7.1.5"}]}
+    wp_new = {"offers": [{"version": "6.9.12"}, {"version": "7.0.9"}, {"version": "7.1.6"}]}
     rc, out = run(wp_new, WC_BASE)
-    check(rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "7.1.5" in out, "new WP patch → STALE")
+    check(rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "7.1.6" in out, "new WP patch → STALE")
 
-    wc_new = WC_BASE + [{"tag_name": "11.1.3"}]
+    wc_new = WC_BASE + [{"tag_name": "11.3.2"}]
     rc, out = run(WP_BASE, wc_new)
-    check(rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "11.1.3" in out, "new WC patch → STALE")
+    check(rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "11.3.2" in out, "new WC patch → STALE")
+
+    wc_new_floor = WC_BASE + [{"tag_name": "10.8.2"}]
+    rc, out = run(WP_BASE, wc_new_floor)
+    check(rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "10.8.2" in out, "new WC floor patch → STALE")
 
     # GitHub prerelease=true with stable-looking tag MUST be ignored.
-    wc_meta_prerelease = [
-        {"tag_name": "11.1.3", "prerelease": True},
-        {"tag_name": "11.1.2"},
-        {"tag_name": "10.8.1"},
-        {"tag_name": "11.0.1"},
-    ]
+    wc_meta_prerelease = [{"tag_name": "11.3.2", "prerelease": True}] + WC_BASE
     rc, out = run(WP_BASE, wc_meta_prerelease)
     check(rc == 0 and "CURRENT" in out, "prerelease:true with stable-looking tag ignored → CURRENT")
 
-    wc_meta_draft = [
-        {"tag_name": "11.1.4", "draft": True},
-        {"tag_name": "11.1.2"},
-        {"tag_name": "10.8.1"},
-        {"tag_name": "11.0.1"},
-    ]
+    wc_meta_draft = [{"tag_name": "11.3.3", "draft": True}] + WC_BASE
     rc, out = run(WP_BASE, wc_meta_draft)
     check(rc == 0 and "CURRENT" in out, "draft:true with stable-looking tag ignored → CURRENT")
 
-    wc_prerelease_only = [{"tag_name": "11.2.0-beta.1"}, {"tag_name": "11.2.0-rc.1"}]
-    # Certified claims 11.2.0 stable but upstream only has prereleases → must not PASS.
-    rc, out = run(WP_BASE, wc_prerelease_only, wc_cert="10.8.1,11.0.1,11.2.0")
+    wc_prerelease_only = [{"tag_name": "11.4.0-beta.1"}, {"tag_name": "11.4.0-rc.1"}]
+    # Certified claims 11.4.0 stable but upstream only has prereleases → must not PASS.
+    rc, out = run(WP_BASE, wc_prerelease_only, wc_cert="10.8.1,11.1.2,11.4.0")
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "prerelease ignored / missing stable → UNKNOWN never PASS")
 
     rc, out = run("not-json", WC_BASE)

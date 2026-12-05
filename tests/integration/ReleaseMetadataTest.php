@@ -21,7 +21,7 @@ supcheckout_cert_assert('6.9' === $headers['requires_wp'], 'WordPress minimum su
 supcheckout_cert_assert('7.1' === $headers['tested_wp'], 'WordPress tested series is matrix-proven 7.1');
 supcheckout_cert_assert('7.4' === $headers['requires_php'], 'PHP runtime floor is matrix-proven 7.4');
 supcheckout_cert_assert('10.8' === $headers['requires_wc'], 'WooCommerce minimum support series is matrix-proven 10.8');
-supcheckout_cert_assert('11.1' === $headers['tested_wc'], 'WooCommerce tested series is matrix-proven 11.1');
+supcheckout_cert_assert('11.3' === $headers['tested_wc'], 'WooCommerce tested series is matrix-proven 11.3');
 
 supcheckout_cert_assert(did_action('woocommerce_init') > 0, 'WooCommerce initialized before feature compatibility inspection');
 

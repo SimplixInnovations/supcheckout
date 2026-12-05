@@ -6,6 +6,7 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+- Certified WordPress 6.9.12, 7.0.9 and 7.1.5 and WooCommerce 11.2 and 11.3 (`WC tested up to: 11.3`); dependency and audit maintenance.
 - Certified WordPress 6.9.11, 7.0.8 and 7.1.4.
 
 ### Hardening batch 6: PHPStan with the real WordPress and WooCommerce stubs (A6-06)
