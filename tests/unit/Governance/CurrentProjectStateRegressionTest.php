@@ -655,7 +655,6 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             'js-yaml',
             'smol-toml',
             'katex',
-            'sockjs',
             'react-dom-19',
             '90 days',
             'audit:lock-age',
@@ -666,6 +665,13 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         ) as $rule) {
             self::assertStringContainsString($rule, $release, 'RELEASE-ENGINEERING.md missing: ' . $rule);
         }
+        // The override table names the live overrides only: serialize-javascript is at 7.1.4, and the sockjs override
+        // died with webpack-dev-server 6 (no sockjs in the tree), so it is gone from package.json and the table.
+        self::assertStringContainsString('| `serialize-javascript` → 7.1.4 |', $release);
+        self::assertStringNotContainsString('| `sockjs`', $release);
+        $package_json = self::read_repository_file('package.json');
+        self::assertStringContainsString('"serialize-javascript": "7.1.4"', $package_json);
+        self::assertStringNotContainsString('"sockjs"', $package_json);
         $contributing = self::read_repository_file('CONTRIBUTING.md');
         foreach (array('npm_config_script_shell', 'Git Bash', 'NODE_ENV', 'BROWSERSLIST', 'Never hand-merge') as $rule) {
             self::assertStringContainsString($rule, $contributing, 'CONTRIBUTING.md missing: ' . $rule);
