@@ -1518,7 +1518,6 @@ class CustomerTokenIdentity {
 
         // Completeness: genuinely scanned all expected orders.
         // Safety cap does NOT mean scan was complete — only expected_total <= cap AND scanned >= expected_total.
-        // @phpstan-ignore notIdentical.alwaysTrue (fail-closed guard: keeps the scan incomplete if the loop ever runs zero times)
         $is_complete = ($expected_total !== null)
             && ($expected_total <= self::HISTORY_MAX_ORDERS)
             && ($scanned_unique_count >= $expected_total);
@@ -1728,7 +1727,6 @@ class CustomerTokenIdentity {
         }
 
         // Bootstrap completion: scan must be complete (not just the cap).
-        // @phpstan-ignore notIdentical.alwaysTrue (fail-closed guard: keeps the scan incomplete if the loop ever runs zero times)
         $is_complete = ($expected_total !== null)
             && ($expected_total <= self::HISTORY_MAX_ORDERS)
             && ($scanned_unique_count >= $expected_total);

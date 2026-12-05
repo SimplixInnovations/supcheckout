@@ -73,8 +73,8 @@ jobs:
           WP_CLI_BIN: /tmp/wp-cli.phar
         run: >-
           bash scripts/install-wp-test-environment.sh
-          "7.1.4"
-          "11.1.2"
+          "7.1.5"
+          "11.3.1"
           "$RUNNER_TEMP/wordpress"
 
       - name: Activate SUPCheckout and select authoritative order store
@@ -152,8 +152,8 @@ jobs:
           WP_CLI_BIN: /tmp/wp-cli.phar
         run: >-
           bash scripts/install-wp-test-environment.sh
-          "7.1.4"
-          "11.1.2"
+          "7.1.5"
+          "11.3.1"
           "$RUNNER_TEMP/wordpress"
 
       - name: Activate SUPCheckout
@@ -243,8 +243,8 @@ jobs:
           WP_CLI_BIN: /tmp/wp-cli.phar
         run: >-
           bash scripts/install-wp-test-environment.sh
-          "7.1.4"
-          "11.1.2"
+          "7.1.5"
+          "11.3.1"
           "$RUNNER_TEMP/wordpress"
 
       - name: Activate SUPCheckout
@@ -368,8 +368,8 @@ jobs:
           WP_CLI_BIN: /tmp/wp-cli.phar
         run: >-
           bash scripts/install-wp-test-environment.sh
-          "7.1.4"
-          "11.1.2"
+          "7.1.5"
+          "11.3.1"
           "$RUNNER_TEMP/wordpress"
 
       - name: Activate SUPCheckout and HPOS
@@ -469,8 +469,8 @@ jobs:
           WP_CLI_BIN: /tmp/wp-cli.phar
         run: >-
           bash scripts/install-wp-test-environment.sh
-          "7.1.4"
-          "11.1.2"
+          "7.1.5"
+          "11.3.1"
           "$RUNNER_TEMP/wordpress"
 
       - name: Activate SUPCheckout
@@ -532,8 +532,8 @@ jobs:
           WP_CLI_BIN: /tmp/wp-cli.phar
         run: >-
           bash scripts/install-wp-test-environment.sh
-          "7.1.4"
-          "11.1.2"
+          "7.1.5"
+          "11.3.1"
           "$RUNNER_TEMP/wordpress"
 
       - name: Activate SUPCheckout

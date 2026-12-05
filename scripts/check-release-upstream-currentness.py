@@ -7,8 +7,8 @@ established (network/malformed). Never used in ordinary PR CI.
 
 Usage:
   python3 scripts/check-release-upstream-currentness.py \
-    --wp-certified 6.9.11,7.0.8,7.1.4 \
-    --wc-certified 10.8.1,11.0.1,11.1.2 \
+    --wp-certified 6.9.12,7.0.9,7.1.5 \
+    --wc-certified 10.8.1,11.1.2,11.2.2,11.3.1 \
     [--offline-wp-file fixtures.json] [--offline-wc-file fixtures.json]
 
 Exit 0 CURRENT / 2 STALE_UPSTREAM_CERTIFICATION / 3 UNKNOWN_UPSTREAM / 64 usage

@@ -7,8 +7,8 @@
 #
 # Usage:
 #   scripts/check-release-upstream-currentness.sh \
-#     --wp 6.9.11,7.0.8,7.1.4 \
-#     --wc 10.8.1,11.0.1,11.1.2
+#     --wp 6.9.12,7.0.9,7.1.5 \
+#     --wc 10.8.1,11.1.2,11.2.2,11.3.1
 #
 # Exit 0: pins match expected current list.
 # Exit 2: STALE_UPSTREAM_CERTIFICATION (mismatch).
@@ -33,8 +33,8 @@ done
 
 # Pins as certified in the current release-readiness matrix.
 # Keep in sync with .github/workflows/compatibility-certification.yml.
-CERTIFIED_WP="6.9.11,7.0.8,7.1.4"
-CERTIFIED_WC="10.8.1,11.0.1,11.1.2"
+CERTIFIED_WP="6.9.12,7.0.9,7.1.5"
+CERTIFIED_WC="10.8.1,11.1.2,11.2.2,11.3.1"
 
 fail=0
 if [[ "$CERTIFIED_WP" != "$EXPECTED_WP" ]]; then

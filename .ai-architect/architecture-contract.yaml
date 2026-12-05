@@ -268,6 +268,15 @@ tranches:
     hardening_batch_3_package_sha256_owner_staging_verified: f86744833a196a6eef7bcff5f79bd179face94dd0ad42b7f90bb5c6d091502d8
     hardening_package_owner_accepted: false
     hardening_parked: none
+    hardening_batch_5_6_pr: 228
+    hardening_batch_5_6_merged_main: 9837386e627fbbc32785525695e9d4e04e886840
+    maintenance_2026_12_branch: maintenance/2026-12
+    maintenance_2026_12_certified_wordpress: 6.9.12, 7.0.9, 7.1.5
+    maintenance_2026_12_certified_woocommerce: 10.8.1, 11.1.2, 11.2.2, 11.3.1
+    maintenance_2026_12_wc_tested_up_to: '11.3'
+    current_package_files: 233
+    current_package_sha256: 0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549
+    current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package
     owner_staging_verification_hardened: done_owner_verified

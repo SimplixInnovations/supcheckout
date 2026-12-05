@@ -21,7 +21,7 @@ jobs:
           ref: ${{ env.EVIDENCE_SOURCE_SHA }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Require exact-head checkout
@@ -34,8 +34,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/check-release-upstream-currentness.py \
-            --wp-certified 6.9.11,7.0.8,7.1.4 \
-            --wc-certified 10.8.1,11.0.1,11.1.2 \
+            --wp-certified 6.9.12,7.0.9,7.1.5 \
+            --wc-certified 10.8.1,11.1.2,11.2.2,11.3.1 \
             | tee upstream-currentness.txt
       - name: Upload evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,58 +1,65 @@
 [
 	{
-		"id": "GHSA-27r3-jxmh-p828",
-		"package": "body-parser",
+		"id": "GHSA-ghv9-86vm-4v8m",
+		"package": "cross-spawn",
+		"severity": "critical",
+		"expires": "2027-01-15",
+		"reason": "Dev-only tooling (cross-spawn 7.0.6 via @wordpress/scripts, eslint, webpack-cli and jest), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 7.1.x releases were published 2026-11-28/29 and are younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+	},
+	{
+		"id": "GHSA-m6qr-m48x-3xhh",
+		"package": "cross-spawn",
 		"severity": "high",
-		"expires": "2026-11-15",
-		"reason": "Dev-only tooling, not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed release is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+		"expires": "2027-01-15",
+		"reason": "Dev-only tooling (cross-spawn 7.0.6 via @wordpress/scripts, eslint, webpack-cli and jest), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 7.1.x releases were published 2026-11-28/29 and are younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
 	},
 	{
-		"id": "GHSA-mrhx-c7xc-m3w5",
-		"package": "zod",
+		"id": "GHSA-w3gc-668g-rf8f",
+		"package": "cross-spawn",
 		"severity": "high",
-		"expires": "2026-11-15",
-		"reason": "Dev-only tooling, not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed release is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+		"expires": "2027-01-15",
+		"reason": "Dev-only tooling (cross-spawn 7.0.6 via @wordpress/scripts, eslint, webpack-cli and jest), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 7.1.x releases were published 2026-11-28/29 and are younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
 	},
 	{
-		"id": "GHSA-w74x-v6f9-j3xg",
-		"package": "fast-uri",
+		"id": "GHSA-3g3m-2fjr-6pw4",
+		"package": "glob",
 		"severity": "moderate",
-		"expires": "2026-11-15",
-		"reason": "Dev-only tooling, not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed release is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+		"expires": "2027-03-04",
+		"reason": "Dev-only tooling (glob 10.5.0 via jest's babel-plugin-istanbul > test-exclude, which requires glob ^10.4.1), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in glob 13.0.7, outside the dependent's range (jest's own glob is already on 13.0.7); owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	},
 	{
-		"id": "GHSA-wjr9-j795-jxcr",
-		"package": "fast-uri",
+		"id": "GHSA-qxr8-q827-836c",
+		"package": "glob",
 		"severity": "moderate",
-		"expires": "2026-11-15",
-		"reason": "Dev-only tooling, not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed release is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+		"expires": "2027-03-04",
+		"reason": "Dev-only tooling (glob 13.0.7 via jest: @jest/reporters, jest-config and jest-runtime require glob ^13.0.6), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); no glob 13.x fix exists; the only fix, 14.0.6, is outside jest's ^13.0.6 range (the Dependabot security update failed 2026-12-01 for this reason); owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	},
 	{
-		"id": "GHSA-xhq7-xmqj-769h",
-		"package": "fast-uri",
-		"severity": "low",
-		"expires": "2026-11-15",
-		"reason": "Dev-only tooling, not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed release is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+		"id": "GHSA-c6wh-w8c3-cv3g",
+		"package": "glob",
+		"severity": "moderate",
+		"expires": "2027-03-04",
+		"reason": "Dev-only tooling (glob 13.0.7 via jest, 10.5.0 via test-exclude, 7.2.3 via @wordpress/scripts > npm-packlist), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the only fix is glob 14.0.6, a major outside every dependent's range that changes pattern and ignore matching; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	},
 	{
-		"id": "GHSA-333x-w4r6-6crp",
-		"package": "fast-uri",
-		"severity": "low",
-		"expires": "2026-11-15",
-		"reason": "Dev-only tooling, not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed release is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+		"id": "GHSA-g3hv-75wg-m249",
+		"package": "minimatch",
+		"severity": "moderate",
+		"expires": "2027-03-04",
+		"reason": "Dev-only tooling (minimatch 10.2.6 via eslint 10, markdownlint-cli, test-exclude and glob 13; minimatch 9.0.9 via glob 10), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in minimatch 11.0.1+, outside the dependents' ^9/^10 ranges; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	},
 	{
-		"id": "GHSA-m5mm-p8h7-m29v",
-		"package": "serialize-javascript",
-		"severity": "low",
-		"expires": "2026-11-15",
-		"reason": "Dev-only tooling, not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed release is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+		"id": "GHSA-c859-jr93-m5j4",
+		"package": "minimatch",
+		"severity": "moderate",
+		"expires": "2027-03-04",
+		"reason": "Dev-only tooling (minimatch 10.2.6 via eslint 10, markdownlint-cli, test-exclude and glob 13; minimatch 9.0.9 via glob 10), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in minimatch 11.0.8+, outside the dependents' ^9/^10 ranges; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	},
 	{
-		"id": "GHSA-gcqx-w48m-w2h4",
-		"package": "deepmerge",
+		"id": "GHSA-3924-r96c-gp9w",
+		"package": "minimatch",
 		"severity": "low",
-		"expires": "2026-11-15",
-		"reason": "Dev-only tooling (@svgr/plugin-svgo via @wordpress/scripts, and jest-config), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); no fixed deepmerge release exists (affected <= 4.3.1, the latest); owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
+		"expires": "2027-01-15",
+		"reason": "Dev-only tooling (minimatch 11.0.9 via typescript-eslint and lighthouse > @sentry/node > glob 14), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 11.0.10 was published 2026-11-30 and is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
 	}
 ]

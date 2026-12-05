@@ -1345,7 +1345,7 @@ msgid "Ctrl"
 msgstr ""
 
 #: assets/admin/build/app.js:1
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "Search commands"
 msgstr "البحث في الأوامر"
 
@@ -1382,23 +1382,23 @@ msgstr "لا يوجد ما يمكن إدارته هنا بعد"
 msgid "The SUPCheckout dashboard arrives in a later update. Until then, manage UPayments in the WooCommerce payment settings."
 msgstr "ستتوفر لوحة تحكم SUPCheckout في تحديث لاحق. حتى ذلك الحين، أدِر UPayments من إعدادات الدفع في WooCommerce."
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "Commands"
 msgstr "الأوامر"
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "Type a command or search…"
 msgstr "اكتب أمرًا أو ابحث…"
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "No commands yet"
 msgstr "لا توجد أوامر بعد"
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "No matching commands"
 msgstr "لا توجد أوامر مطابقة"
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "Use the arrow keys to choose a command, then press Enter."
 msgstr "استخدم مفاتيح الأسهم لاختيار أمر، ثم اضغط Enter."
 
