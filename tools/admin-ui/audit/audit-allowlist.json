@@ -32,7 +32,7 @@
 		"package": "glob",
 		"severity": "moderate",
 		"expires": "2027-03-04",
-		"reason": "Dev-only tooling (glob 13.0.7 via jest: @jest/reporters, jest-config and jest-runtime require glob ^13.0.6), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); no glob 13.x fix exists, only 14.0.6, a major that changes pattern and ignore matching (the Dependabot security update failed 2026-12-01 for this reason); owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
+		"reason": "Dev-only tooling (glob 13.0.7 via jest: @jest/reporters, jest-config and jest-runtime require glob ^13.0.6), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); no glob 13.x fix exists; the only fix, 14.0.6, is outside jest's ^13.0.6 range (the Dependabot security update failed 2026-12-01 for this reason); owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	},
 	{
 		"id": "GHSA-c6wh-w8c3-cv3g",

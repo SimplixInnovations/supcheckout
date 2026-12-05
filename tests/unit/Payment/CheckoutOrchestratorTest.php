@@ -1009,7 +1009,7 @@ final class CheckoutOrchestratorTest extends TestCase {
         self::assertSame('failure', $result['result']);
         self::assertSame(array(), $gateway->savedCardRequests, 'no saved-card Retrieve request');
         self::assertSame(array(), $provider_routes, 'no Charge or other provider request');
-        foreach (array('_upay_credit_card_token', '_upay_customer_unique_token', '_upay_customer_token_scope_v1', '_upay_customer_token_generation_v1') as $key) {
+        foreach (array('_upay_credit_card_token', '_upay_customer_unique_token', '_upay_customer_token_kind_v1', '_upay_customer_token_scope_v1', '_upay_customer_token_generation_v1') as $key) {
             self::assertSame('', $order->get_meta($key), 'no Section H snapshot is written: ' . $key);
         }
     }
@@ -1018,6 +1018,9 @@ final class CheckoutOrchestratorTest extends TestCase {
         [$result, $provider_routes, $order, $gateway] = $this->process_selected_card_checkout();
 
         $this->assert_selected_card_failed_before_persistence($result, $provider_routes, $order, $gateway);
+        // Section J ran (the card source was recorded), so the generic notice below
+        // comes from the selected-card identity gate, not an earlier shared gate.
+        self::assertSame('cc', $order->get_meta('UPayments_Checkout_Selected'));
         self::assertSame(
             array(array('Payment request could not be completed. Please try again.', 'error')),
             $GLOBALS['supcheckout_test_subscription_presentation']['notices']
