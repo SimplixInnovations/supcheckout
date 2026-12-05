@@ -1428,13 +1428,12 @@ class CheckoutOrchestrator {
                     return array('result' => 'failure', 'redirect' => wc_get_checkout_url());
                 }
 
-                $verify_keys = array();
-                if (!$is_ordinary_payment) {
-                    $verify_keys['_upay_customer_unique_token'] = $canonical_token;
-                    $verify_keys['_upay_customer_token_kind_v1'] = $token_kind;
-                    $verify_keys['_upay_customer_token_scope_v1'] = $token_scope;
-                    $verify_keys['_upay_customer_token_generation_v1'] = $token_generation;
-                }
+                $verify_keys = array(
+                    '_upay_customer_unique_token' => $canonical_token,
+                    '_upay_customer_token_kind_v1' => $token_kind,
+                    '_upay_customer_token_scope_v1' => $token_scope,
+                    '_upay_customer_token_generation_v1' => $token_generation,
+                );
                 if ($has_selected_card) {
                     $verify_keys['_upay_credit_card_token'] = $credit_card_token;
                 }

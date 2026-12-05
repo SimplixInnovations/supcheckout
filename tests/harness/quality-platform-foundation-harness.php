@@ -55,7 +55,7 @@ $required_dev = array(
     // A6-06 (hardening batch 6): official stubs, pinned to the WP 6.9 / WC 10.8 floors.
     'php-stubs/woocommerce-stubs' => '10.8.1',
     'php-stubs/wordpress-stubs' => '6.9.4',
-    'phpstan/phpstan' => '^2.2.13',
+    'phpstan/phpstan' => '^2.3.4',
     'phpunit/phpunit' => '^13.4.5',
     'squizlabs/php_codesniffer' => '^3.13.6',
     'wp-coding-standards/wpcs' => '^3.4.1',

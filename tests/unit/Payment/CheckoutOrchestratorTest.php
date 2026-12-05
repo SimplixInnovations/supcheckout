@@ -57,6 +57,14 @@ final class CheckoutOrchestratorGateway {
     public function log($message, $level = 'info') {
         $this->logs[] = array($level, $message);
     }
+
+    /** @var string[] Customer tokens passed to the saved-card Retrieve seam. */
+    public $savedCardRequests = array();
+
+    public function getSavedCards($customer_token) {
+        $this->savedCardRequests[] = (string) $customer_token;
+        return array('result' => 'failure');
+    }
 }
 
 #[RunTestsInSeparateProcesses]
@@ -953,5 +961,85 @@ final class CheckoutOrchestratorTest extends TestCase {
 
         self::assertSame('failure', $result['result']);
         self::assertSame(array(), $provider_requests);
+    }
+
+    /**
+     * Drives a logged-in Classic white-label selected-card checkout (card source,
+     * save-card enabled) through Phase A to the selected-card token gate.
+     *
+     * Characterizes the invariant that Section M persistence verification relies
+     * on: the selected-card branch either fails closed or binds a canonical token
+     * with a non-null scope, so a selected card never reaches Section M as an
+     * ordinary (null-tuple) payment.
+     *
+     * @return array{0: array, 1: string[], 2: \WC_Order, 3: CheckoutOrchestratorGateway}
+     */
+    private function process_selected_card_checkout(): array {
+        $_POST = array(
+            'payment_method' => 'upayments',
+            'upayment_payment_type' => 'cc',
+            'card_token' => 'sc-probe-card-token',
+            'upay_subscription_plan' => 'one_time',
+        );
+        $GLOBALS['supcheckout_test_status_logged_in'] = true;
+        $GLOBALS['supcheckout_test_status_user_id'] = 7;
+        $gateway = new CheckoutOrchestratorGateway();
+        $gateway->saveCardEnabled = 'yes';
+        $gateway->paymentData = array(
+            'whitelabled' => true,
+            'payment' => array('knet' => 'KNET', 'cc' => 'Credit Card'),
+        );
+        $order = $this->stateful_order(array());
+        $GLOBALS['supcheckout_test_status_orders'][42] = $order;
+        $provider_routes = array();
+        $orchestrator = new CheckoutOrchestrator(
+            $gateway,
+            static function () { return ''; },
+            static function ($route) use (&$provider_routes) {
+                $provider_routes[] = $route;
+                return array();
+            },
+            supcheckout_test_callback_url_resolver()
+        );
+
+        return array($orchestrator->process(42), $provider_routes, $order, $gateway);
+    }
+
+    private function assert_selected_card_failed_before_persistence(array $result, array $provider_routes, \WC_Order $order, CheckoutOrchestratorGateway $gateway): void {
+        self::assertSame('failure', $result['result']);
+        self::assertSame(array(), $gateway->savedCardRequests, 'no saved-card Retrieve request');
+        self::assertSame(array(), $provider_routes, 'no Charge or other provider request');
+        foreach (array('_upay_credit_card_token', '_upay_customer_unique_token', '_upay_customer_token_scope_v1', '_upay_customer_token_generation_v1') as $key) {
+            self::assertSame('', $order->get_meta($key), 'no Section H snapshot is written: ' . $key);
+        }
+    }
+
+    public function test_selected_card_without_a_valid_identity_secret_fails_before_persistence_and_charge(): void {
+        [$result, $provider_routes, $order, $gateway] = $this->process_selected_card_checkout();
+
+        $this->assert_selected_card_failed_before_persistence($result, $provider_routes, $order, $gateway);
+        self::assertSame(
+            array(array('Payment request could not be completed. Please try again.', 'error')),
+            $GLOBALS['supcheckout_test_subscription_presentation']['notices']
+        );
+    }
+
+    public function test_selected_card_without_valid_provenance_fails_before_persistence_and_charge(): void {
+        // A valid secret context (scope and generation), but no provenance record
+        // for this user at that scope: the canonical token cannot be bound.
+        $GLOBALS['supcheckout_test_migration_core']['context_override'] = array(
+            'state' => 'valid',
+            'scope' => str_repeat('1', 32),
+            'generation_id' => str_repeat('0', 31) . '1',
+        );
+
+        [$result, $provider_routes, $order, $gateway] = $this->process_selected_card_checkout();
+
+        $this->assert_selected_card_failed_before_persistence($result, $provider_routes, $order, $gateway);
+        self::assertSame(
+            array(array('Please log in to use a saved card.', 'error')),
+            $GLOBALS['supcheckout_test_subscription_presentation']['notices'],
+            'the provenance gate (not an earlier one) rejects the selected card'
+        );
     }
 }
