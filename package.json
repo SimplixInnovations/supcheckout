@@ -54,7 +54,7 @@
 		"@wordpress/dom-ready": "4.57.0",
 		"@wordpress/element": "9.0.0",
 		"@wordpress/i18n": "6.30.0",
-		"@wordpress/scripts": "36.1.0",
+		"@wordpress/scripts": "37.3.0",
 		"culori": "4.0.2",
 		"globals": "17.13.0",
 		"jest": "30.5.2",
