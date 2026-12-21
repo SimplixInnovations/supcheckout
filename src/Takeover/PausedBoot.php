@@ -6,6 +6,7 @@ defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Bootstrap\Deactivation;
 use Simplixi\SUPCheckout\Bootstrap\WooCommerceDeclarations;
+use Simplixi\SUPCheckout\Privacy\PersonalData;
 use Simplixi\SUPCheckout\Rest\Routes;
 use Simplixi\SUPCheckout\Takeover\Onboarding\AsyncDriver;
 
@@ -37,6 +38,9 @@ use Simplixi\SUPCheckout\Takeover\Onboarding\AsyncDriver;
  *   (this covers ALTERNATE_WP_CRON; the admin "Run" row action bypasses it, see
  *   AsyncDriver). Neither reads any state. The admin screens come in Sub-project 2
  *   (the existing paused notice comes from OfficialPluginConflict itself);
+ * - the WordPress personal data exporter and eraser (`wp_privacy_personal_data_exporters` /
+ *   `_erasers`, Privacy\PersonalData named by ::class), so a data request handled while the
+ *   official plugin is active still covers SUPCheckout's tokens (WordPress.org readiness F9);
  * - the deactivation cleanup on the main file (Bootstrap\Deactivation, A3-08, named by
  *   ::class so it loads only on deactivation), so a store that deactivates SUPCheckout while
  *   paused still drops SUPCheckout's own schedules. It never touches
@@ -57,6 +61,10 @@ final class PausedBoot {
      */
     public static function boot($main_file) {
         WooCommerceDeclarations::register_paused($main_file);
+        // F9: WordPress's personal data tools reach SUPCheckout's tokens while it is paused
+        // too. Pure filters, named by ::class, so a plain request loads no Privacy file.
+        add_filter('wp_privacy_personal_data_exporters', array(PersonalData::class, 'add_exporter'));
+        add_filter('wp_privacy_personal_data_erasers', array(PersonalData::class, 'add_eraser'));
         Cli::register();
         add_action('rest_api_init', array(Routes::class, 'register_takeover'));
         if (self::driver_runs_in_this_request()) {

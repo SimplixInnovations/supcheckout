@@ -7,6 +7,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Bootstrap\Deactivation;
 use Simplixi\SUPCheckout\Bootstrap\WooCommerceDeclarations;
+use Simplixi\SUPCheckout\Privacy\PersonalData;
 use Simplixi\SUPCheckout\Takeover\Cli;
 use Simplixi\SUPCheckout\Rest\Routes;
 use Simplixi\SUPCheckout\Takeover\LegacyCallbackListener;
@@ -18,7 +19,8 @@ use Simplixi\SUPCheckout\Takeover\PausedBoot;
  * only the WooCommerce feature declarations, the takeover CLI (under WP-CLI), the takeover
  * REST routes (`rest_api_init`, never the self-test or setup-check routes), the two
  * onboarding driver hooks (at once under cron, AJAX and WP-CLI, otherwise lazily on Action
- * Scheduler's queue start), the deactivation cleanup (A3-08, on the main file) and, on a
+ * Scheduler's queue start), the privacy exporter and eraser filters (F9), the deactivation
+ * cleanup (A3-08, on the main file) and, on a
  * preflight probe request alone, the probe answer. No gateway, Blocks method, payment
  * callback, payment cron hook or global symbol.
  *
@@ -50,6 +52,19 @@ final class PausedBootTest extends TestCase {
         return array('action', 'before_woocommerce_init', array(WooCommerceDeclarations::class, 'declare_compatibility'), 10, 1);
     }
 
+    /**
+     * F9: WordPress's personal data tools still reach SUPCheckout's tokens while it is
+     * paused. Named by ::class, so a plain request loads no Privacy file.
+     *
+     * @return list<array<int, mixed>>
+     */
+    private static function privacy_filters(): array {
+        return array(
+            array('filter', 'wp_privacy_personal_data_exporters', array(PersonalData::class, 'add_exporter'), 10, 1),
+            array('filter', 'wp_privacy_personal_data_erasers', array(PersonalData::class, 'add_eraser'), 10, 1),
+        );
+    }
+
     /** @return array<int, mixed> */
     private static function takeover_routes(): array {
         return array('action', 'rest_api_init', array(Routes::class, 'register_takeover'), 10, 1);
@@ -72,7 +87,7 @@ final class PausedBootTest extends TestCase {
         PausedBoot::boot(ABSPATH . 'supcheckout.php');
 
         self::assertSame(
-            array(self::feature_declarations(), self::takeover_routes(), self::lazy_driver()),
+            array(self::feature_declarations(), ...self::privacy_filters(), self::takeover_routes(), self::lazy_driver()),
             $GLOBALS['supcheckout_test_hook_calls']
         );
         self::assertSame(array(), \WP_CLI::$commands, 'no WP_CLI constant: no command');
@@ -95,6 +110,17 @@ final class PausedBootTest extends TestCase {
         );
     }
 
+    public function test_the_paused_boot_registers_the_privacy_exporter_and_eraser_without_loading_them(): void {
+        PausedBoot::boot(ABSPATH . 'supcheckout.php');
+
+        $privacy = array_values(array_filter($GLOBALS['supcheckout_test_hook_calls'], static function ($call) {
+            return strpos((string) $call[1], 'wp_privacy_personal_data_') === 0;
+        }));
+        // The ::class callbacks load no Privacy file on a plain request; the coexistence
+        // harness pins the paused boot's loaded files in its own process.
+        self::assertSame(self::privacy_filters(), $privacy);
+    }
+
     public function test_the_paused_boot_registers_the_deactivation_cleanup_on_its_main_file(): void {
         // A3-08: a store that deactivates SUPCheckout while the official plugin is active
         // still drops SUPCheckout's own schedules. The ::class constant loads no file.
@@ -112,7 +138,7 @@ final class PausedBootTest extends TestCase {
         PausedBoot::boot(ABSPATH . 'supcheckout.php');
 
         self::assertSame(
-            array(self::feature_declarations(), self::takeover_routes(), self::lazy_driver(), array('action', LegacyCallbackListener::HOOK, array(LegacyCallbackListener::class, 'handle_probe'), 5, 1)),
+            array(self::feature_declarations(), ...self::privacy_filters(), self::takeover_routes(), self::lazy_driver(), array('action', LegacyCallbackListener::HOOK, array(LegacyCallbackListener::class, 'handle_probe'), 5, 1)),
             $GLOBALS['supcheckout_test_hook_calls']
         );
     }
@@ -139,7 +165,7 @@ final class PausedBootTest extends TestCase {
 
         self::assertSame(array(array('supcheckout takeover', Cli::class)), \WP_CLI::$commands);
         self::assertSame(
-            array_merge(array(self::feature_declarations(), self::takeover_routes()), self::driver_hooks()),
+            array_merge(array(self::feature_declarations(), ...self::privacy_filters(), self::takeover_routes()), self::driver_hooks()),
             $GLOBALS['supcheckout_test_hook_calls']
         );
     }
@@ -152,7 +178,7 @@ final class PausedBootTest extends TestCase {
             PausedBoot::boot(ABSPATH . 'supcheckout.php');
 
             self::assertSame(
-                array_merge(array(self::feature_declarations(), self::takeover_routes()), self::driver_hooks()),
+                array_merge(array(self::feature_declarations(), ...self::privacy_filters(), self::takeover_routes()), self::driver_hooks()),
                 $GLOBALS['supcheckout_test_hook_calls'],
                 $context
             );

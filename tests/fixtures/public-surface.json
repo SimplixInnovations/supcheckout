@@ -1502,6 +1502,22 @@
     {
         "kind": "hook_reference",
         "type": "filter",
+        "hook": "wp_privacy_personal_data_erasers",
+        "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
+        "hook": "wp_privacy_personal_data_exporters",
+        "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
         "hook": "wp_privacy_personal_data_exporters",
         "priority": 10,
         "accepted_args": 1,

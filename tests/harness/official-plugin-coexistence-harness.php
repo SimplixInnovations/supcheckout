@@ -275,6 +275,10 @@ $paused_declarations = '"before_woocommerce_init=Simplixi\\\\SUPCheckout\\\\Boot
 // under cron, AJAX and WP-CLI, and on every other request lazily on Action Scheduler's queue
 // start (which also covers ALTERNATE_WP_CRON; Action Scheduler's admin "Run" row action calls
 // process_action() directly and is not covered).
+// WordPress.org readiness F9: the personal data exporter and eraser are registered while
+// paused too, named by ::class, so no Privacy file loads on a plain paused request (the
+// SRC_FILES lists below are unchanged). The probe lists them as filters, after the actions.
+$paused_privacy = '"wp_privacy_personal_data_exporters=Simplixi\\\\SUPCheckout\\\\Privacy\\\\PersonalData::add_exporter","wp_privacy_personal_data_erasers=Simplixi\\\\SUPCheckout\\\\Privacy\\\\PersonalData::add_eraser"';
 $paused_rest = '"rest_api_init=Simplixi\\\\SUPCheckout\\\\Rest\\\\Routes::register_takeover"';
 $paused_lazy_driver = '"action_scheduler_before_process_queue=Simplixi\\\\SUPCheckout\\\\Takeover\\\\Onboarding\\\\AsyncDriver::register_hooks"';
 $paused_driver = '"supcheckout_onboarding_drive=Simplixi\\\\SUPCheckout\\\\Takeover\\\\Onboarding\\\\AsyncDriver::handle","supcheckout_onboarding_watchdog=Simplixi\\\\SUPCheckout\\\\Takeover\\\\Onboarding\\\\AsyncDriver::watchdog"';
@@ -290,7 +294,7 @@ foreach (array(
     'notice_shopper' => $notice_shopper,
     'sitewide' => $sitewide,
 ) as $scenario => $result) {
-    coexistence_assert(strpos($result['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ']') !== false, "paused ({$scenario}): a web request registers nothing but the conflict notice, the WooCommerce feature declarations, the takeover REST routes and the lazy driver registration");
+    coexistence_assert(strpos($result['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ',' . $paused_privacy . ']') !== false, "paused ({$scenario}): a web request registers nothing but the conflict notice, the WooCommerce feature declarations, the takeover REST routes and the lazy driver registration");
     coexistence_assert(strpos($result['out'], 'CLI_COMMANDS:[]') !== false, "paused ({$scenario}): no command outside WP-CLI");
     coexistence_assert(strpos($result['out'], 'GLOBALS_ADDED:[]') !== false, "paused ({$scenario}): no global function or class is declared");
     coexistence_assert(strpos($result['out'], $paused_deactivation) !== false, "paused ({$scenario}): exactly the main file's deactivation cleanup is registered");
@@ -301,7 +305,7 @@ coexistence_assert($paused_cli['code'] === 0 && strpos($paused_cli['out'], 'DIAG
 coexistence_assert(strpos($paused_cli['out'], 'CLI_COMMANDS:[' . $cli_command . ']') !== false, 'paused under WP-CLI: exactly the `wp supcheckout takeover` command is registered');
 coexistence_assert(strpos($paused_cli['out'], $paused_deactivation) !== false, "paused under WP-CLI: exactly the main file's deactivation cleanup is registered");
 coexistence_assert(
-    strpos($paused_cli['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ']') !== false && strpos($paused_cli['out'], 'GATEWAY_HOOKS:[]') !== false && strpos($paused_cli['out'], 'COPY_RUNNER_HOOKS:0') !== false,
+    strpos($paused_cli['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ',' . $paused_privacy . ']') !== false && strpos($paused_cli['out'], 'GATEWAY_HOOKS:[]') !== false && strpos($paused_cli['out'], 'COPY_RUNNER_HOOKS:0') !== false,
     'paused under WP-CLI: no gateway, payment route, payment cron or other hook beyond the WooCommerce feature declarations, the takeover REST routes and the two onboarding driver hooks'
 );
 coexistence_assert(strpos($paused_cli['out'], 'GLOBALS_ADDED:[]') !== false && strpos($paused_cli['out'], 'SUPCHECKOUT_VERSION:undefined') !== false, 'paused under WP-CLI: no global symbol, the runtime stays unloaded');
@@ -310,7 +314,7 @@ coexistence_assert(strpos($paused_cli['out'], 'OFFICIAL_LOADED') !== false, 'pau
 $paused_cron = coexistence_run($root, 'paused_cron', $official_stub);
 coexistence_assert($paused_cron['code'] === 0 && strpos($paused_cron['out'], 'DIAGNOSTICS:[]') !== false, 'paused cron request: loads without error or diagnostic');
 coexistence_assert(
-    strpos($paused_cron['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ']') !== false
+    strpos($paused_cron['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ',' . $paused_privacy . ']') !== false
         && strpos($paused_cron['out'], 'GATEWAY_HOOKS:[]') !== false && strpos($paused_cron['out'], 'COPY_RUNNER_HOOKS:0') !== false && strpos($paused_cron['out'], 'CLI_COMMANDS:[]') !== false,
     'paused cron request: the same hooks as under WP-CLI (no command), nothing else'
 );
@@ -332,7 +336,7 @@ coexistence_assert(
 $paused_probe = coexistence_run($root, 'paused_probe', $official_stub);
 coexistence_assert(
     $paused_probe['code'] === 0
-        && strpos($paused_probe['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ',"woocommerce_api_supcheckout=Simplixi\\\\SUPCheckout\\\\Takeover\\\\LegacyCallbackListener::handle_probe"]') !== false,
+        && strpos($paused_probe['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ',"woocommerce_api_supcheckout=Simplixi\\\\SUPCheckout\\\\Takeover\\\\LegacyCallbackListener::handle_probe",' . $paused_privacy . ']') !== false,
     'paused probe request: only the WooCommerce feature declarations, the takeover REST routes, the lazy driver registration and the probe answer on the new, unshared route (never woocommerce_api_wc_upayments, never the lifecycle)'
 );
 coexistence_assert(strpos($paused_probe['out'], 'GLOBALS_ADDED:[]') !== false && strpos($paused_probe['out'], 'CLI_COMMANDS:[]') !== false, 'paused probe request: no global symbol, no command');
@@ -340,7 +344,7 @@ $paused_environment = coexistence_run($root, 'paused_cli_environment', $official
 coexistence_assert($paused_environment['code'] === 0 && strpos($paused_environment['out'], 'DIAGNOSTICS:[]') !== false, 'paused CLI reading its install directory: no error or diagnostic');
 coexistence_assert(strpos($paused_environment['out'], 'OWN_DIR:supcheckout-main') !== false, 'paused CLI: the own install directory comes from plugin_basename(), whatever the directory is named');
 coexistence_assert(
-    strpos($paused_environment['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ']') !== false && strpos($paused_environment['out'], 'GATEWAY_HOOKS:[]') !== false,
+    strpos($paused_environment['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ',' . $paused_privacy . ']') !== false && strpos($paused_environment['out'], 'GATEWAY_HOOKS:[]') !== false,
     'paused CLI reading its install directory: no woocommerce_api_wc_upayments, reconcile cron or other hook beyond the WooCommerce feature declarations, the takeover REST routes and the driver hooks is registered (Release/Identity.php never loads)'
 );
 coexistence_assert(strpos($paused_environment['out'], 'Release/Identity.php') === false && strpos($paused_environment['out'], 'Payment/PaymentLifecycle.php') === false, 'paused CLI: neither Identity.php nor PaymentLifecycle.php is loaded');
