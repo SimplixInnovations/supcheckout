@@ -234,7 +234,20 @@ final class RequestSignerTest extends TestCase {
             'mentioned inside the message text' => array(401, '{"status":false,"message":"Unauthenticated: INVALID_SIGNATURE would mean the secret"}', false),
             'echoed request text' => array(401, '{"status":false,"message":"Unauthenticated.","request":{"note":"INVALID_SIGNATURE"}}', false),
             'not JSON, contains the code' => array(401, '<html>INVALID_SIGNATURE</html>', false),
-            'lower case code' => array(401, '{"message":"invalid_signature"}', false),
+            // Round 4: the sandbox answered a real invalid signature on 2026-12-21 with exactly this body.
+            'observed sandbox 401 body (2026-12-21)' => array(401, '{"error":"Invalid signature"}', true),
+            'observed phrase in message' => array(401, '{"status":false,"message":"Invalid signature"}', true),
+            'observed phrase inside an error object' => array(401, '{"error":{"message":"invalid signature"}}', true),
+            'observed phrase, padded and upper case' => array(401, '{"error":"  INVALID SIGNATURE "}', true),
+            'lower case code' => array(401, '{"message":"invalid_signature"}', true),
+            'bare observed phrase body' => array(401, ' Invalid signature ', true),
+            'observed body, not 401' => array(403, '{"error":"Invalid signature"}', false),
+            'phrase inside a sentence' => array(401, '{"error":"Invalid signature header supplied by proxy"}', false),
+            'phrase with trailing punctuation' => array(401, '{"error":"Invalid signature."}', false),
+            'hyphenated phrase' => array(401, '{"error":"invalid-signature"}', false),
+            'phrase in another field' => array(401, '{"error":"Unauthenticated.","detail":"Invalid signature"}', false),
+            'phrase in echoed request' => array(401, '{"error":"Unauthenticated.","request":{"error":"Invalid signature"}}', false),
+            'phrase not a string' => array(401, '{"error":["Invalid signature"]}', false),
         );
     }
 

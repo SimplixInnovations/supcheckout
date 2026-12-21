@@ -317,6 +317,17 @@ sut_assert(
     isset($state['options'][\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION]['at']),
     '401 INVALID_SIGNATURE records the admin diagnosis'
 );
+// Round 4: the exact body the sandbox returned for an invalid signature on 2026-12-21.
+unset($state['options'][\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION]);
+$transport_calls = array();
+$transport_response = array('response' => array('code' => 401), 'body' => '{"error":"Invalid signature"}');
+$result = $gateway->call_transport('charge', 'POST', '{"amount":1}');
+sut_assert(count($transport_calls) === 1, 'the observed sandbox 401 "Invalid signature" is never retried');
+sut_assert(isset($result['signature_rejected']) && $result['signature_rejected'] === true, 'the observed sandbox 401 "Invalid signature" is classified explicitly');
+sut_assert(
+    isset($state['options'][\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION]['at']),
+    'the observed sandbox 401 "Invalid signature" records the admin diagnosis'
+);
 $transport_response = array('response' => array('code' => 201), 'body' => '{"status":true}');
 
 echo "\nSUPCheckout Production HTTP Transport: {$pass} PASS / {$fail} FAIL\n";

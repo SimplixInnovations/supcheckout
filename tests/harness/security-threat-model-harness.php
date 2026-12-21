@@ -194,7 +194,10 @@ sec_assert(strpos($gateway_transport, 'SigningDiagnostics::refused($outcome[\'si
     && strpos($auto_deduct, 'SigningDiagnostics::refused($request_args);') !== false
     && substr_count($gateway_transport . $status_verifier . $auto_deduct, 'SigningDiagnostics::refused(') === 3, 'each provider egress refuses to send an unsignable request and logs its fixed reason code');
 // HMAC Round 1 (L-1, L-5): a refusal is the exact error code, and a callback track cannot change the signed path.
-sec_assert(strpos(sec_source('src/Provider/RequestSigner.php'), '$fields[$field] === self::INVALID_SIGNATURE') !== false && strpos(sec_source('src/Provider/RequestSigner.php'), 'strpos($body, self::INVALID_SIGNATURE)') === false, 'a signature refusal is the exact INVALID_SIGNATURE error code, never a substring of the body');
+sec_assert(strpos(sec_source('src/Provider/RequestSigner.php'), 'self::is_rejection_value($fields[$field])') !== false
+    && strpos(sec_source('src/Provider/RequestSigner.php'), "return is_string(\$value) && in_array(strtolower(trim(\$value)), self::REJECTION_VALUES, true);") !== false
+    && strpos(sec_source('src/Provider/RequestSigner.php'), "private const REJECTION_VALUES = array('invalid_signature', 'invalid signature');") !== false
+    && preg_match('/\b(strpos|stripos|str_contains|strstr|stristr|preg_match)\s*\(\s*\$(body|value)/', sec_source('src/Provider/RequestSigner.php')) === 0, 'a signature refusal is a whole error-code value (INVALID_SIGNATURE or the observed "Invalid signature", trimmed, case-insensitive), never a substring of the body');
 sec_assert(strpos($status_verifier, "private const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';") !== false, 'an unauthenticated track ID cannot add path segments to the signed status request');
 sec_assert(strpos($migration_admin, "current_user_can(self::CAPABILITY)") !== false, 'migration admin retains capability authorization');
 sec_assert(strpos($migration_admin, "check_admin_referer(self::NONCE_ACTION, self::NONCE_FIELD)") !== false, 'migration admin retains action-and-field CSRF nonce verification');

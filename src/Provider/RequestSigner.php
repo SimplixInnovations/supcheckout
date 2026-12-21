@@ -115,9 +115,17 @@ final class RequestSigner {
     private const ERROR_CODE_FIELDS = array('message', 'code', 'error_code', 'errorCode', 'error');
 
     /**
+     * Whole values that name a signature refusal, compared after trimming and lower-casing:
+     * the documented code, and the text the sandbox returned for an invalid signature on
+     * 2026-12-21 (HTTP 401, body exactly `{"error":"Invalid signature"}`).
+     */
+    private const REJECTION_VALUES = array('invalid_signature', 'invalid signature');
+
+    /**
      * Whether a response is UPayments' explicit signature refusal: HTTP 401 whose error
-     * code is exactly INVALID_SIGNATURE (missing, expired or invalid signature). The
-     * code must be the whole value of an error-code field of the decoded JSON body
+     * code is INVALID_SIGNATURE (missing, expired or invalid signature) or the observed
+     * text `Invalid signature`, trimmed and compared case-insensitively. The value
+     * must be the whole value of an error-code field of the decoded JSON body
      * (`message`, `code`, `error_code`, `errorCode`, `error`, or the same inside an
      * `error` object), or the whole body. A body that only mentions the text elsewhere,
      * for example in an echoed request field or inside a sentence, is not a signature
@@ -131,7 +139,7 @@ final class RequestSigner {
         if ((int) $http_status !== 401 || !is_string($body)) {
             return false;
         }
-        if (trim($body) === self::INVALID_SIGNATURE) {
+        if (self::is_rejection_value($body)) {
             return true;
         }
         $decoded = json_decode($body, true);
@@ -150,11 +158,21 @@ final class RequestSigner {
      */
     private static function names_the_code(array $fields) {
         foreach (self::ERROR_CODE_FIELDS as $field) {
-            if (isset($fields[$field]) && $fields[$field] === self::INVALID_SIGNATURE) {
+            if (isset($fields[$field]) && self::is_rejection_value($fields[$field])) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a value, as a whole, names a signature refusal. Never a substring match.
+     *
+     * @param mixed $value Field value or raw body.
+     * @return bool
+     */
+    private static function is_rejection_value($value) {
+        return is_string($value) && in_array(strtolower(trim($value)), self::REJECTION_VALUES, true);
     }
 
     private function __construct() {}

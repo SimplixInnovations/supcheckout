@@ -167,6 +167,7 @@ final class PaymentMethodAvailabilityProbeTest extends TestCase {
             'malformed button' => array($this->envelope(array('isWhiteLabel' => 0, 'payButtons' => array('knet' => 'yes'))), 201, false),
             // UPayments request signing: the transport's explicit classification is passed on.
             'signature rejected' => array(array('transport_ok' => false, 'http_status' => 401, 'curl_errno' => 0, 'body' => '{"status":false,"message":"INVALID_SIGNATURE"}', 'signature_rejected' => true), 401, false, true),
+            'observed sandbox signature rejection' => array(array('transport_ok' => false, 'http_status' => 401, 'curl_errno' => 0, 'body' => '{"error":"Invalid signature"}', 'signature_rejected' => true), 401, false, true),
             'not signed, nothing sent' => array(array('transport_ok' => false, 'http_status' => 0, 'curl_errno' => 0, 'body' => null, 'signing_error' => 'secret_missing'), 0, true),
         );
         foreach ($responses as $label => $case) {

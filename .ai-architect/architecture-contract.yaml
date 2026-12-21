@@ -281,7 +281,7 @@ tranches:
     hmac_request_signing_secret_setting: hmac_signature_key
     hmac_request_signing_fail_closed_without_secret: true
     current_package_files: 236
-    current_package_sha256: 35c8f58f060437aae7cefdfb13c5bea58cbfeb63b92225403a6691d0c2c19ffe
+    current_package_sha256: 5c77291b8aec51588e5133e393edcb7d561a24cae4d423a3894a50a73cdce115
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

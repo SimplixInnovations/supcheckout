@@ -36,6 +36,12 @@ final class SigningDiagnosticsTest extends TestCase {
         self::assertSame(45, SigningDiagnostics::last_clock_skew());
     }
 
+    /** Round 4: the exact body the sandbox returned for an invalid signature on 2026-12-21. */
+    public function test_the_observed_sandbox_rejection_body_is_recorded(): void {
+        self::assertTrue(SigningDiagnostics::observe(401, '{"error":"Invalid signature"}', '', self::NOW));
+        self::assertIsArray(\get_option(SigningDiagnostics::REJECTED_OPTION));
+    }
+
     public function test_other_responses_record_no_refusal(): void {
         self::assertFalse(SigningDiagnostics::observe(401, '{"message":"Unauthenticated."}', '', self::NOW));
         self::assertFalse(SigningDiagnostics::observe(201, '{"status":true}', '', self::NOW));

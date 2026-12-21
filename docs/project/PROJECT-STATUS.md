@@ -50,7 +50,7 @@
 | Sub-project 1 design system | **DONE / VERIFIED** — PRs #195–#197, #199, #200, #202–#209 and #211; last merge `453e103bd5dc2c81f35e65520ac29dfa9182fbc5`; package 224 files, SHA-256 `2e1f7c0349db7a6ab6709de35dc47099609a8a8c761f4a577b2006555fbe4af4` (historical, superseded by the hardening package) |
 | Owner staging verification | Owner staging verification of the hardened package — **DONE / OWNER-VERIFIED** (2026-10-24) — [evidence](evidence/OWNER-STAGING-VERIFICATION-HARDENED-2026-10-24.md); verified package 233 files, SHA-256 `f86744833a196a6eef7bcff5f79bd179face94dd0ad42b7f90bb5c6d091502d8` (batch 3, now historical; not owner accepted) |
 | Hardening program | Hardening program (repository-executable fix loop) — **DONE / VERIFIED**: batch 1 #221 `e3884ca`, batch 2 #222 `3575721`, batch 3 #223 `f3e207d` (R1-1, R1-2), batch 4 #226 `eed5bbd` (`hardening/batch-4`: residuals, A2-02, H12-META, AS-1), batches 5 and 6 on `hardening/batch-5` (A1-11, A4-05 rest, A4-08, N-1, A6-06) merged through #228 (`9837386`); hardening package 233 files, SHA-256 `f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9` (historical); [evidence](evidence/HARDENING-PROGRAM-2026-10-23.md) |
-| Current development package | UPayments request signing (HMAC), on top of Maintenance 2026-12 (WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 11.4 certified): 236 files, SHA-256 `35c8f58f060437aae7cefdfb13c5bea58cbfeb63b92225403a6691d0c2c19ffe` (NOT owner accepted) |
+| Current development package | UPayments request signing (HMAC), on top of Maintenance 2026-12 (WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 11.4 certified): 236 files, SHA-256 `5c77291b8aec51588e5133e393edcb7d561a24cae4d423a3894a50a73cdce115` (NOT owner accepted) |
 | Public tag / GitHub Release | **NOT CREATED / NOT AUTHORIZED** |
 | WordPress.org publication | **NOT PERFORMED / NOT AUTHORIZED** |
 
@@ -234,7 +234,7 @@ Maintenance 2026-12 (`maintenance/2026-12`, on top of `main` `9837386`; not owne
 
 UPayments request signing (`feat/hmac-request-signing`, on top of `main` `b02b585`, the #238 merge; its PR is the task ledger; not owner accepted): every UPayments API request is signed with HMAC-SHA256 using the merchant Secret Key (HMAC), a new write-only gateway setting; UPayments production rejects unsigned requests from 2026-12-31 (Kuwait time). With no Secret Key, SUPCheckout sends no request and fails closed.
 
-- **Package:** 236 files, SHA-256 `35c8f58f060437aae7cefdfb13c5bea58cbfeb63b92225403a6691d0c2c19ffe`, from two byte-identical builds (`RELEASE-ENGINEERING.md`). NOT owner accepted.
+- **Package:** 236 files, SHA-256 `5c77291b8aec51588e5133e393edcb7d561a24cae4d423a3894a50a73cdce115`, from two byte-identical builds (`RELEASE-ENGINEERING.md`). NOT owner accepted.
 
 Current executable gate: **Revamp information architecture and branding from the owner (Sub-project 2+) — NEXT (owner input)**. Per the owner decision of 2026-10-20, Sub-project 2 admin screens begin only after the owner shares the information architecture and branding, then Sub-projects 3–5.
 
