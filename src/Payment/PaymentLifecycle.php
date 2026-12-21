@@ -1988,8 +1988,19 @@ final class PaymentLifecycle {
         return $id > 0 ? $id : null;
     }
 
+    /**
+     * A track ID is accepted only in the form StatusVerifier can ask UPayments about
+     * (StatusVerifier::TRACK_ID_PATTERN, I-6). Anything else, such as a dot segment, is
+     * refused here, before a callback writes the limiter meta or the sweep cursor.
+     *
+     * @param mixed $value Candidate track ID.
+     * @return string|null
+     */
     private static function parse_track_id($value) {
-        return self::parse_generic_identifier($value, 255);
+        if (!is_string($value) || preg_match(StatusVerifier::TRACK_ID_PATTERN, $value) !== 1) {
+            return null;
+        }
+        return $value;
     }
 
     private static function parse_generic_identifier($value, $max_length) {

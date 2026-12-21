@@ -198,7 +198,11 @@ sec_assert(strpos(sec_source('src/Provider/RequestSigner.php'), 'self::is_reject
     && strpos(sec_source('src/Provider/RequestSigner.php'), "return is_string(\$value) && in_array(strtolower(trim(\$value)), self::REJECTION_VALUES, true);") !== false
     && strpos(sec_source('src/Provider/RequestSigner.php'), "private const REJECTION_VALUES = array('invalid_signature', 'invalid signature');") !== false
     && preg_match('/\b(strpos|stripos|str_contains|strstr|stristr|preg_match)\s*\(\s*\$(body|value)/', sec_source('src/Provider/RequestSigner.php')) === 0, 'a signature refusal is a whole error-code value (INVALID_SIGNATURE or the observed "Invalid signature", trimmed, case-insensitive), never a substring of the body');
-sec_assert(strpos($status_verifier, "private const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';") !== false, 'an unauthenticated track ID cannot add path segments to the signed status request');
+sec_assert(strpos($status_verifier, "public const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';") !== false, 'an unauthenticated track ID cannot add path segments to the signed status request');
+// I-6: the callback boundary shares the status path's pattern, so a track the status path
+// refuses is never stored as a sweep cursor or counted by the callback limiter.
+sec_assert(strpos($lifecycle, 'preg_match(StatusVerifier::TRACK_ID_PATTERN, $value) !== 1') !== false
+    && substr_count($lifecycle . $status_verifier, "'/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/'") === 1, 'the callback parses track IDs with the one shared StatusVerifier pattern, never a copy');
 sec_assert(strpos($migration_admin, "current_user_can(self::CAPABILITY)") !== false, 'migration admin retains capability authorization');
 sec_assert(strpos($migration_admin, "check_admin_referer(self::NONCE_ACTION, self::NONCE_FIELD)") !== false, 'migration admin retains action-and-field CSRF nonce verification');
 
