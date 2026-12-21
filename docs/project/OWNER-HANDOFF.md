@@ -56,7 +56,9 @@ Hardening program (repository-executable fix loop) — **DONE / VERIFIED** (2026
 
 Owner staging verification of the hardened package — **DONE / OWNER-VERIFIED** (2026-10-24). [Evidence](evidence/OWNER-STAGING-VERIFICATION-HARDENED-2026-10-24.md). Verified package: 233 files, SHA-256 `f86744833a196a6eef7bcff5f79bd179face94dd0ad42b7f90bb5c6d091502d8` (batch 3, now historical; not owner accepted).
 
-Maintenance 2026-12 (`maintenance/2026-12`, not owner accepted): the dependency and audit updates, and WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 11.4 certified (`WC tested up to: 11.4`; `Tested up to` declared in `readme.txt` only, as WordPress.org Plugin Check now requires). The current package is 233 files, SHA-256 `4696839b56ea13736ca368263a16ea196e2c8ea3e571a83d892efbcc46e9402f` (`RELEASE-ENGINEERING.md`). A fresh owner technical acceptance must name the current `main` package.
+Maintenance 2026-12 (`maintenance/2026-12`, not owner accepted): the dependency and audit updates, and WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 11.4 certified (`WC tested up to: 11.4`; `Tested up to` declared in `readme.txt` only, as WordPress.org Plugin Check now requires). Its package was 233 files; it merged as `b02b585` (#238).
+
+UPayments request signing (`feat/hmac-request-signing`, on top of `main` `b02b585`, the #238 merge; not owner accepted): every UPayments API request is signed with HMAC-SHA256 using the merchant Secret Key (HMAC), a new write-only gateway setting; UPayments production rejects unsigned requests from 2026-12-31 (Kuwait time). With no Secret Key, SUPCheckout sends no request and fails closed. The current package is 236 files, SHA-256 `35c8f58f060437aae7cefdfb13c5bea58cbfeb63b92225403a6691d0c2c19ffe` (`RELEASE-ENGINEERING.md`). A fresh owner technical acceptance must name the current `main` package.
 
 Current executable gate: **Revamp information architecture and branding from the owner (Sub-project 2+) — NEXT (owner input)**. Share the information architecture and branding when ready. Still owner-side and not blocking:
 - do a native Arabic review of the bundled translations;

@@ -42,17 +42,24 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: the 2026-12 maintenance (dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 / 7.2 and WooCommerce 11.4, `Tested up to` in readme.txt only, the takeover official-name fix), built twice, byte-identical. */
-    private const CURRENT_PACKAGE_FILES = 233;
-    private const CURRENT_PACKAGE_SHA256 = '4696839b56ea13736ca368263a16ea196e2c8ea3e571a83d892efbcc46e9402f';
+    /** The current development package: UPayments request signing (HMAC) on top of the 2026-12 maintenance, built twice, byte-identical. */
+    private const CURRENT_PACKAGE_FILES = 236;
+    private const CURRENT_PACKAGE_SHA256 = '35c8f58f060437aae7cefdfb13c5bea58cbfeb63b92225403a6691d0c2c19ffe';
+    /** The 2026-12 maintenance package (#238, merged b02b585: dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 / 7.2 and WooCommerce 11.4, `Tested up to` in readme.txt only, the takeover official-name fix), superseded by the UPayments request signing. */
+    private const MAINTENANCE_PACKAGE_FILES = 233;
+    private const SUPERSEDED_MAINTENANCE_2026_12_PACKAGE_SHA256 = '4696839b56ea13736ca368263a16ea196e2c8ea3e571a83d892efbcc46e9402f';
+    /** PR #238 squash-merged the 2026-12 maintenance to main. */
+    private const MAINTENANCE_2026_12_MERGED_MAIN = 'b02b585';
     /** The first WordPress 7.2 and takeover package, superseded inside the same PR by the takeover review follow-up. */
     private const SUPERSEDED_WP_7_2_PACKAGE_SHA256 = '9cd6ef4ac5675b2e823d25a2dd6c64226436e4c7b6a849db107645dada432aef';
     /** The WooCommerce 11.4 maintenance package (WordPress 7.1.5 the newest certified), superseded inside the same PR by the WordPress 7.2 and takeover changes. */
     private const SUPERSEDED_WC_11_4_PACKAGE_SHA256 = 'a53fe8dcdac5b8f36012f20c4fd7b283f58293f2d58f54abde20794ebc893f05';
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
-    /** The last commit of the 2026-12 maintenance that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the takeover official-name fix of the 2026-12 maintenance PR (the official 3.1.2 update-checker names and the official customer-token user meta), with its review follow-up (exact update-checker names, the customer-token report only with other official evidence)';
+    /** The last change of the current package that changes distributable bytes. */
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the UPayments request signing change (every UPayments API request signed with HMAC-SHA256; the new write-only Secret Key (HMAC) setting `hmac_signature_key`; no request without a secret), with its review follow-ups (the last: `Keys::all_settings_option_names()`, the one list of gateway settings option names that `SigningDiagnostics` watches)';
+    /** The last commit of the 2026-12 maintenance that changed distributable bytes. */
+    private const MAINTENANCE_PACKAGE_LAST_BYTE_CHANGE = 'the takeover official-name fix of the 2026-12 maintenance PR (the official 3.1.2 update-checker names and the official customer-token user meta), with its review follow-up (exact update-checker names, the customer-token report only with other official evidence)';
     /** The batches 5 and 6 package before the WordPress point-release certification moved the admin-schemes provenance. */
     private const PRE_WP_POINT_RELEASE_PACKAGE_SHA256 = '1b7a5aca04ee09a79fae816cf2d18e34177c55f63a851bb95f0a113d9e91812f';
     /** The batch 4 package (#226); historical once batches 5 and 6 changed distributable bytes. */
@@ -1041,6 +1048,11 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             $content = self::read_repository_file($path);
             // The current package is the maintenance build; batches 5 and 6 merged through #228.
             self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $content, $path);
+            self::assertStringContainsString('UPayments request signing', $content, $path);
+            self::assertStringContainsString('Secret Key (HMAC)', $content, $path);
+            self::assertStringContainsString('#238', $content, $path);
+            self::assertStringContainsString(self::MAINTENANCE_2026_12_MERGED_MAIN, $content, $path);
+            self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_2026_12_PACKAGE_SHA256, $content, $path . ' still presents the superseded 2026-12 maintenance package');
             self::assertStringContainsString('#228', $content, $path);
             self::assertStringContainsString(substr(self::BATCH_5_6_MERGED_MAIN, 0, 7), $content, $path);
             self::assertStringContainsString('WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2', $content, $path);
@@ -1088,10 +1100,21 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** Maintenance 2026-12: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** UPayments request signing (HMAC): **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
             $release
         );
         self::assertStringContainsString('**Last change that changes distributable bytes:** ' . self::CURRENT_PACKAGE_LAST_BYTE_CHANGE, $release);
+        self::assertStringContainsString('at the `feat/hmac-request-signing` head (on top of `main` `' . self::MAINTENANCE_2026_12_MERGED_MAIN . '`, the #238 merge)', $release);
+        self::assertStringContainsString('- **Files added since the 2026-12 maintenance (3):** `src/Provider/RequestSigner.php`, `src/Provider/SigningSecret.php`, `src/Provider/SigningDiagnostics.php`.', $release);
+        // The 2026-12 maintenance package is history in the record, never the current line.
+        self::assertStringContainsString(
+            'Historical 2026-12 maintenance package (#238, superseded by the UPayments request signing): **' . self::MAINTENANCE_PACKAGE_FILES . ' files**, SHA-256 `' . self::SUPERSEDED_MAINTENANCE_2026_12_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('merged to `main` as `' . self::MAINTENANCE_2026_12_MERGED_MAIN . '`.', $release);
+        self::assertStringContainsString('**Last change that changed distributable bytes:** ' . self::MAINTENANCE_PACKAGE_LAST_BYTE_CHANGE, $release);
+        self::assertSame(1, substr_count($release, '**Last change that changes distributable bytes:**'), 'one current last-byte-change line');
+        self::assertStringNotContainsString('**Revamp development package (NOT owner accepted):** Maintenance 2026-12:', $release);
         self::assertStringContainsString('WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 11.4 certified', $release);
         self::assertStringNotContainsString('WordPress 6.9.12, 7.0.9 and 7.1.5 and WooCommerce 11.4 certified', $release);
         // The superseded package is history in the record, never the current line.
@@ -1129,6 +1152,11 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    maintenance_2026_12_merged_main: ' . self::MAINTENANCE_2026_12_MERGED_MAIN, $contract);
+        self::assertStringContainsString('    hmac_request_signing_branch: feat/hmac-request-signing', $contract);
+        self::assertStringContainsString('    hmac_request_signing_secret_setting: hmac_signature_key', $contract);
+        self::assertStringContainsString('    hmac_request_signing_fail_closed_without_secret: true', $contract);
+        self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_2026_12_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    maintenance_2026_12_certified_wordpress: 6.9.12, 7.0.9, 7.1.5, 7.2', $contract);
         self::assertStringContainsString("    maintenance_2026_12_wp_tested_up_to: '7.2'", $contract);
         self::assertStringContainsString('    maintenance_2026_12_certified_woocommerce: 10.8.2, 11.2.3, 11.3.2, 11.4.1', $contract);
@@ -1138,6 +1166,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_PACKAGE_SHA256, self::read_repository_file($path), $path);
             self::assertStringNotContainsString(self::SUPERSEDED_WC_11_4_PACKAGE_SHA256, self::read_repository_file($path), $path);
             self::assertStringNotContainsString(self::SUPERSEDED_WP_7_2_PACKAGE_SHA256, self::read_repository_file($path), $path);
+            self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_2026_12_PACKAGE_SHA256, self::read_repository_file($path), $path);
+            self::assertStringContainsString('UPayments request signing', self::read_repository_file($path), $path);
             self::assertStringContainsString('WooCommerce 11.4', self::read_repository_file($path), $path);
         }
         self::assertStringContainsString('    hardening_batch_5_6_merged_main: ' . self::BATCH_5_6_MERGED_MAIN, $contract);
