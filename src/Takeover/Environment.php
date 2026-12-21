@@ -506,6 +506,9 @@ final class Environment {
             // Network-wide on multisite ($wpdb->usermeta has no blog prefix).
             'usermeta' => isset($db->usermeta) && is_string($db->usermeta) && preg_match(self::IDENTIFIER, $db->usermeta) === 1
                 ? $db->usermeta : '',
+            // R3: multisite only ($wpdb->sitemeta is set on a network); '' on a single site.
+            'sitemeta' => isset($db->sitemeta) && is_string($db->sitemeta) && preg_match(self::IDENTIFIER, $db->sitemeta) === 1
+                ? $db->sitemeta : '',
             'orders' => $prefix . 'wc_orders',
             'orders_meta' => $prefix . 'wc_orders_meta',
             // WPML String Translation; may not exist (Checks::multilingual() checks first).

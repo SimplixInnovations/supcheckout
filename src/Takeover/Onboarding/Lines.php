@@ -75,6 +75,18 @@ final class Lines {
         foreach (isset($reported['official_user_meta']) && is_array($reported['official_user_meta']) ? $reported['official_user_meta'] : array() as $key => $users) {
             $lines[] = 'reported (never removed): user meta ' . (string) $key . ' (written by the official UPayments plugin 3.2+) on ' . (int) $users . ' user(s), counted network-wide on multisite; SUPCheckout never reads or deletes it';
         }
+        $official = isset($reported['official_data']) && is_array($reported['official_data']) ? $reported['official_data'] : array();
+        $parts = array();
+        foreach (array('options' => 'options', 'transients' => 'transients', 'cron_hooks' => 'cron', 'network_options' => 'network_options') as $key => $label) {
+            $names = isset($official[$key]) && is_array($official[$key]) ? array_map('strval', $official[$key]) : array();
+            if ($names !== array()) {
+                $parts[] = $label . '=' . implode(',', $names);
+            }
+        }
+        if ($parts !== array()) {
+            // S1: Finalize never deletes the official plugin's own data.
+            $lines[] = 'reported (never removed): data of the official UPayments plugin: ' . implode(' ', $parts) . '; UPayments\' own uninstall removes it (delete the UPayments plugin on the Plugins screen)';
+        }
         if (isset($reported['callback_route'])) {
             $lines[] = 'kept forever: the legacy callback route ' . (string) $reported['callback_route'];
         }

@@ -506,6 +506,34 @@ final class WordPressCopyStore implements FinalizeStore {
     }
 
     /**
+     * R3: on multisite, the sitemeta keys of the current network with this prefix. Read only,
+     * for Finalize's report; nothing in sitemeta is ever written or deleted.
+     *
+     * @param string $prefix     Prefix.
+     * @param string $after_name Exclusive lower bound.
+     * @param int    $limit      Maximum count.
+     * @return list<string>
+     */
+    public function network_option_names_with_prefix($prefix, $after_name, $limit) {
+        global $wpdb;
+        if (!function_exists('is_multisite') || !is_multisite() || !isset($wpdb->sitemeta) || !is_string($wpdb->sitemeta) || $wpdb->sitemeta === '') {
+            return array();
+        }
+        $network_id = function_exists('get_current_network_id') ? (int) get_current_network_id() : 1;
+        $prepared = $wpdb->prepare(
+            'SELECT meta_key FROM %i WHERE site_id = %d AND meta_key LIKE %s AND meta_key > %s ORDER BY meta_key ASC LIMIT %d',
+            $wpdb->sitemeta,
+            $network_id,
+            $wpdb->esc_like((string) $prefix) . '%',
+            (string) $after_name,
+            (int) $limit
+        );
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; Finalize reports network option names by prefix (no API lists them).
+        $names = $wpdb->get_col($prepared);
+        return is_array($names) ? array_values(array_map('strval', $names)) : array();
+    }
+
+    /**
      * Read-only presence (Finalize::plan() and the removal): never get_transient(), which
      * deletes an expired transient's rows. Without an external object cache, the value or
      * timeout row in the options table; with one, a cache lookup (wp_cache_get() never deletes).

@@ -33,7 +33,8 @@ final class Keys {
     public const TAKEOVER_COPY_MARKER = '_supcheckout_takeover_copy_v1';
     /**
      * Official 3.0.0 activation option holding the "Checkout (Block)" page ID (one of
-     * Keys::official_only()). Finalize removes the option but only reports the page.
+     * Keys::official_only()). Finalize reports the option and the page and removes neither
+     * (WordPress.org readiness S1).
      */
     public const OFFICIAL_BLOCK_CHECKOUT_PAGE_OPTION = 'upayments_block_checkout_page_id';
     /** The official 3.1.2+ update checker (slug `woocommerce-upayments`): exact names. */
@@ -215,9 +216,9 @@ final class Keys {
     /**
      * Written only by the official plugin (or, for the table, by SUPCheckout's dead
      * Subscription\Manager listener, removed in 0b Task 7: nothing ever fired its hook).
-     * Nothing copies them. Preflight reports them;
-     * Finalize clears the options, transients and cron hooks, but only reports the
-     * user meta and the tables and never deletes them.
+     * Nothing copies them. Preflight and Finalize report them and never delete any of them
+     * (WordPress.org readiness S1): UPayments' own uninstall removes them. On multisite the
+     * update checker's state is also read from sitemeta, report-only (R3).
      *
      * The update-checker names carry the official plugin's update-checker slug, which
      * changed between releases. Up to 3.1.1 it is `upayments-V2.2.1`, a version-carrying

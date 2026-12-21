@@ -25,6 +25,22 @@ final class LinesTest extends TestCase {
         ), $lines);
     }
 
+    public function test_reported_lines_list_the_official_data_finalize_keeps_and_who_removes_it(): void {
+        // S1 + R3 (WordPress.org readiness): Finalize never deletes the official plugin's own
+        // data; it lists the names left and says UPayments' own uninstall removes them.
+        $lines = Lines::reported_lines(array('official_data' => array(
+            'options' => array('external_updates-woocommerce-upayments', 'upayments_block_checkout_page_id'),
+            'transients' => array('upayments_cron_lock'),
+            'cron_hooks' => array('upay_hourly_cron_job'),
+            'network_options' => array('external_updates-woocommerce-upayments'),
+        )));
+
+        self::assertSame(array(
+            'reported (never removed): data of the official UPayments plugin: options=external_updates-woocommerce-upayments,upayments_block_checkout_page_id transients=upayments_cron_lock cron=upay_hourly_cron_job network_options=external_updates-woocommerce-upayments; UPayments\' own uninstall removes it (delete the UPayments plugin on the Plugins screen)',
+        ), $lines);
+        self::assertSame(array(), Lines::reported_lines(array('official_data' => array('options' => array(), 'transients' => array(), 'cron_hooks' => array(), 'network_options' => array()))), 'nothing left, no line');
+    }
+
     public function test_a_report_recorded_before_the_user_meta_count_existed_still_prints(): void {
         // A Finalize progress persisted by an earlier build has no official_user_meta key.
         self::assertSame(

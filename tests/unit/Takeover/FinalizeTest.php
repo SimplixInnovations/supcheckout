@@ -326,7 +326,7 @@ final class FinalizeTest extends TestCase {
 
     public function test_a_crash_at_any_step_is_resumed_by_running_finalize_again(): void {
         $steps = array('quiesced', 'verified', 'finalized', 'caches_flushed', 'cron_removed', 'orders_removed', 'users_removed',
-            'products_removed', 'options_removed', 'backups_removed', 'official_removed', 'ephemeral_removed', 'legacy_swept', 'settling', 'rescanned', 'table_retired');
+            'products_removed', 'options_removed', 'backups_removed', 'official_reported', 'ephemeral_removed', 'legacy_swept', 'settling', 'rescanned', 'table_retired');
         foreach ($steps as $index => $crash_at) {
             $this->setUp();
             $order = $this->seed_cut_over();
@@ -719,7 +719,7 @@ final class FinalizeTest extends TestCase {
         self::assertContains('puc_cron_check_updates-upayments-V2.2.1', $this->hooks());
         self::assertSame('1', get_option('_transient_upayments_cron_lock'), 'its cron mutex survives');
         self::assertSame(array('checked' => 2), get_option('external_updates-upayments-V2.2.1'), 'its options survive');
-        self::assertSame(0, $result['removed']['official_cron']);
+        self::assertArrayNotHasKey('official_cron', $result['removed'], 'S1: Finalize has no official removal counter');
     }
 
     public function test_a_missing_or_future_cut_over_time_refuses_finalize_even_when_forced(): void {
@@ -788,17 +788,40 @@ final class FinalizeTest extends TestCase {
         })), 'no spurious drop is journaled');
     }
 
-    public function test_official_leftovers_and_legacy_ephemeral_rows_are_removed_by_storage_type(): void {
+    public function test_official_data_is_reported_and_kept_while_legacy_ephemeral_rows_are_removed_by_storage_type(): void {
         $this->seed_cut_over();
         $this->seed_leftovers();
         $translated = get_option('woocommerce_gateway_order');
+        $official_rows = array();
+        foreach (array('upayments_block_checkout_page_id', 'upay_subscription_settings', 'external_updates-upayments-V2.2.1',
+            'external_updates-woocommerce-upayments', '_transient_upayments_cron_lock', '_transient_timeout_upayments_cron_lock') as $name) {
+            $official_rows[$name] = $GLOBALS['supcheckout_test_options'][$name];
+        }
 
         $result = $this->finalize()->run(true);
 
         self::assertTrue($result['ok'], (string) json_encode($result));
-        foreach (array('upayments_block_checkout_page_id', 'upay_subscription_settings',
-            'external_updates-upayments-V2.2.1', 'external_updates-woocommerce-upayments', '_transient_upayments_cron_lock', '_transient_timeout_upayments_cron_lock',
-            'simplixpay_upay_order_lock_v1_99', 'simplixpay_upay_status_v1_0123456789abcdef_bucket', 'upayments_payment_methods_rate_gate_live',
+        // S1 (WordPress.org readiness): Finalize never deletes the official plugin's own data.
+        // It lists what remains; UPayments' own uninstall removes it.
+        foreach ($official_rows as $name => $value) {
+            self::assertSame($value, $GLOBALS['supcheckout_test_options'][$name] ?? null, $name . ' kept');
+        }
+        self::assertContains('upay_hourly_cron_job', $this->hooks(), 'the official hourly cron is kept');
+        self::assertContains('puc_cron_check_updates-upayments-V2.2.1', $this->hooks(), 'the official update-checker cron is kept');
+        self::assertContains('puc_cron_check_updates-woocommerce-upayments', $this->hooks(), 'the official 3.1.2+ update-checker cron is kept');
+        self::assertSame(array(
+            'options' => array('external_updates-upayments-V2.2.1', 'external_updates-woocommerce-upayments', 'upay_subscription_settings', 'upayments_block_checkout_page_id'),
+            'transients' => array('upayments_cron_lock'),
+            'cron_hooks' => array('puc_cron_check_updates-upayments-V2.2.1', 'puc_cron_check_updates-woocommerce-upayments', 'upay_hourly_cron_job'),
+            'network_options' => array(),
+        ), $result['reported']['official_data']);
+        foreach (array('official_cron', 'official_options', 'official_transients') as $counter) {
+            self::assertArrayNotHasKey($counter, $result['removed'], $counter . ': nothing official is ever counted as removed');
+        }
+        self::assertContains('official_reported', $result['steps']);
+        self::assertNotContains('official_removed', $result['steps']);
+        // SUPCheckout's own legacy-named ephemeral rows are still removed.
+        foreach (array('simplixpay_upay_order_lock_v1_99', 'simplixpay_upay_status_v1_0123456789abcdef_bucket', 'upayments_payment_methods_rate_gate_live',
             '_transient_upay_pm_v3_0123456789abcdef', '_transient_timeout_upay_pm_v3_0123456789abcdef', '_transient_timeout_upay_pm_v3_fedcba9876543210') as $name) {
             self::assertArrayNotHasKey($name, $GLOBALS['supcheckout_test_options'], $name . ' removed');
         }
@@ -812,15 +835,9 @@ final class FinalizeTest extends TestCase {
         self::assertContains('puc_cron_check_updates-upayments-kfast', $this->hooks(), 'a sibling slug\'s cron event kept');
         self::assertSame('kept', get_option('some_other_plugin_option'));
         self::assertSame($translated, get_option('woocommerce_gateway_order'), 'the translated third-party value is kept');
-        self::assertNotContains('upay_hourly_cron_job', $this->hooks());
-        self::assertNotContains('puc_cron_check_updates-upayments-V2.2.1', $this->hooks());
-        self::assertNotContains('puc_cron_check_updates-woocommerce-upayments', $this->hooks());
         self::assertContains('other_plugin_cron', $this->hooks());
-        self::assertSame(4, $result['removed']['official_options']);
         self::assertSame('3.0.0', get_option('your_gateway_version'), 'a generic gateway-template option name another plugin may own: never deleted');
         self::assertSame(array('your_gateway_version'), $result['reported']['shared_options']);
-        self::assertSame(1, $result['removed']['official_transients']);
-        self::assertSame(3, $result['removed']['official_cron']);
         self::assertSame(3, $result['removed']['ephemeral_options']);
         self::assertSame(2, $result['removed']['ephemeral_transients']);
         // Reported, never removed.
@@ -833,6 +850,29 @@ final class FinalizeTest extends TestCase {
         self::assertSame(array('87654321'), $this->store->user_meta[42]['customer_unique_token']);
         // Only user 3's two copied legacy keys are removed (seed_cut_over()).
         self::assertSame(2, $result['removed']['user_meta']);
+    }
+
+    public function test_on_multisite_the_official_update_checker_state_in_sitemeta_is_reported_and_kept(): void {
+        // R3: on a network the official update checker keeps its state as a network option.
+        $this->seed_cut_over();
+        $this->store->network_options = array(
+            'external_updates-woocommerce-upayments' => array('checked' => 7),
+            'external_updates-upayments-V2.2.1' => array('checked' => 8),
+            // R1 and sibling slugs: never official.
+            'external_updates-upayments' => array('checked' => 9),
+            'external_updates-woocommerce-upayments-kfast' => array('checked' => 10),
+        );
+        $network_before = $this->store->network_options;
+        self::age(31);
+
+        $plan = $this->finalize()->plan();
+        $result = $this->finalize()->run(true);
+
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        $expected = array('external_updates-upayments-V2.2.1', 'external_updates-woocommerce-upayments');
+        self::assertSame($expected, $plan['reported']['official_data']['network_options'], 'the dry run reports them');
+        self::assertSame($expected, $result['reported']['official_data']['network_options']);
+        self::assertSame($network_before, $this->store->network_options, 'report-only: nothing in sitemeta is touched');
     }
 
     public function test_the_customer_token_user_meta_is_reported_only_with_other_official_evidence(): void {

@@ -474,6 +474,21 @@ final class FakeCopyStore implements FinalizeStore {
         return array_slice($ids, 0, $limit);
     }
 
+    /** @var array<string, mixed> Network options (sitemeta) of the current network; empty on a single site. */
+    public $network_options = array();
+
+    public function network_option_names_with_prefix($prefix, $after_name, $limit) {
+        $names = array();
+        foreach (array_keys($this->network_options) as $name) {
+            $name = (string) $name;
+            if (strpos($name, (string) $prefix) === 0 && strcmp($name, (string) $after_name) > 0) {
+                $names[] = $name;
+            }
+        }
+        sort($names, SORT_STRING);
+        return array_slice($names, 0, $limit);
+    }
+
     public function option_names_with_prefix($prefix, $after_name, $limit) {
         $names = array();
         foreach (array_keys($GLOBALS['supcheckout_test_options']) as $name) {

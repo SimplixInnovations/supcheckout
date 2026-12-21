@@ -727,7 +727,11 @@ final class PreflightTest extends TestCase {
             'options' => array('external_updates-upayments-V2.2.1', 'your_gateway_version'),
             'transients' => array('upayments_cron_lock'),
             'cron_hooks' => array('puc_cron_check_updates-upayments-V2.2.1', 'upay_hourly_cron_job'),
+            'network_options' => array(),
         ), $fact['data']);
+        // S1 (WordPress.org readiness): Finalize never removes it either.
+        self::assertSame('Data written only by the official UPayments plugin was found. SUPCheckout never removes it, not even at Finalize; UPayments\' own uninstall removes it (delete the UPayments plugin on the Plugins screen).', $fact['message']);
+        self::assertSame(array(), $db->executed_matching('SELECT meta_key FROM'), 'a single site has no sitemeta to read');
 
         $query = $db->executed_matching('option_name IN (')[0];
         $official = Keys::official_only();
@@ -740,6 +744,30 @@ final class PreflightTest extends TestCase {
         self::assertSame($expected_args, $query['args']);
 
         self::assertNull(PreflightFixtures::find(Preflight::run_with(PreflightFixtures::env())['facts'], 'official_only_names'));
+    }
+
+    public function test_on_multisite_the_official_update_checker_state_in_sitemeta_is_reported(): void {
+        // R3: a network-activated official update checker keeps its state in sitemeta. The
+        // fake database returns every listed row whatever the WHERE clause, so the R1 bare
+        // slug and a sibling slug also prove the PHP-side match is exact.
+        $db = PreflightFixtures::db(array('SELECT meta_key FROM' => array(
+            'external_updates-upayments',
+            'external_updates-upayments-V2.2.1',
+            'external_updates-woocommerce-upayments',
+            'external_updates-woocommerce-upayments-kfast',
+        )));
+        $db->sitemeta = 'wp_sitemeta';
+
+        $report = Preflight::run_with(PreflightFixtures::env(array('db' => $db)));
+
+        $fact = PreflightFixtures::find($report['facts'], 'official_only_names');
+        self::assertNotNull($fact, 'network options alone are evidence enough to report');
+        self::assertSame(array('external_updates-upayments-V2.2.1', 'external_updates-woocommerce-upayments'), $fact['data']['network_options']);
+        $query = $db->executed_matching('SELECT meta_key FROM')[0];
+        self::assertSame(array('wp_sitemeta', Keys::OFFICIAL_UPDATE_CHECKER_OPTION, 'external\\_updates-upayments%'), $query['args']);
+        self::assertSame(array(), array_filter($db->executed, static function ($statement) {
+            return preg_match('/^\s*(SELECT|SHOW)\s/i', $statement['query']) !== 1;
+        }), 'read-only');
     }
 
     public function test_official_only_transients_held_in_an_external_object_cache_are_reported(): void {
@@ -771,6 +799,7 @@ final class PreflightTest extends TestCase {
             'options' => array('external_updates-woocommerce-upayments'),
             'transients' => array(),
             'cron_hooks' => array('puc_cron_check_updates-woocommerce-upayments'),
+            'network_options' => array(),
         ), $fact['data']);
         $args = $db->executed_matching('option_name IN (')[0]['args'];
         self::assertContains('external_updates-woocommerce-upayments', $args, 'an exact name, not a LIKE prefix');

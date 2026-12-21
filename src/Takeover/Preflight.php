@@ -843,15 +843,18 @@ final class Preflight {
     }
 
     /**
-     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>} $names
+     * Report-only (WordPress.org readiness S1): SUPCheckout never removes the official
+     * plugin's own data, not even at Finalize; R3 adds its network options on multisite.
+     *
+     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>, network_options: list<string>} $names
      * @return array{severity:string, code:string, message:string, data:array<string,mixed>}|null
      */
     private static function official_only_names(array $names) {
-        if ($names['options'] === array() && $names['transients'] === array() && $names['cron_hooks'] === array()) {
+        if ($names['options'] === array() && $names['transients'] === array() && $names['cron_hooks'] === array() && $names['network_options'] === array()) {
             return null;
         }
         return self::finding(self::FACT, self::OFFICIAL_ONLY_NAMES,
-            __('Data written only by the official UPayments plugin was found. It is left in place until Finalize.', 'supcheckout'),
+            __('Data written only by the official UPayments plugin was found. SUPCheckout never removes it, not even at Finalize; UPayments\' own uninstall removes it (delete the UPayments plugin on the Plugins screen).', 'supcheckout'),
             $names);
     }
 
@@ -879,13 +882,14 @@ final class Preflight {
     }
 
     /**
-     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>} $names OfficialFootprint::names().
+     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>, network_options: list<string>} $names OfficialFootprint::names().
      * @return bool Any official-only name other than a shared one (FinalizeRemoval::SHARED_OPTIONS).
      */
     private static function has_official_names(array $names) {
         return array_diff($names['options'], FinalizeRemoval::SHARED_OPTIONS) !== array()
             || $names['transients'] !== array()
-            || $names['cron_hooks'] !== array();
+            || $names['cron_hooks'] !== array()
+            || $names['network_options'] !== array();
     }
 
     /**
@@ -906,7 +910,7 @@ final class Preflight {
      * Hazard 7: reported only; the switch never deletes the page or changes the field.
      *
      * @param Environment                                                                       $env   Environment.
-     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>} $names Official names.
+     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>, network_options: list<string>} $names Official names.
      * @return array{severity:string, code:string, message:string, data:array<string,mixed>}|null
      */
     private static function leftovers(Environment $env, array $names) {

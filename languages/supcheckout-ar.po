@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-21T14:00:31+00:00\n"
+"PO-Revision-Date: 2026-12-21T14:21:29+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -1370,19 +1370,19 @@ msgstr ""
 msgid "A cache answered the payment callback test request. Exclude wc-api requests from page, server and CDN caching so every callback reaches the store."
 msgstr ""
 
-#: src/Takeover/Preflight.php:854
-msgid "Data written only by the official UPayments plugin was found. It is left in place until Finalize."
-msgstr ""
+#: src/Takeover/Preflight.php:857
+msgid "Data written only by the official UPayments plugin was found. SUPCheckout never removes it, not even at Finalize; UPayments' own uninstall removes it (delete the UPayments plugin on the Plugins screen)."
+msgstr "عُثر على بيانات كتبتها إضافة UPayments الرسمية وحدها. لا يحذفها SUPCheckout أبدًا، ولا حتى عند الإنهاء؛ وتحذفها عملية إلغاء التثبيت الخاصة بـ UPayments (احذف إضافة UPayments من شاشة الإضافات)."
 
-#: src/Takeover/Preflight.php:877
+#: src/Takeover/Preflight.php:880
 msgid "User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept; SUPCheckout never reads or deletes it. The count covers every user of this WordPress installation (the whole network on multisite)."
 msgstr ""
 
-#: src/Takeover/Preflight.php:901
+#: src/Takeover/Preflight.php:905
 msgid "An unused UPayments subscriptions table exists. It is reported only and never changed."
 msgstr ""
 
-#: src/Takeover/Preflight.php:918
+#: src/Takeover/Preflight.php:922
 msgid "Leftovers from the official UPayments plugin were found. Review them; the switch never deletes pages or changes checkout fields."
 msgstr ""
 

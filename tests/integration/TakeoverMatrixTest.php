@@ -26,7 +26,8 @@
  *                 over, rerun_verify: the same result, in a fresh process;
  *   finalize      (guarded: only when src/Takeover/Finalize.php exists, 0b Task 11) the irreversible
  *                 finalize forced after review, with one legacy value made to differ;
- *   finalized     legacy names removed only where they verified equal.
+ *   finalized     legacy names removed only where they verified equal; the official
+ *                 plugin's own data kept and reported (S1).
  * Pre-0b SUPCheckout lane: pre0b_seed, pre0b_switch, pre0b_rollback, pre0b_rerun.
  * Large-store cells (A5-02 adds the web-memory walks; the WP-CLI end-to-end switch is kept):
  *   large-store      large_seed, large_copy (WP-CLI copy and verify; it stops before the
@@ -491,6 +492,40 @@ if ($phase === 'rerun_verify') {
  *
  * @return bool
  */
+/**
+ * What the official plugin left that Finalize must keep (S1): its Keys::official_only()
+ * options, cron hooks and user meta key counts, by name. The values of the options are
+ * compared too, so a rewrite is caught as well as a deletion.
+ *
+ * @return array<string, mixed>
+ */
+function supcheckout_matrix_official_left() {
+    global $wpdb;
+    $official = Keys::official_only();
+    $options = array();
+    foreach (array_merge($official['options'], array('_transient_upayments_cron_lock')) as $name) {
+        $value = get_option($name, null);
+        if ($value !== null) {
+            $options[$name] = md5((string) maybe_serialize($value));
+        }
+    }
+    $hooks = array();
+    foreach ((array) _get_cron_array() as $events) {
+        foreach (array_keys((array) $events) as $hook) {
+            if (in_array($hook, $official['cron_hooks'], true) || Keys::is_official_update_checker_name((string) $hook, $official['cron_hook_prefixes'])) {
+                $hooks[$hook] = true;
+            }
+        }
+    }
+    ksort($hooks);
+    ksort($options);
+    $user_meta = array();
+    foreach ($official['user_meta'] as $key) {
+        $user_meta[$key] = (int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE meta_key = %s', $wpdb->usermeta, $key));
+    }
+    return array('options' => $options, 'cron_hooks' => array_keys($hooks), 'user_meta' => $user_meta);
+}
+
 function supcheckout_matrix_has_finalize() {
     $has = is_file(dirname(__DIR__, 2) . '/src/Takeover/Finalize.php');
     if (!$has) {
@@ -517,10 +552,14 @@ if ($phase === 'finalize') {
         $wpdb->query($wpdb->prepare('UPDATE %i SET meta_value = %s WHERE post_id = %d AND meta_key = %s', $wpdb->postmeta, 'matrix-diverged', $diverged, 'UPayments_Auth'));
     }
     update_option('supcheckout_matrix_diverged_order', $diverged, false);
+    // S1 (WordPress.org readiness): whatever the official plugin left is kept by Finalize.
+    supcheckout_matrix_save('official-before-finalize.json', supcheckout_matrix_official_left());
     $finalize = supcheckout_matrix_wp('supcheckout takeover finalize --yes --force-after-review');
     supcheckout_cert_note('finalize output: ' . $finalize->stdout);
     supcheckout_cert_assert($finalize->return_code === CliCommands::CONFLICTS, 'finalize --yes --force-after-review finalizes and exits 8 for the kept value: ' . $finalize->stdout . $finalize->stderr);
     supcheckout_cert_assert(preg_match('/kept: \S+ UPayments_Auth /', $finalize->stdout) === 1, 'the differing UPayments_Auth is reported as kept');
+    supcheckout_cert_assert(preg_match('/^takeover finalize steps: .*\bofficial_reported\b/m', $finalize->stdout) === 1
+        && strpos($finalize->stdout, 'official_removed') === false, 'S1: the official phase only reports: ' . $finalize->stdout);
     return;
 }
 
@@ -550,7 +589,8 @@ if ($phase === 'finalized') {
     }
     supcheckout_cert_assert(true, 'finalize removed every verified-equal legacy order key and every takeover marker');
     supcheckout_cert_assert(has_action('woocommerce_api_wc_upayments') !== false, 'the legacy callback route is kept forever');
-    supcheckout_cert_assert(!wp_next_scheduled('upay_hourly_cron_job'), 'the official hourly cron is cleared');
+    $official_before = supcheckout_matrix_load('official-before-finalize.json');
+    supcheckout_cert_assert(supcheckout_matrix_official_left() === $official_before, 'S1: Finalize kept every official option, cron event and user meta: ' . wp_json_encode($official_before));
     if ($version === '3.0.0') {
         $page = (int) supcheckout_matrix_load('block-page.json')['page'];
         supcheckout_cert_assert($page > 0 && get_post_status($page) === 'publish', 'the official "Checkout (Block)" page is reported, never removed');

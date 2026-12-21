@@ -32,11 +32,11 @@ defined('ABSPATH') || exit;
  *   exist only for Rollback. SettingsCopier makes no backup: its restore source is the
  *   legacy gateway settings option itself, which is a protected identity and stays (keeping
  *   it is fail-safe; settings reads after cutover take woocommerce_supcheckout_settings first);
- * - official: everything only the official plugin owns, in one unit that Finalize starts with
- *   a fresh official_active check: its Keys::official_only() cron events (exact hooks and the
- *   update-checker prefixes), options (exact and by prefix, except SHARED_OPTIONS, a generic
- *   name another plugin may own; reported) and transients (its `upayments_cron_lock` cron
- *   mutex among them). Its tables are reported by Finalize, never touched;
+ * - official: report-only (WordPress.org readiness S1). Finalize never deletes the official
+ *   plugin's own data: its Keys::official_only() cron events, options, transients, tables,
+ *   user meta and pages stay, and Finalize reports their names (official_data()); UPayments'
+ *   own uninstall removes them. The phase is kept, as a no-op unit, so a removal progress
+ *   stored by an earlier build resumes;
  * - ephemeral: legacy rows by storage type (Keys::ephemeral_storage()): plain options by
  *   name, transients through delete_transient() plus orphaned timeout rows; GET_LOCK() names
  *   have no rows;
@@ -83,9 +83,9 @@ final class FinalizeRemoval {
     private const ORDER = array(self::PHASE_CRON, self::PHASE_ORDERS, self::PHASE_USERS, self::PHASE_PRODUCTS, self::PHASE_OPTIONS,
         self::PHASE_BACKUPS, self::PHASE_OFFICIAL, self::PHASE_EPHEMERAL, self::PHASE_TABLE, self::PHASE_DONE);
 
-    /** Removal counters, in report order. */
-    private const COUNTERS = array('legacy_cron', 'official_cron', 'order_meta', 'markers', 'user_meta', 'product_meta', 'options',
-        'takeover_backups', 'official_options', 'official_transients', 'ephemeral_options', 'ephemeral_transients', 'billing_table');
+    /** Removal counters, in report order. Nothing official is ever removed (S1), so none counts it. */
+    private const COUNTERS = array('legacy_cron', 'order_meta', 'markers', 'user_meta', 'product_meta', 'options',
+        'takeover_backups', 'ephemeral_options', 'ephemeral_transients', 'billing_table');
 
     /** @return array{phase:string, cursor:int|string} */
     public static function start() {
@@ -123,7 +123,8 @@ final class FinalizeRemoval {
             case self::PHASE_BACKUPS:
                 return self::backups($store, $apply);
             case self::PHASE_OFFICIAL:
-                return self::official($store, $system, $apply);
+                // S1: report-only; Finalize::capture_reported() lists the names (official_data()).
+                return self::result(self::CONTINUE_RUN, self::PHASE_EPHEMERAL, '0:');
             case self::PHASE_EPHEMERAL:
                 return self::ephemeral($store, (string) $cursor, $apply);
             default:
@@ -248,6 +249,65 @@ final class FinalizeRemoval {
     }
 
     /**
+     * S1 + R3: the names of the official plugin's own data that remain, for Finalize's report.
+     * Nothing here is ever removed: UPayments' own uninstall removes it. Network options are
+     * the official update checker's state on multisite (sitemeta of the current network).
+     * Names only, never a value.
+     *
+     * @param FinalizeStore $store  Store.
+     * @param CutoverSystem $system Cron.
+     * @return array{options:list<string>, transients:list<string>, cron_hooks:list<string>, network_options:list<string>}
+     */
+    public static function official_data(FinalizeStore $store, CutoverSystem $system) {
+        $official = Keys::official_only();
+        $options = self::official_option_names($store);
+        sort($options, SORT_STRING);
+        $transients = array();
+        foreach ($official['transients'] as $transient) {
+            if ($store->transient_exists($transient)) {
+                $transients[] = $transient;
+            }
+        }
+        $hooks = array();
+        foreach ($system->cron_events() as $event) {
+            if (self::is_official_cron($event['hook'])) {
+                $hooks[$event['hook']] = true;
+            }
+        }
+        $hooks = array_keys($hooks);
+        sort($hooks, SORT_STRING);
+        sort($transients, SORT_STRING);
+        return array('options' => $options, 'transients' => $transients, 'cron_hooks' => $hooks, 'network_options' => self::official_network_option_names($store));
+    }
+
+    /**
+     * R3: the official update-checker names in sitemeta (the exact 3.1.2+ name and the
+     * versioned prefixes, matched exactly through Keys::is_official_update_checker_name()).
+     *
+     * @param FinalizeStore $store Store.
+     * @return list<string>
+     */
+    private static function official_network_option_names(FinalizeStore $store) {
+        $official = Keys::official_only();
+        $names = array();
+        foreach (array_merge(array(Keys::OFFICIAL_UPDATE_CHECKER_OPTION), $official['option_prefixes']) as $prefix) {
+            $after = '';
+            do {
+                $batch = $store->network_option_names_with_prefix($prefix, $after, self::OPTION_BATCH);
+                foreach ($batch as $name) {
+                    if ($name === Keys::OFFICIAL_UPDATE_CHECKER_OPTION || Keys::is_official_update_checker_name($name, $official['option_prefixes'])) {
+                        $names[$name] = true;
+                    }
+                }
+                $after = $batch === array() ? $after : (string) end($batch);
+            } while (count($batch) === self::OPTION_BATCH);
+        }
+        $names = array_keys($names);
+        sort($names, SORT_STRING);
+        return $names;
+    }
+
+    /**
      * Whether anything shows the official plugin ran on this store: the takeover recorded
      * deactivating it, or an official-only option (other than a shared one), transient or
      * cron event exists. Reads only.
@@ -261,7 +321,7 @@ final class FinalizeRemoval {
         if (isset($state[Rollback::OFFICIAL_RECORD]) && is_string($state[Rollback::OFFICIAL_RECORD]) && $state[Rollback::OFFICIAL_RECORD] !== '') {
             return true;
         }
-        if (self::official_option_names($store) !== array()) {
+        if (self::official_option_names($store) !== array() || self::official_network_option_names($store) !== array()) {
             return true;
         }
         foreach (Keys::official_only()['transients'] as $transient) {
@@ -560,45 +620,6 @@ final class FinalizeRemoval {
             }
             $after = $batch === array() ? $after : (string) end($batch);
         } while (count($batch) === self::OPTION_BATCH);
-        return $result;
-    }
-
-    /**
-     * @param FinalizeStore $store  Store.
-     * @param CutoverSystem $system Cron (a RollbackSystem when $apply).
-     * @param bool          $apply  Remove.
-     * @return array{status:string, progress:array{phase:string, cursor:int|string}, removed:array<string,int>, kept:list<array<string,mixed>>}
-     */
-    private static function official(FinalizeStore $store, CutoverSystem $system, $apply) {
-        $result = self::result(self::CONTINUE_RUN, self::PHASE_EPHEMERAL, '0:');
-        foreach ($system->cron_events() as $event) {
-            if (!self::is_official_cron($event['hook'])) {
-                continue;
-            }
-            if ($apply && !self::unschedule($system, $event)) {
-                return self::result(self::FAILED, self::PHASE_OFFICIAL, '');
-            }
-            ++$result['removed']['official_cron'];
-        }
-        $official = Keys::official_only();
-        foreach (self::official_option_names($store) as $name) {
-            if ($apply && !self::delete_option_row($name, get_option($name, null))) {
-                return self::result(self::FAILED, self::PHASE_OFFICIAL, '');
-            }
-            ++$result['removed']['official_options'];
-        }
-        foreach ($official['transients'] as $transient) {
-            if (!$store->transient_exists($transient)) {
-                continue;
-            }
-            if ($apply) {
-                Journal::record('transient', $transient, true, null, self::AUDIT);
-                if (!$store->delete_transient($transient)) {
-                    return self::result(self::FAILED, self::PHASE_OFFICIAL, '');
-                }
-            }
-            ++$result['removed']['official_transients'];
-        }
         return $result;
     }
 

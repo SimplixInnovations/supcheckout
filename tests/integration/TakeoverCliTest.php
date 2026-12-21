@@ -559,8 +559,9 @@ if ($phase === 'finalize') {
     update_option('_transient_timeout_upayments_cron_lock', time() - 60, false);
     update_option('_transient_upayments_cron_lock', '1', false);
     // Official 3.1.2 and later: the update checker's slug is woocommerce-upayments (Finalize
-    // clears its option and cron event). Official 3.2: a phone-derived customer token in
-    // user meta (Finalize keeps it and reports the user count).
+    // reports its option and cron event and keeps them: S1, UPayments' own uninstall removes
+    // them). Official 3.2: a phone-derived customer token in user meta (Finalize keeps it and
+    // reports the user count).
     update_option('external_updates-woocommerce-upayments', array('lastCheck' => time()), false);
     if (wp_next_scheduled('puc_cron_check_updates-woocommerce-upayments') === false) {
         wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'puc_cron_check_updates-woocommerce-upayments');
@@ -593,6 +594,12 @@ if ($phase === 'finalize') {
     supcheckout_cert_assert($dry->return_code === CliCommands::OK && is_array($plan) && $plan['would_refuse'] === array('too_early') && $plan['removed']['order_meta'] === $equal, 'the dry run predicts exactly the ' . $equal . ' verified-equal legacy order keys (and still exits 0): ' . $dry->stdout . $dry->stderr);
     supcheckout_cert_assert($snapshot() === $before, 'the dry run wrote nothing (takeover, official, ephemeral and cron options, user, product and order meta, both billing tables)');
     supcheckout_cert_assert(is_array($plan) && ($plan['reported']['official_user_meta'] ?? null) === array('customer_unique_token' => 1), 'the dry run reports the official customer token by user count: ' . wp_json_encode($plan['reported'] ?? null));
+    $official_data = $plan['reported']['official_data'] ?? array();
+    supcheckout_cert_assert(in_array('external_updates-woocommerce-upayments', (array) ($official_data['options'] ?? array()), true)
+        && in_array('puc_cron_check_updates-woocommerce-upayments', (array) ($official_data['cron_hooks'] ?? array()), true)
+        && in_array('upayments_cron_lock', (array) ($official_data['transients'] ?? array()), true)
+        && !in_array('external_updates-woocommerce-upayments-kfast', (array) ($official_data['options'] ?? array()), true),
+        'S1: the dry run lists the official data Finalize keeps, and no sibling slug: ' . wp_json_encode($official_data));
     supcheckout_cert_note('dry-run plan: ' . $dry->stdout);
 
     // Deterministic outcome: exactly what the dry run predicted for this cell.
@@ -620,7 +627,9 @@ if ($phase === 'finalize') {
     supcheckout_cert_assert($kept === $expected_kept, 'finalize kept exactly the predicted names: ' . wp_json_encode($kept) . ' vs ' . wp_json_encode($expected_kept));
     supcheckout_cert_assert(strpos($finalize->stdout . $finalize->stderr, 'removal_unsettled') === false, 'the removal settled (no late writer kept recreating legacy names)');
     $steps = supcheckout_takeover_cert_steps($finalize->stdout, 'finalize');
-    foreach (array('quiesced', 'verified', 'finalized', 'caches_flushed', 'orders_removed', 'legacy_swept', 'settling', 'rescanned', 'legacy_removed') as $step) {
+    supcheckout_cert_assert(strpos($finalize->stdout, 'reported (never removed): data of the official UPayments plugin: ') !== false
+        && strpos($finalize->stdout, "UPayments' own uninstall removes it") !== false, 'S1: finalize prints the official data it keeps and who removes it: ' . $finalize->stdout);
+    foreach (array('quiesced', 'verified', 'finalized', 'caches_flushed', 'orders_removed', 'official_reported', 'legacy_swept', 'settling', 'rescanned', 'legacy_removed') as $step) {
         supcheckout_cert_assert(in_array($step, $steps, true), 'finalize reached ' . $step . ': ' . wp_json_encode($steps));
     }
     supcheckout_cert_assert(array_search('finalized', $steps, true) < array_search('orders_removed', $steps, true), 'the transition happens before the legacy names are removed');
@@ -655,14 +664,10 @@ if ($phase === 'finalized') {
     global $wpdb;
     $backups = (array) $wpdb->get_col($wpdb->prepare('SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like(\Simplixi\SUPCheckout\Takeover\ThirdPartyTranslator::BACKUP_PREFIX) . '%'));
     supcheckout_cert_assert(preg_grep('/^' . preg_quote(\Simplixi\SUPCheckout\Takeover\ThirdPartyTranslator::BACKUP_PREFIX, '/') . '[a-f0-9]{64}$/D', $backups) === array(), 'the takeover backups are removed: ' . wp_json_encode($backups));
-    $crons = function_exists('_get_cron_array') ? (array) _get_cron_array() : array();
-    foreach ($crons as $hooks) {
-        foreach (array_keys((array) $hooks) as $hook) {
-            supcheckout_cert_assert(!in_array($hook, Keys::official_only()['cron_hooks'], true), 'no official cron event is left: ' . $hook);
-            supcheckout_cert_assert(!Keys::is_official_update_checker_name((string) $hook, Keys::official_only()['cron_hook_prefixes']), 'no official update-checker cron event is left: ' . $hook);
-        }
-    }
-    supcheckout_cert_assert(get_option('external_updates-woocommerce-upayments', 'absent') === 'absent', 'the official 3.1.2 update-checker option is removed');
+    // S1 (WordPress.org readiness): Finalize never deletes the official plugin's own data.
+    supcheckout_cert_assert(wp_next_scheduled('puc_cron_check_updates-woocommerce-upayments') !== false, 'the official 3.1.2 update-checker cron event is kept');
+    supcheckout_cert_assert(is_array(get_option('external_updates-woocommerce-upayments', 'absent')), 'the official 3.1.2 update-checker option is kept');
+    supcheckout_cert_assert(get_option('_transient_upayments_cron_lock', 'absent') === '1', 'the official cron mutex is kept');
     supcheckout_cert_assert(get_user_meta(1, 'customer_unique_token', true) === '12345678', 'the official customer token is customer data: never removed');
     supcheckout_cert_assert(get_option('external_updates-woocommerce-upayments-kfast', 'absent') === array('lastCheck' => 1), 'a sibling update-checker option is kept');
     supcheckout_cert_assert(wp_next_scheduled('puc_cron_check_updates-woocommerce-upayments-kfast') !== false, 'a sibling update-checker cron event is kept');
