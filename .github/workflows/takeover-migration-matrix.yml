@@ -12,8 +12,8 @@ name: Takeover Migration Matrix
 # WCML dimension: WPML/WCML are paid and licensed and are never installed in CI (AGENTS.md).
 # The HPOS cells seed WCML's gateway-restriction option shapes and assert the takeover's
 # actual contract for them (reported by Preflight for review, never written, journaled or
-# restored); the legacy cells run without them. 4 refs x 2 storage modes covers WCML on and
-# off for every ref and both storage modes for every ref in 8 cells instead of 16. Real WCML
+# restored); the legacy cells run without them. 5 refs x 2 storage modes covers WCML on and
+# off for every ref and both storage modes for every ref in 10 cells instead of 20. Real WCML
 # is covered by the owner's staging rehearsal (the staging store runs WPML/WCML).
 #
 # Official-plugin activation: SUPCheckout never deactivates or activates the official plugin
@@ -85,13 +85,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [V2.0.5, upayments-V2.2.1, '3.0.0', '3.1.1']
+        ref: [V2.0.5, upayments-V2.2.1, '3.0.0', '3.1.1', '3.2.6']
         storage: [hpos, legacy]
         include:
           # Provenance: github.com/upaymentskwt/woocommerce, resolved with `git ls-remote`
           # on 2026-10-18 (2.x exist only as branches; 3.x are tags). `tree` is the SHA-256 of
           # the sorted `sha256sum` list (text mode) of every file in the codeload archive of that
-          # commit, computed on two machines from independent downloads.
+          # commit, computed on two machines from independent downloads. 3.2.6 (the latest 3.2.x
+          # tag, resolved 2026-12-21; its update checker uses the `woocommerce-upayments` slug and
+          # it writes the `customer_unique_token` user meta) was computed on one machine from a
+          # `git archive` of the tag, with the same digest method reproducing the 3.1.1 pin; the
+          # install step below recomputes it from the codeload archive and refuses a mismatch.
           - ref: V2.0.5
             commit: 830ae6abbe9f8e7a0b0e477db91832705c9dc1de
             tree: 2ece0979458810515c0abc025122e1d26db0152d732b5654a3725b072c7fdf5c
@@ -108,6 +112,10 @@ jobs:
             commit: 0916b6d8b7adcbf02983e534db1c89bf6029f143
             tree: 75cb86737e84f7a81a43b774bc976f0d0bddcc5081eda26deae2b032e810b1d1
             version: '3.1.1'
+          - ref: '3.2.6'
+            commit: 9fd59feb6f2c1e4ac3fa98b97cccec36d63d87f7
+            tree: 9e71b4c38a66d52acb169717480ef63073713fb1f49d5d1d60a7ed664b35b376
+            version: '3.2.6'
           - storage: hpos
             wcml: 'yes'
           - storage: legacy

@@ -325,6 +325,14 @@ if ($phase === 'paused') {
         $unknown = is_array($third) ? $third['data']['unknown'] : array();
         supcheckout_cert_assert(preg_grep('/wcml/', $unknown) === array(), 'no WCML reference is reported without WCML data');
     }
+    if (version_compare($version, '3.1.2', '>=')) {
+        // Official 3.2: the update checker and the KFAST customer token are reported, kept.
+        $names = supcheckout_matrix_finding($report, 'facts', 'official_only_names');
+        supcheckout_cert_assert(is_array($names) && in_array('external_updates-woocommerce-upayments', $names['data']['options'], true)
+            && in_array('puc_cron_check_updates-woocommerce-upayments', $names['data']['cron_hooks'], true), 'preflight reports the official 3.2 update checker: ' . wp_json_encode($names));
+        $user_meta = supcheckout_matrix_finding($report, 'facts', 'official_only_user_meta');
+        supcheckout_cert_assert(is_array($user_meta) && (int) ($user_meta['data']['user_meta']['customer_unique_token'] ?? 0) >= 1, 'preflight counts the official customer_unique_token holders: ' . wp_json_encode($user_meta));
+    }
     supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::IDLE, 'the takeover starts idle');
     supcheckout_matrix_save('snapshot-pre-switch.json', supcheckout_matrix_snapshot($manifest['orders'], array((int) $manifest['user_id']), $manifest['wcml']));
     return;
@@ -591,6 +599,12 @@ if ($phase === 'finalized') {
     supcheckout_cert_assert(has_action('woocommerce_api_wc_upayments') !== false, 'the legacy callback route is kept forever');
     $official_before = supcheckout_matrix_load('official-before-finalize.json');
     supcheckout_cert_assert(supcheckout_matrix_official_left() === $official_before, 'S1: Finalize kept every official option, cron event and user meta: ' . wp_json_encode($official_before));
+    if (version_compare($version, '3.1.2', '>=')) {
+        supcheckout_cert_assert(isset($official_before['options']['external_updates-woocommerce-upayments'])
+            && in_array('puc_cron_check_updates-woocommerce-upayments', $official_before['cron_hooks'], true)
+            && $official_before['user_meta']['customer_unique_token'] >= 1, 'the official 3.2 update checker and customer token were there to keep: ' . wp_json_encode($official_before));
+        supcheckout_cert_assert(get_user_meta((int) $manifest['user_id'], 'customer_unique_token', true) === '12345678', 'the official customer token is customer data: never read, copied or removed');
+    }
     if ($version === '3.0.0') {
         $page = (int) supcheckout_matrix_load('block-page.json')['page'];
         supcheckout_cert_assert($page > 0 && get_post_status($page) === 'publish', 'the official "Checkout (Block)" page is reported, never removed');

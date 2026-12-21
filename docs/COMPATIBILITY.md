@@ -88,7 +88,7 @@ SUPCheckout no longer defines the constants `UP_PLUGIN_URL`, `UP_PLUGIN_PATH` an
 
 `wp supcheckout takeover` moves a store to the `supcheckout` identities. The Takeover Migration Matrix (`.github/workflows/takeover-migration-matrix.yml`, green on `main` at `86c65ba73bd8cc7adba18dea47b46b7dcd8ac41b`) proves this boundary on real WordPress:
 
-- official UPayments plugin refs `V2.0.5`, `upayments-V2.2.1`, `3.0.0` and `3.1.1` (from `github.com/upaymentskwt/woocommerce`), each with HPOS (compatibility sync off) and with legacy storage: preflight, interrupted and resumed copy, cutover, legacy-route webhook, subscription claim, rollback, run again and forced finalize;
+- official UPayments plugin refs `V2.0.5`, `upayments-V2.2.1`, `3.0.0`, `3.1.1` and `3.2.6` (from `github.com/upaymentskwt/woocommerce`; `3.2.6` added for WordPress.org readiness and certified only once the matrix is green on it), each with HPOS (compatibility sync off) and with legacy storage: preflight, interrupted and resumed copy, cutover, legacy-route webhook, subscription claim, rollback, run again and forced finalize;
 - an in-place update from the last pre-0b SUPCheckout package, including H12 saved-card provenance;
 - 10,000 orders (3.1.1, legacy storage) with no batch over 50 orders.
 
