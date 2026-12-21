@@ -404,6 +404,24 @@ if ($version !== '') {
                 'verifier rejects a stray languages/x.php through the languages/ suffix rule: ' . $stray_output
             );
         }
+
+        // S6: a script-translation JSON whose script is not shipped is rejected by name.
+        $orphan_name = 'supcheckout/languages/supcheckout-ar-' . md5('assets/admin/build/app.js') . '.json';
+        $orphan_script = $tmp . '/orphan-json.py';
+        $orphan_zip = $tmp . '/orphan-json/' . $zip_name;
+        @mkdir(dirname($orphan_zip), 0777, true);
+        $orphan_output = '';
+        $orphan_ready = false !== file_put_contents($orphan_script, str_replace('supcheckout/languages/x.php', $orphan_name, (string) file_get_contents($stray_script)))
+            && 0 === release_run('python3 ' . escapeshellarg($orphan_script) . ' ' . escapeshellarg($first_zip) . ' ' . escapeshellarg($orphan_zip), $orphan_output)
+            && release_rewrite_evidence_for_zip($orphan_zip, $orphan_zip . '.sha256', dirname($orphan_zip) . '/' . $manifest_name);
+        release_assert($orphan_ready, 'negative probe creates a deterministic artifact with an admin script translation: ' . $orphan_output);
+        if ($orphan_ready) {
+            $orphan_code = release_run('cd ' . escapeshellarg($root) . ' && bash scripts/verify-release.sh ' . escapeshellarg($orphan_zip), $orphan_output);
+            release_assert(
+                $orphan_code !== 0 && strpos($orphan_output, 'Script translation for a script that is not shipped') !== false,
+                'verifier rejects a script translation for a script that is not shipped: ' . $orphan_output
+            );
+        }
     }
 
     $second_output = '';
