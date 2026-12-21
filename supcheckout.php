@@ -9,7 +9,7 @@
  * Requires at least: 6.9
  * Requires PHP: 7.4
  * WC requires at least: 10.8
- * WC tested up to: 11.3
+ * WC tested up to: 11.4
  * License: MIT
  * Text Domain: supcheckout
  * Domain Path: /languages

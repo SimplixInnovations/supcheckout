@@ -125,9 +125,9 @@ jobs:
       matrix:
         include:
           - wordpress: '6.9.12'
-            woocommerce: '10.8.1'
+            woocommerce: '10.8.2'
           - wordpress: '7.1.5'
-            woocommerce: '11.3.1'
+            woocommerce: '11.4.1'
     env:
       WP_CLI_BIN: /tmp/wp-cli.phar
       # Test-only credentials for a throwaway site on 127.0.0.1. cert-admin comes
@@ -254,7 +254,7 @@ jobs:
           retention-days: 14
 
   visual:
-    name: Visual regression — WordPress 7.1.5 / WooCommerce 11.3.1 (Linux baselines)
+    name: Visual regression — WordPress 7.1.5 / WooCommerce 11.4.1 (Linux baselines)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -267,7 +267,7 @@ jobs:
       SUP_UI_AR_USER: sup-ar
       SUP_UI_AR_PASSWORD: sup-ar-password-not-production
       SUP_UI_WP_VERSION: '7.1.5'
-      SUP_UI_WC_VERSION: '11.3.1'
+      SUP_UI_WC_VERSION: '11.4.1'
       UPDATE_VISUAL_BASELINES: ${{ github.event_name == 'workflow_dispatch' && inputs.update_visual_baselines && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -310,7 +310,7 @@ jobs:
           chmod +x /tmp/wp-cli.phar
           /tmp/wp-cli.phar --version
 
-      - name: Install real WordPress 7.1.5 and WooCommerce 11.3.1
+      - name: Install real WordPress 7.1.5 and WooCommerce 11.4.1
         shell: bash
         env:
           SUPCHECKOUT_DB_NAME: wordpress

@@ -90,14 +90,17 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const CERTIFIED_WP_POINT_RELEASES = array('6.9.12', '7.0.9', '7.1.5');
     /** The superseded WordPress point releases; no workflow cell or currentness pin may still run them. */
     private const SUPERSEDED_WP_POINT_RELEASES = array('6.9.11', '7.0.8', '7.1.4');
-    /** WooCommerce releases certified by the Compatibility matrix and the currentness gate (2026-12-05): floor, 11.1, 11.2 and the latest 11.3. */
-    private const CERTIFIED_WC_RELEASES = array('10.8.1', '11.1.2', '11.2.2', '11.3.1');
-    /** The superseded "latest" WooCommerce pin; only the Compatibility floor-new-wc row may still run 11.1.2. */
-    private const SUPERSEDED_WC_LATEST = '11.1.2';
+    /**
+     * WooCommerce releases certified by the Compatibility matrix and the currentness gate (2026-12-21):
+     * the floor (10.8) plus the three newest minor lines (11.2, 11.3, 11.4), each at its latest patch.
+     */
+    private const CERTIFIED_WC_RELEASES = array('10.8.2', '11.2.3', '11.3.2', '11.4.1');
+    /** The superseded WooCommerce pins; no workflow cell, currentness pin or living matrix may still run them. */
+    private const SUPERSEDED_WC_RELEASES = array('10.8.1', '11.1.2', '11.2.2', '11.3.1');
     /** The WordPress series `readme.txt` claims (`Tested up to`); Plugin Check allows it in the readme only. */
     private const WP_TESTED_UP_TO = '7.1';
     /** The WooCommerce series the plugin header claims (`WC tested up to`). */
-    private const WC_TESTED_UP_TO = '11.3';
+    private const WC_TESTED_UP_TO = '11.4';
 
     /**
      * Canonical living records that a fresh chat/agent may use to establish the
@@ -695,8 +698,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringNotContainsString('| GHSA-gfr2-rv44-r23c |', $release, 'markdown-it was adopted in #208');
         self::assertStringNotContainsString('| GHSA-vfj7-8cjw-p6xm |', $release, 'the braces allow-list entry was removed');        foreach (array(
             'Playwright 1.64.1',
-            'WP 6.9.12 / WC 10.8.1',
-            'WP 7.1.5 / WC 11.3.1',
+            'WP 6.9.12 / WC 10.8.2',
+            'WP 7.1.5 / WC 11.4.1',
             'React 18.3.1',
             'React 19',
             'NVDA',
@@ -710,52 +713,73 @@ final class CurrentProjectStateRegressionTest extends TestCase {
 
     public function test_the_current_wordpress_point_releases_are_certified_everywhere(): void {
         list($wp69, $wp70, $wp71) = self::CERTIFIED_WP_POINT_RELEASES;
-        list($wc108, $wc111, $wc112, $wc113) = self::CERTIFIED_WC_RELEASES;
+        list($wc108, $wc112, $wc113, $wc114) = self::CERTIFIED_WC_RELEASES;
         $wc_certified = implode(',', self::CERTIFIED_WC_RELEASES);
         $pins = array(
             '.github/workflows/compatibility-certification.yml' => array(
                 "wordpress: '$wp69'", "wordpress: '$wp70'", "wordpress: '$wp71'",
-                "woocommerce: '$wc108'", "woocommerce: '$wc111'", "woocommerce: '$wc112'", "woocommerce: '$wc113'",
+                "woocommerce: '$wc108'", "woocommerce: '$wc112'", "woocommerce: '$wc113'", "woocommerce: '$wc114'",
             ),
-            '.github/workflows/ecosystem-certification.yml' => array('"' . $wp71 . '"', '"' . $wc113 . '"'),
-            '.github/workflows/release-artifact.yml' => array("wordpress: '$wp69'", "wordpress: '$wp71'", "woocommerce: '$wc113'", "install-wp-test-environment.sh $wp71 $wc113", "Packaged WP $wp71 / WC $wc113"),
-            '.github/workflows/admin-ui-certification.yml' => array("wordpress: '$wp69'", "wordpress: '$wp71'", "woocommerce: '$wc113'", "SUP_UI_WP_VERSION: '$wp71'", "SUP_UI_WC_VERSION: '$wc113'", "WordPress $wp71 / WooCommerce $wc113"),
-            '.github/workflows/takeover-migration-matrix.yml' => array("WP_VERSION: '$wp71'", "WC_VERSION: '$wc113'"),
-            '.github/workflows/r6-final-evidence.yml' => array("install-wp-test-environment.sh $wp71 $wc113"),
-            '.github/workflows/r6-large-store-benchmark.yml' => array("install-wp-test-environment.sh $wp71 $wc113"),
+            '.github/workflows/ecosystem-certification.yml' => array('"' . $wp71 . '"', '"' . $wc114 . '"'),
+            '.github/workflows/release-artifact.yml' => array("wordpress: '$wp69'", "wordpress: '$wp71'", "woocommerce: '$wc114'", "woocommerce: '$wc108'", "install-wp-test-environment.sh $wp71 $wc114", "Packaged WP $wp71 / WC $wc114"),
+            '.github/workflows/admin-ui-certification.yml' => array("wordpress: '$wp69'", "wordpress: '$wp71'", "woocommerce: '$wc108'", "woocommerce: '$wc114'", "SUP_UI_WP_VERSION: '$wp71'", "SUP_UI_WC_VERSION: '$wc114'", "WordPress $wp71 / WooCommerce $wc114"),
+            '.github/workflows/takeover-migration-matrix.yml' => array("WP_VERSION: '$wp71'", "WC_VERSION: '$wc114'"),
+            '.github/workflows/r6-final-evidence.yml' => array("install-wp-test-environment.sh $wp71 $wc114"),
+            '.github/workflows/r6-large-store-benchmark.yml' => array("install-wp-test-environment.sh $wp71 $wc114"),
             '.github/workflows/release-upstream-currentness.yml' => array("--wp-certified $wp69,$wp70,$wp71", "--wc-certified $wc_certified"),
             'scripts/check-release-upstream-currentness.sh' => array("CERTIFIED_WP=\"$wp69,$wp70,$wp71\"", "CERTIFIED_WC=\"$wc_certified\""),
             'scripts/check-release-upstream-currentness.py' => array("--wp-certified $wp69,$wp70,$wp71", "--wc-certified $wc_certified"),
             'docs/COMPATIBILITY.md' => array(
-                "WP $wp69 / WC $wc108", "WP $wp71 / WC $wc113", "recorded at WP $wp71",
-                "| $wp71 | $wc113 | 8.5 |", "| $wp70 | $wc112 | 8.3 |", "| $wp70 | $wc111 | 8.3 |", "| $wp70 | $wc108 | 8.3 |",
-                "| $wp71 | $wc108 | 8.3 |", "| $wp69 | $wc108 | 7.4 |",
+                "WP $wp69 / WC $wc108", "WP $wp71 / WC $wc114", "recorded at WP $wp71",
+                "| $wp71 | $wc114 | 8.5 |", "| $wp71 | $wc114 | 8.4 |", "| $wp71 | $wc114 | 8.3 |", "| $wp71 | $wc114 | 8.2 |",
+                "| $wp70 | $wc113 | 8.3 |", "| $wp70 | $wc112 | 8.3 |", "| $wp70 | $wc108 | 8.3 |",
+                "| $wp71 | $wc108 | 8.3 |", "| $wp69 | $wc108 | 8.3 |", "| $wp69 | $wc108 | 7.4 |",
                 'WooCommerce `WC tested up to`: **' . self::WC_TESTED_UP_TO . '**',
-                'WooCommerce 11.0 is not a verified row',
+                'the WooCommerce floor (10.8) plus the three newest WooCommerce minor lines, each at its latest patch',
+                'WooCommerce 11.0 and 11.1 are not verified rows',
+                'WooCommerce 11.4 requires WordPress 7.1+',
             ),
-            'CONTRIBUTING.md' => array("WP $wp71 / WC $wc113"),
+            'README.md' => array('WooCommerce 10.8 through ' . self::WC_TESTED_UP_TO, 'WooCommerce-10.8%E2%80%93' . self::WC_TESTED_UP_TO, '10.8.x, 11.2.x, 11.3.x and 11.4.x cells'),
+            'CONTRIBUTING.md' => array("WP $wp71 / WC $wc114"),
             'UX-CONTRACT.md' => array("WP $wp69 and $wp71"),
             'assets/admin/src/tokens/admin-schemes.tokens.json' => array("at WordPress $wp71", '"' . $wp69 . '": {'),
             'supcheckout.php' => array(' * WC tested up to: ' . self::WC_TESTED_UP_TO . "\n", ' * WC requires at least: 10.8' . "\n"),
             'readme.txt' => array("\nTested up to: " . self::WP_TESTED_UP_TO . "\n"),
             'tests/integration/ReleaseMetadataTest.php' => array("'" . self::WC_TESTED_UP_TO . "' === $" . "headers['tested_wc']"),
         );
-        // Only the Compatibility floor-new-wc row still runs WooCommerce 11.1.2; every "latest" pin moved to 11.3.1.
+        // RELEASE-ENGINEERING keeps historical records, so only the standing rule is pinned there.
+        self::assertStringContainsString(
+            'the WooCommerce floor (10.8) plus the three newest WooCommerce minor lines, each at its latest patch',
+            self::read_repository_file('docs/project/RELEASE-ENGINEERING.md')
+        );
+        // Every superseded WooCommerce patch is gone from every pinned workflow, tool and living matrix.
         foreach (array(
+            '.github/workflows/compatibility-certification.yml',
             '.github/workflows/ecosystem-certification.yml',
             '.github/workflows/release-artifact.yml',
             '.github/workflows/admin-ui-certification.yml',
             '.github/workflows/takeover-migration-matrix.yml',
             '.github/workflows/r6-final-evidence.yml',
             '.github/workflows/r6-large-store-benchmark.yml',
+            '.github/workflows/release-upstream-currentness.yml',
+            'scripts/check-release-upstream-currentness.sh',
+            'scripts/check-release-upstream-currentness.py',
             'CONTRIBUTING.md',
             'UX-CONTRACT.md',
         ) as $path) {
-            self::assertStringNotContainsString(self::SUPERSEDED_WC_LATEST, self::read_repository_file($path), $path . ' still pins the superseded latest WooCommerce ' . self::SUPERSEDED_WC_LATEST);
+            $content = self::read_repository_file($path);
+            foreach (self::SUPERSEDED_WC_RELEASES as $stale) {
+                self::assertStringNotContainsString($stale, $content, $path . ' still pins the superseded WooCommerce ' . $stale);
+            }
         }
         $compatibility_matrix = self::read_repository_file('.github/workflows/compatibility-certification.yml');
-        self::assertSame(1, substr_count($compatibility_matrix, "woocommerce: '" . self::SUPERSEDED_WC_LATEST . "'"), 'only the floor-new-wc row runs WooCommerce ' . self::SUPERSEDED_WC_LATEST);
-        self::assertStringNotContainsString("woocommerce: '11.0.1'", $compatibility_matrix, 'WooCommerce 11.0 is no longer a matrix row');
+        self::assertSame(4, substr_count($compatibility_matrix, "woocommerce: '$wc114'"), 'the four PHP rows run WooCommerce ' . $wc114);
+        self::assertSame(1, substr_count($compatibility_matrix, "woocommerce: '$wc113'"), 'only the previous row runs WooCommerce ' . $wc113);
+        self::assertSame(1, substr_count($compatibility_matrix, "woocommerce: '$wc112'"), 'only the floor-new-wc row runs WooCommerce ' . $wc112);
+        self::assertSame(4, substr_count($compatibility_matrix, "woocommerce: '$wc108'"), 'four floor rows run WooCommerce ' . $wc108);
+        foreach (array("woocommerce: '11.0.", "woocommerce: '11.1.") as $between) {
+            self::assertStringNotContainsString($between, $compatibility_matrix, 'WooCommerce 11.0 and 11.1 sit between verified lines and are not matrix rows');
+        }
         foreach ($pins as $path => $needles) {
             $content = self::read_repository_file($path);
             foreach ($needles as $needle) {
@@ -1007,8 +1031,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             self::assertStringNotContainsString($branch_sha, $release);
         }
         // Migration cells follow the release-artifact latest and floor pins.
-        self::assertStringContainsString('WordPress 7.1.5 / WooCommerce 11.3.1 / PHP 8.3', $release);
-        self::assertStringContainsString('WordPress 6.9.12 / WooCommerce 10.8.1 / PHP 8.3', $release);
+        self::assertStringContainsString('WordPress 7.1.5 / WooCommerce 11.4.1 / PHP 8.3', $release);
+        self::assertStringContainsString('WordPress 6.9.12 / WooCommerce 10.8.2 / PHP 8.3', $release);
         self::assertStringNotContainsString('WordPress 7.1 / WooCommerce 11.1.0 / PHP 8.3', $release);
         self::assertStringContainsString('2027-03-04', $release);
         self::assertStringNotContainsString('expiring 2026-11-15', $release);

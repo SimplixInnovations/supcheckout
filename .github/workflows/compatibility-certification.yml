@@ -44,43 +44,43 @@ jobs:
         include:
           - cell: current
             wordpress: '7.1.5'
-            woocommerce: '11.3.1'
+            woocommerce: '11.4.1'
             php: '8.3'
           - cell: current-php85
             wordpress: '7.1.5'
-            woocommerce: '11.3.1'
+            woocommerce: '11.4.1'
             php: '8.5'
           - cell: current-php84
             wordpress: '7.1.5'
-            woocommerce: '11.3.1'
+            woocommerce: '11.4.1'
             php: '8.4'
           - cell: current-php82
             wordpress: '7.1.5'
-            woocommerce: '11.3.1'
+            woocommerce: '11.4.1'
             php: '8.2'
           - cell: previous
             wordpress: '7.0.9'
-            woocommerce: '11.2.2'
+            woocommerce: '11.3.2'
             php: '8.3'
           - cell: floor-old-wc
             wordpress: '7.0.9'
-            woocommerce: '10.8.1'
+            woocommerce: '10.8.2'
             php: '8.3'
           - cell: floor-new-wc
             wordpress: '7.0.9'
-            woocommerce: '11.1.2'
+            woocommerce: '11.2.3'
             php: '8.3'
           - cell: minimum
             wordpress: '6.9.12'
-            woocommerce: '10.8.1'
+            woocommerce: '10.8.2'
             php: '8.3'
           - cell: cross-new-wp-old-wc
             wordpress: '7.1.5'
-            woocommerce: '10.8.1'
+            woocommerce: '10.8.2'
             php: '8.3'
           - cell: legacy-php74
             wordpress: '6.9.12'
-            woocommerce: '10.8.1'
+            woocommerce: '10.8.2'
             php: '7.4'
 
     services:

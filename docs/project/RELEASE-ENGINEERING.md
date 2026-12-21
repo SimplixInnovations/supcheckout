@@ -264,6 +264,10 @@ The builder/verifier requires:
 
 Development/control surfaces such as `.github/`, `tests/`, `docs/`, `scripts/`, Composer development metadata and analysis configs are excluded according to `.distignore` and the release allowlist.
 
+## Platform certification rule
+
+The Compatibility Certification matrix verifies the WooCommerce floor (10.8) plus the three newest WooCommerce minor lines, each at its latest patch. WordPress covers its three supported lines (6.9, 7.0 and 7.1) at their latest patch. Rows that upstream declares invalid (a WooCommerce line that requires a newer WordPress) are excluded, and lines between the floor and the three newest are not verified rows. As of the 2026-12 maintenance that is WordPress 6.9.12 / 7.0.9 / 7.1.5 and WooCommerce 10.8.2 / 11.2.3 / 11.3.2 / 11.4.1 (`WC tested up to: 11.4`); the other workflows' "latest" pins run WordPress 7.1.5 / WooCommerce 11.4.1 and their "floor" pins WordPress 6.9.12 / WooCommerce 10.8.2. `release-upstream-currentness.yml` fails closed (`STALE_UPSTREAM_CERTIFICATION`) when a newer patch of any certified line appears; a new WordPress or WooCommerce minor line needs an owner ruling and a re-certification change. `Tested up to` is declared in `readme.txt` only: WordPress.org Plugin Check rejects it in the main plugin header.
+
 ## Packaged runtime certification
 
 Release Artifact CI builds one exact candidate artifact, verifies it, transfers it through pinned upload/download actions, verifies it again, then installs that exact ZIP into real WordPress/WooCommerce.
@@ -284,8 +288,8 @@ Changing package root from either real pre-stable root (`simplixpay-upayments/` 
 
 Permanent migration cells follow the release-artifact latest and floor pins (as of the 2026-12 maintenance):
 
-- WordPress 7.1.5 / WooCommerce 11.3.1 / PHP 8.3;
-- WordPress 6.9.12 / WooCommerce 10.8.1 / PHP 8.3.
+- WordPress 7.1.5 / WooCommerce 11.4.1 / PHP 8.3;
+- WordPress 6.9.12 / WooCommerce 10.8.2 / PHP 8.3.
 
 Each cell:
 

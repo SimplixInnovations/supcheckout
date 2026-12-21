@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           python3 scripts/check-release-upstream-currentness.py \
             --wp-certified 6.9.12,7.0.9,7.1.5 \
-            --wc-certified 10.8.1,11.1.2,11.2.2,11.3.1 \
+            --wc-certified 10.8.2,11.2.3,11.3.2,11.4.1 \
             | tee upstream-currentness.txt
       - name: Upload evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

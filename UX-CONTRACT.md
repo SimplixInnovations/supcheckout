@@ -132,7 +132,7 @@
 - **Browser matrix:** repository R6 Playwright covers Classic + Blocks at desktop/mobile plus Arabic RTL; local final verification expands success/failure/keyboard/locale/theme/reduced-motion review.
 - **Accessibility checks:** axe A/AA, focus visibility, semantic unit contracts, decorative icon checks, live-region checks.
 - **Native-language/domain review:** required before claiming a newly added locale is production-quality; Arabic layout direction is automated but copy quality remains a separate human-language review.
-- **Component-state/visual regression:** R6 screenshots for Classic/Blocks/RTL plus source/unit contracts. Admin app: `.github/workflows/admin-ui-certification.yml` (static, Windows build and drift, browser and accessibility suite on WP 6.9.12 / WC 10.8.1 and WP 7.1.5 / WC 11.3.1 in four modes, exact visual regression on WP 7.1.5, and the gate).
+- **Component-state/visual regression:** R6 screenshots for Classic/Blocks/RTL plus source/unit contracts. Admin app: `.github/workflows/admin-ui-certification.yml` (static, Windows build and drift, browser and accessibility suite on WP 6.9.12 / WC 10.8.2 and WP 7.1.5 / WC 11.4.1 in four modes, exact visual regression on WP 7.1.5, and the gate).
 - **Canonical sibling flow:** WooCommerce core checkout/account/admin behavior.
 - **Project audit:** Frontend Design Premium strict audit must be run locally against the final candidate.
 - **Failure-path evidence:** `tests/e2e/r6-browser-ux.spec.ts` plus payment lifecycle/integration harnesses.
