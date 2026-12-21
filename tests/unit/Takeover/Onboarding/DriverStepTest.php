@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Tests\Takeover\Onboarding;
 
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\Cutover;
 use Simplixi\SUPCheckout\Takeover\Journal;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -633,6 +634,24 @@ final class DriverStepTest extends TestCase {
         self::assertSame(1, $this->check_runs);
         self::assertSame($result['report']['self_test'], get_option(DriverStep::last_report_option(Operation::KIND_SELF_TEST), false), 'the post-switch self-test is stored');
         self::assertContains('self_test_ran', $this->op['steps']);
+    }
+
+    /** Review L-2: a REST switch on a cut-over store whose purge a crash skipped finishes it. */
+    public function test_a_switch_on_a_cut_over_store_whose_purge_never_ran_finishes_the_purge_then_self_tests(): void {
+        $this->seed_cut_over();
+        $state = TakeoverState::get();
+        unset($state[CachePurger::MARKER]);
+        $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode($state);
+        TakeoverState::flush_cache();
+        $purges = $this->system->purges;
+        $this->start(Operation::KIND_SWITCH);
+
+        $first = $this->tick();
+
+        self::assertSame(array('running', 'self_test', 0), array($first['outcome'], $first['phase'], $first['next_delay']));
+        self::assertSame($purges + 1, $this->system->purges, 'the skipped purge ran once');
+        self::assertContains('caches_flushed', $this->op['steps']);
+        self::assertSame('cut_over@' . $state['cut_over_at'], TakeoverState::get()[CachePurger::MARKER]);
     }
 
     public function test_a_switch_in_preflight_on_a_cut_over_store_with_the_official_plugin_active_never_deactivates_it(): void {

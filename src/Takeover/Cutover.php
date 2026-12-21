@@ -55,7 +55,9 @@ defined('ABSPATH') || exit;
  * journaled but unwritten; Rollback treats an entry whose path already holds its
  * before-value as restored). A crash after step 9 leaves `cut_over` with all data in
  * place; running Cutover again only reports an official plugin that is active again and
- * finishes a purge the crash skipped.
+ * finishes a purge the crash skipped (finish_tail()). The next switch run does that: on a
+ * cut-over store whose purge never ran (CachePurger::pending()), Onboarding::plan_run()
+ * plans `finish_purge`, and WP-CLI `run` and the REST switch driver call Cutover again.
  */
 final class Cutover {
     /** Seconds the drain waits for in-flight claim holders at most. */

@@ -90,6 +90,16 @@ final class OnboardingControllerTest extends RestTestCase {
         self::assertNull(Operation::current());
     }
 
+    public function test_switch_on_a_cut_over_store_whose_purge_never_ran_starts_a_switch_that_finishes_it(): void {
+        // Review L-2: the driver's preflight phase plans `finish_purge` and runs it.
+        self::state(TakeoverState::CUT_OVER, time() - 60, false);
+
+        $response = self::serve('POST', '/onboarding/switch', array('confirm' => true));
+
+        self::assertSame(202, $response->get_status());
+        self::assertSame(Operation::KIND_SWITCH, Operation::current()['kind']);
+    }
+
     public function test_switch_refused_by_the_plan_maps_its_outcome(): void {
         self::state(TakeoverState::CUT_OVER, time() - 60);
         $this->system->official = 'upayments/UPayments.php';

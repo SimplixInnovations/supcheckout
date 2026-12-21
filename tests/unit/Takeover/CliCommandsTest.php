@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Tests\Takeover;
 
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\CliCommands;
 use Simplixi\SUPCheckout\Takeover\CopyRunner;
 use Simplixi\SUPCheckout\Takeover\Journal;
@@ -293,10 +294,30 @@ final class CliCommandsTest extends TestCase {
     public function test_a_store_already_cut_over_has_nothing_to_do(): void {
         $this->seed();
         CutoverTest::state('cut_over');
+        TakeoverState::patch(array(CachePurger::MARKER => 'cut_over@1'));
 
         self::assertSame(CliCommands::OK, $this->cli()->run(true));
 
         self::assertSame(0, $this->preflights, 'no preflight after cutover');
+        self::assertStringContainsString('already cut over; nothing to do', $this->printed());
+    }
+
+    /** Review L-2: a crash between the transition and its purge is finished by the next run, once. */
+    public function test_a_run_after_a_crash_between_the_transition_and_the_purge_finishes_the_purge_once(): void {
+        $this->seed();
+        CutoverTest::state('cut_over');
+
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), $this->printed());
+
+        self::assertSame(1, $this->system->purges, 'the skipped purge ran');
+        self::assertStringContainsString('caches_flushed', $this->printed());
+        self::assertSame('cut_over@1', TakeoverState::get()[CachePurger::MARKER]);
+        self::assertSame(0, $this->preflights, 'no preflight or copy on a cut-over store');
+        self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
+
+        $this->out = array();
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
+        self::assertSame(1, $this->system->purges, 'never twice for the same transition');
         self::assertStringContainsString('already cut over; nothing to do', $this->printed());
     }
 

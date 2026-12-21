@@ -149,6 +149,9 @@ final class CliCommands {
         if (!$plan->is_ok() || $plan->data()['next'] === 'done') {
             return $this->finish($plan);
         }
+        if ($plan->data()['next'] === 'finish_purge') {
+            return $this->finish($this->onboarding->cutover());
+        }
         $preflight = $this->onboarding->check_preflight();
         if (!$preflight->is_ok()) {
             return $this->finish($preflight);

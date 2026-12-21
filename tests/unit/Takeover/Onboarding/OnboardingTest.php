@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Tests\Takeover\Onboarding;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\CliCommands;
 use Simplixi\SUPCheckout\Takeover\Finalize;
 use Simplixi\SUPCheckout\Takeover\Journal;
@@ -129,9 +130,25 @@ final class OnboardingTest extends TestCase {
 
     public function test_plan_run_on_cut_over_with_the_official_plugin_inactive_is_done(): void {
         $this->seed_state('cut_over');
+        TakeoverState::patch(array(CachePurger::MARKER => 'cut_over@' . TakeoverState::get()['cut_over_at']));
         $this->system->official = null;
         $outcome = $this->onboarding()->plan_run();
         self::assertSame(array(Outcome::OK, 'done', 'already cut over; nothing to do'), array($outcome->code(), $outcome->data()['next'], $outcome->message()));
+    }
+
+    /**
+     * Review L-2: a worker killed between the verified → cut_over transition and its cache
+     * purge leaves no purge marker. The next run must finish that purge (idempotently),
+     * not report "nothing to do" while caches keep serving pre-switch checkout HTML.
+     */
+    public function test_plan_run_on_a_cut_over_store_whose_purge_never_ran_plans_to_finish_it(): void {
+        $this->seed_state('cut_over');
+        $this->system->official = null;
+        $outcome = $this->onboarding()->plan_run();
+        self::assertSame(array(Outcome::OK, 'finish_purge'), array($outcome->code(), $outcome->data()['next']));
+
+        TakeoverState::patch(array(CachePurger::MARKER => 'rolled_back@5'));
+        self::assertSame('finish_purge', $this->onboarding()->plan_run()->data()['next'], 'a marker of an earlier transition does not count');
     }
 
     public function test_plan_run_on_an_idle_store_is_run(): void {

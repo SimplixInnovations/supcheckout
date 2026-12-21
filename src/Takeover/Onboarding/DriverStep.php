@@ -312,6 +312,11 @@ final class DriverStep {
             return;
         }
         $next = $plan->data()['next'];
+        if ($next === 'finish_purge') {
+            // Review L-2: the cutover's purge never ran; Cutover's cut-over tail runs it once.
+            $this->switch_cutover();
+            return;
+        }
         if ($next === 'done') {
             // Cut over meanwhile (a concurrent CLI run): never finish without the self-test.
             $this->next('self_test', 0, array('message' => $plan->message()));

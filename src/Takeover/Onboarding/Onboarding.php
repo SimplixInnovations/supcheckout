@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
+use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\CopyRunner;
 use Simplixi\SUPCheckout\Takeover\CopyStore;
 use Simplixi\SUPCheckout\Takeover\Cutover;
@@ -222,8 +223,9 @@ final class Onboarding {
      * What `run` does next from the current state. An argument from an older caller (the
      * retired deactivation consent) is ignored.
      *
-     * @return Outcome OK with `data['next']` 'run' (preflight, copy, official check, cutover)
-     *                 or 'done'; or a refusal.
+     * @return Outcome OK with `data['next']` 'run' (preflight, copy, official check, cutover),
+     *                 'finish_purge' (cut over, but the transition's cache purge never ran:
+     *                 run cutover() again, whose tail purges once) or 'done'; or a refusal.
      */
     public function plan_run() {
         TakeoverState::refresh();
@@ -233,6 +235,10 @@ final class Onboarding {
             $official = $this->system->official_plugin();
             if ($official !== null) {
                 return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin (' . $official . ') is active again; SUPCheckout stays paused. ' . self::deactivate_instruction($official), self::official_data($official, array('status' => $status), 'switch'));
+            }
+            if (CachePurger::pending($state)) {
+                // Review L-2: a worker killed between the transition and its cache purge.
+                return Outcome::ok('already cut over; finishing the cache purge the switch skipped', array('next' => 'finish_purge', 'status' => $status));
             }
             return Outcome::ok('already cut over; nothing to do', array('next' => 'done', 'status' => $status));
         }
