@@ -571,7 +571,10 @@ $gatewaySize = is_file($gatewayPath) ? filesize($gatewayPath) : false;
 // bundled translations (header only, no code).
 // Maintenance 2026-12 removes 21 bytes: the ` * Tested up to: 7.1` header line, which WordPress.org
 // Plugin Check now allows in readme.txt only (header only, no code).
-$acceptedGatewayBytes = 1169;
+// WordPress.org readiness (2026-12) adds 84 bytes, header only, no code: ` * Requires Plugins:
+// woocommerce` (33, S3), ` * License URI: https://opensource.org/license/mit/` (52, N1), and
+// a description one byte shorter that no longer says "Independently engineered" (B4).
+$acceptedGatewayBytes = 1253;
 arch_assert(is_int($gatewaySize) && $gatewaySize === $acceptedGatewayBytes, 'supcheckout.php matches current exact architecture ratchet');
 // Sub-project 0a Task 5: on top of the exact ratchet, the main file is held to the
 // bootstrap shape itself, so it can never grow responsibilities again.
