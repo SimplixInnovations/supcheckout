@@ -8,6 +8,7 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 - Certified WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 10.8.2, 11.2.3, 11.3.2 and 11.4.1 (`Tested up to: 7.2`, `WC tested up to: 11.4`); `Tested up to` is declared in `readme.txt` only, as WordPress.org Plugin Check requires; the release currentness gate also fails closed on a newer stable WordPress or WooCommerce line; dependency and audit maintenance.
 - Certified WordPress 6.9.11, 7.0.8 and 7.1.4.
+- Takeover: Preflight reports and Finalize clears the official plugin's 3.1.2 and later update-checker option and cron event; the official 3.2 customer-token user meta (`customer_unique_token`) is reported by user count and kept, never copied or removed.
 
 ### Hardening batch 6: PHPStan with the real WordPress and WooCommerce stubs (A6-06)
 

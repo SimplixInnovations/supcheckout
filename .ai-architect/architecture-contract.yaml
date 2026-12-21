@@ -277,7 +277,7 @@ tranches:
     maintenance_2026_12_wc_tested_up_to: '11.4'
     maintenance_2026_12_tested_up_to_in_readme_only: true
     current_package_files: 233
-    current_package_sha256: a53fe8dcdac5b8f36012f20c4fd7b283f58293f2d58f54abde20794ebc893f05
+    current_package_sha256: 9cd6ef4ac5675b2e823d25a2dd6c64226436e4c7b6a849db107645dada432aef
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

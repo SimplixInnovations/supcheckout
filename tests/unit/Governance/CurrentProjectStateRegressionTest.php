@@ -42,13 +42,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: the 2026-12 maintenance (dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 and WooCommerce 11.4, `Tested up to` in readme.txt only), built twice, byte-identical. */
+    /** The current development package: the 2026-12 maintenance (dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 / 7.2 and WooCommerce 11.4, `Tested up to` in readme.txt only, the takeover official-name fix), built twice, byte-identical. */
     private const CURRENT_PACKAGE_FILES = 233;
-    private const CURRENT_PACKAGE_SHA256 = 'a53fe8dcdac5b8f36012f20c4fd7b283f58293f2d58f54abde20794ebc893f05';
+    private const CURRENT_PACKAGE_SHA256 = '9cd6ef4ac5675b2e823d25a2dd6c64226436e4c7b6a849db107645dada432aef';
+    /** The WooCommerce 11.4 maintenance package (WordPress 7.1.5 the newest certified), superseded inside the same PR by the WordPress 7.2 and takeover changes. */
+    private const SUPERSEDED_WC_11_4_PACKAGE_SHA256 = 'a53fe8dcdac5b8f36012f20c4fd7b283f58293f2d58f54abde20794ebc893f05';
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last commit of the 2026-12 maintenance that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the WooCommerce 11.4 certification change of the 2026-12 maintenance PR (header `WC tested up to: 11.4`)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the takeover official-name fix of the 2026-12 maintenance PR (the official 3.1.2 update-checker names and the official customer-token user meta)';
     /** The batches 5 and 6 package before the WordPress point-release certification moved the admin-schemes provenance. */
     private const PRE_WP_POINT_RELEASE_PACKAGE_SHA256 = '1b7a5aca04ee09a79fae816cf2d18e34177c55f63a851bb95f0a113d9e91812f';
     /** The batch 4 package (#226); historical once batches 5 and 6 changed distributable bytes. */
@@ -1031,6 +1033,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             self::assertStringContainsString('WooCommerce 11.4', $content, $path);
             self::assertStringContainsString('readme.txt', $content, $path);
             self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_PACKAGE_SHA256, $content, $path . ' still presents the superseded maintenance package');
+            self::assertStringNotContainsString(self::SUPERSEDED_WC_11_4_PACKAGE_SHA256, $content, $path . ' still presents the superseded WooCommerce 11.4 package');
             self::assertStringNotContainsString('WooCommerce 11.3 certified', $content, $path);
             self::assertStringNotContainsString('`WC tested up to: 11.3`', $content, $path);
             self::assertStringNotContainsString('Playwright 1.64.1', $content, $path);
@@ -1073,6 +1076,10 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             $release
         );
         self::assertStringContainsString('**Last change that changes distributable bytes:** ' . self::CURRENT_PACKAGE_LAST_BYTE_CHANGE, $release);
+        self::assertStringContainsString('WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 11.4 certified', $release);
+        self::assertStringNotContainsString('WordPress 6.9.12, 7.0.9 and 7.1.5 and WooCommerce 11.4 certified', $release);
+        // The superseded package is history in the record, never the current line.
+        self::assertStringContainsString('superseded inside the same PR (233 files, SHA-256 `' . self::SUPERSEDED_WC_11_4_PACKAGE_SHA256 . '`)', $release);
         // Branch commit SHAs are rewritten by the squash merge, so the record names changes, not branch SHAs.
         foreach (array('d40a9e9', '7678984', '7876f64', '31f0ca6') as $branch_sha) {
             self::assertStringNotContainsString($branch_sha, $release);
@@ -1112,6 +1119,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    maintenance_2026_12_tested_up_to_in_readme_only: true', $contract);
         foreach (array('AGENTS.md', '.ai-architect/implementation-plan.md', '.ai-architect/project-context.md') as $path) {
             self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_PACKAGE_SHA256, self::read_repository_file($path), $path);
+            self::assertStringNotContainsString(self::SUPERSEDED_WC_11_4_PACKAGE_SHA256, self::read_repository_file($path), $path);
             self::assertStringContainsString('WooCommerce 11.4', self::read_repository_file($path), $path);
         }
         self::assertStringContainsString('    hardening_batch_5_6_merged_main: ' . self::BATCH_5_6_MERGED_MAIN, $contract);
