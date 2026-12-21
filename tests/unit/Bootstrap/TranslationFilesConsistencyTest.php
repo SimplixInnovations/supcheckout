@@ -56,7 +56,18 @@ final class TranslationFilesConsistencyTest extends TestCase {
                 continue; // The header entry.
             }
             $key = (isset($fields['msgctxt']) ? $fields['msgctxt'] . self::CONTEXT_GLUE : '') . $fields['msgid'];
-            $entries[$key] = array('msgstr' => $fields['msgstr'] ?? '', 'refs' => array_values(array_unique($refs)));
+            $msgstr = $fields['msgstr'] ?? '';
+            if (isset($fields['msgid_plural'])) {
+                // A plural entry is keyed and stored as the .mo stores it: the source forms
+                // and the translated forms, each joined by NUL; untranslated while any form is empty.
+                $key .= "\0" . $fields['msgid_plural'];
+                $forms = array();
+                for ($i = 0; isset($fields['msgstr[' . $i . ']']); $i++) {
+                    $forms[] = $fields['msgstr[' . $i . ']'];
+                }
+                $msgstr = $forms === array() || in_array('', $forms, true) ? '' : implode("\0", $forms);
+            }
+            $entries[$key] = array('msgstr' => $msgstr, 'refs' => array_values(array_unique($refs)));
         }
         return $entries;
     }
