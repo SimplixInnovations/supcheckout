@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Tests\Takeover\Onboarding;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\Cutover;
@@ -605,6 +606,7 @@ final class DriverStepTest extends TestCase {
 
     public function test_a_cut_over_store_runs_the_self_test_and_finishes_done(): void {
         CutoverTest::state('cut_over');
+        TakeoverState::patch(array(CachePurger::MARKER => 'cut_over@1'));
         $this->start(Operation::KIND_SWITCH, array(), array('phase' => 'cutover'));
 
         $first = $this->tick();
@@ -615,6 +617,66 @@ final class DriverStepTest extends TestCase {
         self::assertSame(array('done', null, null), array($result['outcome'], $result['error'], $result['next_delay']));
         self::assertSame('deferred', $result['report']['self_test']['checks'][8]['result']);
         self::assertSame(array(), $result['report']['warnings']);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function cutover_resume_phases(): array {
+        return array('retire' => array('retire'), 'cutover' => array('cutover'));
+    }
+
+    /**
+     * Re-review R1-1: a cutover tick killed between the verified -> cut_over transition and
+     * the purge resumes in its retire or cutover phase on a cut-over store. It must run the
+     * purge once (Cutover's already-cut-over tail) before the self-test, never skip it.
+     */
+    #[DataProvider('cutover_resume_phases')]
+    public function test_a_switch_resumed_after_a_crash_between_the_transition_and_the_purge_purges_once(string $phase): void {
+        $this->seed_cut_over();
+        $state = TakeoverState::get();
+        unset($state[CachePurger::MARKER]);
+        $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode($state);
+        TakeoverState::flush_cache();
+        $purges = $this->system->purges;
+        $this->start(Operation::KIND_SWITCH, array(), array('phase' => $phase));
+
+        self::assertSame(array('phase' => 'cutover', 'long' => true, 'attempt' => 'cutover'), DriverStep::upcoming($this->op), 'the resumed tick is the cutover tail');
+        $first = $this->tick();
+
+        self::assertSame(array('running', 'self_test', 0), array($first['outcome'], $first['phase'], $first['next_delay']));
+        self::assertSame($purges + 1, $this->system->purges, 'the skipped purge ran once');
+        self::assertContains('caches_flushed', $this->op['steps']);
+        self::assertSame('cut_over@' . $state['cut_over_at'], TakeoverState::get()[CachePurger::MARKER]);
+
+        self::assertSame('done', $this->tick()['outcome']);
+        self::assertSame($purges + 1, $this->system->purges, 'never purged twice');
+    }
+
+    public function test_a_resumed_purge_with_the_official_plugin_active_again_purges_then_stops_blocked(): void {
+        $this->seed_cut_over();
+        $state = TakeoverState::get();
+        unset($state[CachePurger::MARKER]);
+        $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode($state);
+        TakeoverState::flush_cache();
+        $this->system->official = self::OFFICIAL;
+        $purges = $this->system->purges;
+        $this->start(Operation::KIND_SWITCH, array(), array('phase' => 'cutover'));
+
+        $result = $this->tick();
+
+        self::assertSame(array('blocked', 'official_still_active'), array($result['outcome'], $result['error']));
+        self::assertSame($purges + 1, $this->system->purges, 'the purge still ran once');
+        self::assertSame(self::OFFICIAL, $this->system->official, 'WordPress.org B1: never deactivated');
+    }
+
+    public function test_a_switch_resumed_on_a_cut_over_store_whose_purge_ran_goes_straight_to_the_self_test(): void {
+        $this->seed_cut_over();
+        $purges = $this->system->purges;
+        $this->start(Operation::KIND_SWITCH, array(), array('phase' => 'cutover'));
+
+        self::assertSame('self_test', DriverStep::upcoming($this->op)['phase']);
+        $first = $this->tick();
+        self::assertSame(array('running', 'self_test'), array($first['outcome'], $first['phase']));
+        self::assertSame($purges, $this->system->purges);
     }
 
     public function test_a_switch_still_in_preflight_when_the_cli_cut_over_runs_and_stores_the_self_test(): void {
@@ -1006,6 +1068,7 @@ final class DriverStepTest extends TestCase {
         self::assertSame(array('phase' => 'cutover', 'long' => true, 'attempt' => 'cutover'), DriverStep::upcoming(array('phase' => 'cutover') + $this->op));
 
         CutoverTest::state('cut_over');
+        TakeoverState::patch(array(CachePurger::MARKER => 'cut_over@1'));
         self::assertSame(array('phase' => 'self_test', 'long' => false, 'attempt' => null), DriverStep::upcoming(array('phase' => 'cutover') + $this->op), 'a cut-over store goes to the self-test');
         $rollback = array('kind' => Operation::KIND_ROLLBACK, 'phase' => 'rewind') + $this->op;
         self::assertSame(array('phase' => 'rewind', 'long' => true, 'attempt' => 'rewind'), DriverStep::upcoming($rollback));

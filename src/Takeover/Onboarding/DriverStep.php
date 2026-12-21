@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
 use Simplixi\SUPCheckout\Takeover\BudgetedSystem;
+use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\CopyRunner;
 use Simplixi\SUPCheckout\Takeover\Rollback;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -169,7 +170,10 @@ final class DriverStep {
         $long = null;
         switch (isset($op['kind']) ? $op['kind'] : '') {
             case Operation::KIND_SWITCH:
-                if (self::switched_past($status, $phase)) {
+                if (self::purge_skipped($status, $phase)) {
+                    $phase = 'cutover';
+                    $long = 'cutover';
+                } elseif (self::switched_past($status, $phase)) {
                     $phase = 'self_test';
                 } elseif ($status === TakeoverState::VERIFIED && in_array($phase, array('retire', 'cutover'), true)) {
                     $long = 'cutover';
@@ -264,6 +268,12 @@ final class DriverStep {
      */
     private function switch_tick($status) {
         $phase = $this->result['phase'];
+        if (self::purge_skipped($status, $phase)) {
+            // Re-review R1-1: the cutover tick died between the transition and its purge;
+            // Cutover's already-cut-over tail purges once, then the self-test follows.
+            $this->switch_cutover();
+            return;
+        }
         if (self::switched_past($status, $phase)) {
             // Moved by the CLI, or a crash after the swap: the switch still ends with its self-test.
             $this->next('self_test', 0);
@@ -288,7 +298,8 @@ final class DriverStep {
      * A switch whose store is already switched goes to its self-test: from any phase on a
      * finalized store, and from the copy, retire and cutover phases on a cut-over one. The
      * preflight phase on a cut-over store still asks plan_run() first, so an official
-     * plugin that is active again is refused before the self-test.
+     * plugin that is active again is refused before the self-test. A cut-over store whose
+     * transition purge never ran is checked first (purge_skipped()).
      *
      * @param string $status TakeoverState status.
      * @param string $phase  Operation phase.
@@ -302,6 +313,20 @@ final class DriverStep {
             return true;
         }
         return $status === TakeoverState::CUT_OVER && in_array($phase, array('copy', 'retire', 'cutover'), true);
+    }
+
+    /**
+     * A switch resumed in its retire or cutover phase on a cut-over store whose transition
+     * purge never ran (a worker killed between the transition and CachePurger::purge_once()).
+     * The preflight phase reaches the same case through plan_run()'s `finish_purge`.
+     *
+     * @param string $status TakeoverState status.
+     * @param string $phase  Operation phase.
+     * @return bool
+     */
+    private static function purge_skipped($status, $phase) {
+        return $status === TakeoverState::CUT_OVER && in_array($phase, array('retire', 'cutover'), true)
+            && CachePurger::pending(TakeoverState::get());
     }
 
     /** @return void */
