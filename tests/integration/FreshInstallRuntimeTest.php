@@ -116,6 +116,12 @@ supcheckout_cert_assert(
 );
 if ($supcheckout_fresh) {
     supcheckout_cert_assert(!has_term('custom_type', 'product_type', $supcheckout_product_id), 'a fresh product carries no legacy custom_type term');
+    // Final review F9: a fresh store never claims another plugin's generic custom_type.
+    supcheckout_cert_assert(!Keys::is_subscription_product_type('custom_type'), 'a fresh store does not treat custom_type as a SUPCheckout subscription');
+    supcheckout_cert_assert(false === has_action('woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart'), 'a fresh store adds no custom_type add-to-cart template');
+    supcheckout_cert_assert('WC_Product_Simple' === apply_filters('woocommerce_product_class', 'WC_Product_Simple', 'custom_type', 'product', 0), 'a fresh store leaves the custom_type product class alone');
+} else {
+    supcheckout_cert_assert(Keys::is_subscription_product_type('supcheckout_subscription') && Keys::is_subscription_product_type('custom_type'), 'a legacy store recognises both subscription product types');
 }
 $supcheckout_read->delete(true);
 

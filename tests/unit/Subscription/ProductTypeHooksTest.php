@@ -37,8 +37,8 @@ final class ProductTypeHooksTest extends TestCase {
         ), $templates);
     }
 
-    public function test_a_fresh_install_registers_the_same_add_to_cart_templates(): void {
-        // WordPress.org readiness B3: registration does not depend on the takeover state.
+    public function test_a_fresh_install_registers_the_add_to_cart_template_for_its_own_type_only(): void {
+        // Final review F9: a fresh store never claims another plugin's generic custom_type.
         \supcheckout_test_reset_wp_options();
         \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
         self::assertTrue(\Simplixi\SUPCheckout\Takeover\TakeoverState::record_classification(true));
@@ -48,7 +48,6 @@ final class ProductTypeHooksTest extends TestCase {
                 return !is_array($call[2]);
             }));
             self::assertSame(array(
-                array('action', 'woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
                 array('action', 'woocommerce_supcheckout_subscription_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
             ), $template);
         } finally {

@@ -95,13 +95,11 @@ final class SubscriptionNamesTest extends TestCase {
         self::assertSame('supcheckout_subscription', Keys::subscription_product_type());
     }
 
-    public function test_both_product_types_are_recognised_in_every_state(): void {
-        foreach (array(null, 'idle', 'cut_over', 'finalized', 'fresh') as $status) {
+    public function test_both_product_types_are_recognised_on_a_store_with_legacy_data(): void {
+        foreach (array(null, 'idle', 'copying', 'cut_over', 'rolled_back', 'finalized', 'invalid') as $status) {
             \supcheckout_test_reset_wp_options();
             TakeoverState::flush_cache();
-            if ($status === 'fresh') {
-                self::fresh();
-            } elseif ($status !== null) {
+            if ($status !== null) {
                 self::state($status);
             }
             self::assertSame(array('custom_type', 'supcheckout_subscription'), Keys::subscription_product_types(), (string) $status);
@@ -111,6 +109,19 @@ final class SubscriptionNamesTest extends TestCase {
             self::assertFalse(Keys::is_subscription_product_type(null), (string) $status);
             self::assertFalse(Keys::is_subscription_product_type('Custom_Type'), (string) $status);
         }
+    }
+
+    /**
+     * Final review F9: a fresh store had no `custom_type` term when it was classified, so a
+     * `custom_type` product appearing later belongs to another plugin; it is not ours.
+     */
+    public function test_a_fresh_install_recognises_only_the_new_product_type(): void {
+        self::fresh();
+
+        self::assertSame(array('supcheckout_subscription'), Keys::subscription_product_types());
+        self::assertTrue(Keys::is_subscription_product_type('supcheckout_subscription'));
+        self::assertFalse(Keys::is_subscription_product_type('custom_type'), 'another plugin\'s generic custom_type is not a SUPCheckout subscription');
+        self::assertFalse(Keys::is_subscription_product_type('simple'));
     }
 
     public function test_the_action_field_follows_the_switch(): void {

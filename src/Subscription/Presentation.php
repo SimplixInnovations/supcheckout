@@ -37,11 +37,16 @@ final class Presentation {
     }
 
     /**
-     * Both type names load in every state: a product's stored type is never rewritten.
+     * Every type name this store recognises loads (Keys::subscription_product_types()): both
+     * on a store with legacy data, whose stored types are never rewritten; only the new one
+     * on a fresh install, which leaves another plugin's `custom_type` class alone.
      *
      * @param string $classname @param string $product_type @return string
      */
     public static function map_custom_product_class($classname, $product_type) {
+        if (!Keys::is_subscription_product_type($product_type)) {
+            return $classname;
+        }
         if ($product_type === Keys::SUBSCRIPTION_PRODUCT_TYPE) {
             return ProductType::class;
         }

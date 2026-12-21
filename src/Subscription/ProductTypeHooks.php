@@ -20,7 +20,8 @@ final class ProductTypeHooks {
     public static function register() {
         add_filter('product_type_selector', array(self::class, 'addCustomProductType'));
         add_filter('woocommerce_product_class', array(self::class, 'mapCustomProductClass'), 10, 2);
-        // WordPress.org readiness B3: both subscription product type names, in every state.
+        // WordPress.org readiness B3 / final review F9: every type name this store recognises
+        // (both with legacy data, only supcheckout_subscription on a fresh install).
         foreach (Keys::subscription_product_types() as $product_type) {
             add_action('woocommerce_' . $product_type . '_add_to_cart', 'woocommerce_simple_add_to_cart', 30);
         }

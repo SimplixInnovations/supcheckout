@@ -75,6 +75,9 @@ final class PresentationTest extends TestCase {
             Presentation::add_custom_product_type(array('simple' => 'Simple'))
         );
         self::assertSame(array('show_if_supcheckout_subscription'), Presentation::add_custom_data_tab(array())['custom_settings']['class']);
+        // Final review F9: only the new type maps to a SUPCheckout class on a fresh store.
+        self::assertSame('Simplixi\\SUPCheckout\\Subscription\\ProductType', Presentation::map_custom_product_class('WC_Product_Simple', 'supcheckout_subscription'));
+        self::assertSame('WC_Product_Simple', Presentation::map_custom_product_class('WC_Product_Simple', 'custom_type'), 'another plugin\'s custom_type keeps its class');
 
         ob_start();
         Presentation::add_custom_data_panel();
@@ -129,7 +132,13 @@ final class PresentationTest extends TestCase {
         Presentation::save_custom_data_to_order_items($item, 'k', array('product_id' => 12), null);
         self::assertSame(array(), $item->writes);
 
+        // Final review F9: on a fresh store another plugin's generic custom_type is not ours either.
         $product->type = 'custom_type';
+        self::assertSame(array(), Presentation::display_custom_data_in_cart(array(), array('product_id' => 12)));
+        Presentation::save_custom_data_to_order_items($item, 'k', array('product_id' => 12), null);
+        self::assertSame(array(), $item->writes);
+
+        $product->type = 'supcheckout_subscription';
         self::assertSame(array(array('key' => 'Special Feature', 'value' => 'other-plugin', 'display' => '')), Presentation::display_custom_data_in_cart(array(), array('product_id' => 12)));
         Presentation::save_custom_data_to_order_items($item, 'k', array('product_id' => 12), null);
         self::assertSame(array(array('Special Feature', 'other-plugin')), $item->writes);

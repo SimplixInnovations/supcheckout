@@ -911,14 +911,25 @@ final class Keys {
         return TakeoverState::is_fresh_install() ? self::SUBSCRIPTION_PRODUCT_TYPE : self::SUBSCRIPTION_PRODUCT_TYPE_LEGACY;
     }
 
-    /** @return list<string> Every subscription product type name, in every state. */
+    /**
+     * The subscription product types this store recognises. A store with legacy data
+     * recognises both names in every state (a product's type term is never rewritten). A
+     * fresh install recognises only `supcheckout_subscription`: it had no `custom_type`
+     * term when FreshInstall classified it, so a later `custom_type` product belongs to
+     * another plugin (final review F9).
+     *
+     * @return list<string>
+     */
     public static function subscription_product_types() {
+        if (TakeoverState::is_fresh_install()) {
+            return array(self::SUBSCRIPTION_PRODUCT_TYPE);
+        }
         return array(self::SUBSCRIPTION_PRODUCT_TYPE_LEGACY, self::SUBSCRIPTION_PRODUCT_TYPE);
     }
 
     /**
      * @param mixed $type A product type.
-     * @return bool Whether it is a subscription product type (either name, exact).
+     * @return bool Whether it is a subscription product type this store recognises (exact).
      */
     public static function is_subscription_product_type($type) {
         return is_string($type) && in_array($type, self::subscription_product_types(), true);
