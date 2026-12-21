@@ -102,9 +102,11 @@ supcheckout_cert_assert(
 
 $reset_assets();
 Presentation::register_product_class();
-supcheckout_cert_assert(class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class), 'Repeated-render certification can load the real subscription product type');
+// WordPress.org readiness B3: the subscription product type this store writes
+// (supcheckout_subscription on the fresh install a clean activation makes).
+supcheckout_cert_assert(class_exists(\Simplixi\SUPCheckout\Subscription\ProductType::class) && class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class), 'Repeated-render certification can load the real subscription product type');
 $previous_cart = WC()->cart;
-WC()->cart = new SUPCheckout_EmbeddedRenderCartProbe(new \Simplixi\SUPCheckout\Subscription\LegacyProductType());
+WC()->cart = new SUPCheckout_EmbeddedRenderCartProbe(supcheckout_cert_new_subscription_product());
 $gateway->autoDeduction = 'yes';
 
 ob_start();

@@ -30,8 +30,12 @@ if (!is_string($api_key)) {
     throw new RuntimeException('SUPCHECKOUT_CERT_API_KEY must be present, including an explicit empty string.');
 }
 
+// WordPress.org readiness B3: the settings this store reads first (a clean activation is a
+// fresh install, so woocommerce_supcheckout_settings), never a legacy fallback.
+$identity = supcheckout_cert_identity();
+
 supcheckout_cert_store_option_raw(
-    'woocommerce_upayments_settings',
+    $identity['settings'],
     array(
         'enabled' => $enabled,
         'api_key' => $api_key,

@@ -2,78 +2,90 @@
 /**
  * R2 real WooCommerce callback portability certification.
  *
- * Proves WC()->api_request_url('wc_upayments') remains governed by the configured
+ * Proves WC()->api_request_url() remains governed by the configured
  * WordPress/WooCommerce public URL across home/site divergence and permalink
- * layouts, without trusting raw forwarded/host request headers.
+ * layouts, without trusting raw forwarded/host request headers. It certifies the
+ * callback route this store builds its Charge URLs on (Keys::callback_route():
+ * `supcheckout` on a fresh install, `wc_upayments` on a legacy store) and the
+ * permanent `wc_upayments` route, which every store keeps serving.
  */
 
 require_once __DIR__ . '/bootstrap.php';
+
+$identity = supcheckout_cert_identity();
+$route = $identity['route'];
+$routes = array_values(array_unique(array($route, 'wc_upayments')));
 
 $original_home = get_option('home');
 $original_siteurl = get_option('siteurl');
 $original_permalink = get_option('permalink_structure');
 
 try {
-    // Case A — plain permalinks + home/site divergence.
-    update_option('home', 'https://shop.example.test/store');
-    update_option('siteurl', 'https://shop.example.test/wp');
-    update_option('permalink_structure', '');
-    if (function_exists('flush_rewrite_rules')) {
-        flush_rewrite_rules(false);
+    foreach ($routes as $route) {
+        supcheckout_cert_note('certifying WC-API route ' . $route);
+        // Case A — plain permalinks + home/site divergence.
+        update_option('home', 'https://shop.example.test/store');
+        update_option('siteurl', 'https://shop.example.test/wp');
+        update_option('permalink_structure', '');
+        if (function_exists('flush_rewrite_rules')) {
+            flush_rewrite_rules(false);
+        }
+
+        $plain_url = WC()->api_request_url($route);
+        supcheckout_cert_note('plain api_request_url=' . $plain_url);
+        supcheckout_cert_assert(is_string($plain_url) && $plain_url !== '', 'plain WC-API URL is produced');
+        supcheckout_cert_assert(
+            strpos($plain_url, 'https://shop.example.test/store') === 0,
+            'plain WC-API URL uses configured home/public origin, not siteurl /wp'
+        );
+        supcheckout_cert_assert(
+            strpos($plain_url, 'https://shop.example.test/wp') === false,
+            'plain WC-API URL does not use WordPress siteurl path'
+        );
+        supcheckout_cert_assert(
+            strpos($plain_url, 'wc-api=' . $route) !== false,
+            'plain WC-API URL retains wc-api=' . $route
+        );
+
+        // Case B — pretty permalinks.
+        update_option('permalink_structure', '/%postname%/');
+        if (function_exists('flush_rewrite_rules')) {
+            flush_rewrite_rules(false);
+        }
+
+        $pretty_url = WC()->api_request_url($route);
+        supcheckout_cert_note('pretty api_request_url=' . $pretty_url);
+        supcheckout_cert_assert(is_string($pretty_url) && $pretty_url !== '', 'pretty WC-API URL is produced');
+        supcheckout_cert_assert(
+            strpos($pretty_url, 'https://shop.example.test/store') === 0,
+            'pretty WC-API URL uses configured home/public origin'
+        );
+        supcheckout_cert_assert(
+            strpos($pretty_url, '/wc-api/' . $route) !== false,
+            'pretty WC-API URL includes /wc-api/' . $route . ' route'
+        );
+
+        // Case C — index permalinks.
+        update_option('permalink_structure', '/index.php/%postname%/');
+        if (function_exists('flush_rewrite_rules')) {
+            flush_rewrite_rules(false);
+        }
+
+        $index_url = WC()->api_request_url($route);
+        supcheckout_cert_note('index api_request_url=' . $index_url);
+        supcheckout_cert_assert(is_string($index_url) && $index_url !== '', 'index WC-API URL is produced');
+        supcheckout_cert_assert(
+            strpos($index_url, '/index.php/wc-api/' . $route) !== false
+            || strpos($index_url, '/index.php') === 0,
+            'index WC-API URL retains /index.php layout'
+        );
+        supcheckout_cert_assert(
+            strpos($index_url, 'https://shop.example.test/store') === 0,
+            'index WC-API URL uses configured home/public origin'
+        );
+
     }
-
-    $plain_url = WC()->api_request_url('wc_upayments');
-    supcheckout_cert_note('plain api_request_url=' . $plain_url);
-    supcheckout_cert_assert(is_string($plain_url) && $plain_url !== '', 'plain WC-API URL is produced');
-    supcheckout_cert_assert(
-        strpos($plain_url, 'https://shop.example.test/store') === 0,
-        'plain WC-API URL uses configured home/public origin, not siteurl /wp'
-    );
-    supcheckout_cert_assert(
-        strpos($plain_url, 'https://shop.example.test/wp') === false,
-        'plain WC-API URL does not use WordPress siteurl path'
-    );
-    supcheckout_cert_assert(
-        strpos($plain_url, 'wc-api=wc_upayments') !== false,
-        'plain WC-API URL retains wc-api=wc_upayments'
-    );
-
-    // Case B — pretty permalinks.
-    update_option('permalink_structure', '/%postname%/');
-    if (function_exists('flush_rewrite_rules')) {
-        flush_rewrite_rules(false);
-    }
-
-    $pretty_url = WC()->api_request_url('wc_upayments');
-    supcheckout_cert_note('pretty api_request_url=' . $pretty_url);
-    supcheckout_cert_assert(is_string($pretty_url) && $pretty_url !== '', 'pretty WC-API URL is produced');
-    supcheckout_cert_assert(
-        strpos($pretty_url, 'https://shop.example.test/store') === 0,
-        'pretty WC-API URL uses configured home/public origin'
-    );
-    supcheckout_cert_assert(
-        strpos($pretty_url, '/wc-api/wc_upayments') !== false,
-        'pretty WC-API URL includes /wc-api/wc_upayments route'
-    );
-
-    // Case C — index permalinks.
-    update_option('permalink_structure', '/index.php/%postname%/');
-    if (function_exists('flush_rewrite_rules')) {
-        flush_rewrite_rules(false);
-    }
-
-    $index_url = WC()->api_request_url('wc_upayments');
-    supcheckout_cert_note('index api_request_url=' . $index_url);
-    supcheckout_cert_assert(is_string($index_url) && $index_url !== '', 'index WC-API URL is produced');
-    supcheckout_cert_assert(
-        strpos($index_url, '/index.php/wc-api/wc_upayments') !== false
-        || strpos($index_url, '/index.php') === 0,
-        'index WC-API URL retains /index.php layout'
-    );
-    supcheckout_cert_assert(
-        strpos($index_url, 'https://shop.example.test/store') === 0,
-        'index WC-API URL uses configured home/public origin'
-    );
+    $route = $identity['route'];
 
     // Case D — HTTPS configured public origin.
     update_option('home', 'https://secure-shop.example.test');
@@ -83,7 +95,7 @@ try {
         flush_rewrite_rules(false);
     }
 
-    $https_url = WC()->api_request_url('wc_upayments');
+    $https_url = WC()->api_request_url($route);
     supcheckout_cert_note('https api_request_url=' . $https_url);
     supcheckout_cert_assert(
         strpos($https_url, 'https://secure-shop.example.test') === 0,
@@ -99,7 +111,7 @@ try {
     $_SERVER['HTTP_HOST'] = 'attacker.example.test';
     $_SERVER['REQUEST_SCHEME'] = 'http';
 
-    $spoofed_url = WC()->api_request_url('wc_upayments');
+    $spoofed_url = WC()->api_request_url($route);
     supcheckout_cert_note('spoofed-header api_request_url=' . $spoofed_url);
     supcheckout_cert_assert(
         strpos($spoofed_url, 'https://secure-shop.example.test') === 0,
@@ -118,15 +130,16 @@ try {
     $adapter_source = is_string($main_source) && is_string($gateway_source) ? $main_source . "\n" . $gateway_source : false;
     supcheckout_cert_assert(is_string($orchestrator_source), 'CheckoutOrchestrator source is readable');
     supcheckout_cert_assert(is_string($adapter_source), 'gateway adapter source is readable');
-    // 0b Task 2: the route literal moved behind Keys::callback_route(), which is 'wc_upayments'
-    // until cutover; the gateway adapter still owns the single api_request_url call.
+    // 0b Task 2: the route literal moved behind Keys::callback_route() (`supcheckout` on a
+    // fresh install or after cutover, else `wc_upayments`; supcheckout_cert_identity()
+    // asserted which); the gateway adapter still owns the single api_request_url call.
     supcheckout_cert_assert(
         strpos($gateway_source, 'api_request_url(Keys::callback_route())') !== false,
         'gateway platform adapter owns WooCommerce api_request_url'
     );
     supcheckout_cert_assert(
-        \Simplixi\SUPCheckout\Takeover\Keys::callback_route() === 'wc_upayments',
-        'before the takeover the callback route resolves to the legacy wc_upayments route'
+        \Simplixi\SUPCheckout\Takeover\Keys::callback_route() === $identity['route'],
+        'the callback route resolves to this store\'s own route ' . $identity['route']
     );
     supcheckout_cert_assert(
         strpos($orchestrator_source, 'api_request_url') === false,

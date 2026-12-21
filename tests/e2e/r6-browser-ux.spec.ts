@@ -10,7 +10,11 @@ import AxeBuilder from '@axe-core/playwright';
 const BASE = process.env.R6_BASE_URL || 'http://127.0.0.1:8080';
 const CLASSIC = process.env.R6_CLASSIC_CHECKOUT_URL || `${BASE}/?page_id=0`;
 const BLOCKS = process.env.R6_BLOCKS_CHECKOUT_URL || `${BASE}/?page_id=0`;
-const CALLBACK = process.env.R6_CALLBACK_URL || `${BASE}/wc-api/wc_upayments/`;
+// WordPress.org readiness B3: a clean activation is a fresh install, so the gateway and its
+// callback route are `supcheckout`; the permanent `wc_upayments` route stays served.
+const GATEWAY_ID = process.env.R6_GATEWAY_ID || 'supcheckout';
+const CALLBACK = process.env.R6_CALLBACK_URL || `${BASE}/wc-api/${GATEWAY_ID === 'upayments' ? 'wc_upayments' : 'supcheckout'}/`;
+const LEGACY_CALLBACK = process.env.R6_LEGACY_CALLBACK_URL || `${BASE}/wc-api/wc_upayments/`;
 const PRODUCT = process.env.R6_PRODUCT_URL || '';
 const CERT_ADMIN_USER = process.env.R6_CERT_ADMIN_USER || 'cert-admin';
 const CERT_ADMIN_PASSWORD = process.env.R6_CERT_ADMIN_PASSWORD || 'cert-password-not-production';
@@ -84,7 +88,7 @@ for (const vp of viewports) {
 
       // Gateway UI present (Classic).
       const gateway = page.locator(
-        '.payment_method_upayments, .payment_methods input[value="upayments"], [data-gateway_id="upayments"], label[for*="upayments"]'
+        `.payment_method_${GATEWAY_ID}, .payment_methods input[value="${GATEWAY_ID}"], [data-gateway_id="${GATEWAY_ID}"], label[for*="${GATEWAY_ID}"]`
       );
       await expect(gateway.first()).toBeVisible({ timeout: 20000 });
 
@@ -182,14 +186,19 @@ for (const vp of viewports) {
       }
     });
 
-    test('canonical WC-API callback does not leak success URL', async ({ page }) => {
-      const resp = await page.goto(`${CALLBACK}?wc_order_id=1&track_id=x&requested_order_id=x`, {
-        waitUntil: 'domcontentloaded',
+    for (const [routeLabel, callbackUrl] of [
+      ['store', CALLBACK],
+      ['permanent wc_upayments', LEGACY_CALLBACK],
+    ] as const) {
+      test(`${routeLabel} WC-API callback does not leak success URL`, async ({ page }) => {
+        const resp = await page.goto(`${callbackUrl}?wc_order_id=1&track_id=x&requested_order_id=x`, {
+          waitUntil: 'domcontentloaded',
+        });
+        expect(resp).not.toBeNull();
+        const body = await page.content();
+        expect(body).not.toMatch(/order-received/);
       });
-      expect(resp).not.toBeNull();
-      const body = await page.content();
-      expect(body).not.toMatch(/order-received/);
-    });
+    }
   });
 }
 

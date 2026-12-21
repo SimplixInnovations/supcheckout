@@ -29,6 +29,13 @@ trap cleanup EXIT
 # shellcheck source=/dev/null
 source "$diagnostics_helper"
 
+# WordPress.org readiness B3: certify the names this store actually runs under (a clean
+# activation is a fresh install on the supcheckout route; wc_upayments is served either way).
+"$wp_cli" eval 'require getenv("GITHUB_WORKSPACE") . "/tests/integration/bootstrap.php"; supcheckout_cert_identity();' --path="$wp_root"
+store_route="$("$wp_cli" eval 'echo \Simplixi\SUPCheckout\Takeover\Keys::callback_route();' --path="$wp_root")"
+[[ "$store_route" == "supcheckout" || "$store_route" == "wc_upayments" ]] || { echo "FAIL: unexpected store callback route ($store_route)" >&2; exit 1; }
+echo "CERT: store callback route=${store_route}"
+
 # Keep the disposable store on the loopback origin so redirects stay local.
 "$wp_cli" option update home "$base_url" --path="$wp_root" >/dev/null
 "$wp_cli" option update siteurl "$base_url" --path="$wp_root" >/dev/null
@@ -171,41 +178,56 @@ assert_no_cache_headers 'public status unavailable'
 # already has one (observed on the sandbox, 2026-10-15), so the order ID arrives as
 # "<id>?payment_id=...". A paid, verified order must still reach the order-received
 # page; this needs no provider call because the paid track is answered locally.
+# The order is written the way this store writes its own orders: its gateway id and the
+# meta names Keys writes in its takeover state (supcheckout names on a fresh install).
 paid_order_id="$("$wp_cli" eval '
+  $keys = "\\Simplixi\\SUPCheckout\\Takeover\\Keys";
   $order = wc_create_order();
-  $order->set_payment_method("upayments");
+  $order->set_payment_method($keys::gateway_id());
   $order->set_total("4.450");
-  $order->update_meta_data("UPayments_order_id", "cert-glued-requested");
-  $order->update_meta_data("UPayments_TrackID", "cert-glued-track");
-  $order->update_meta_data("_simplixpay_upayments_status_track_v1", "cert-glued-track");
-  $order->update_meta_data("_simplixpay_upayments_status_requested_v1", "cert-glued-requested");
-  $order->update_meta_data("_upay_verified_capture", 1);
+  $meta = array(
+    "UPayments_order_id" => "cert-glued-requested",
+    "UPayments_TrackID" => "cert-glued-track",
+    "_simplixpay_upayments_status_track_v1" => "cert-glued-track",
+    "_simplixpay_upayments_status_requested_v1" => "cert-glued-requested",
+    "_upay_verified_capture" => 1,
+  );
+  foreach ($meta as $legacy => $value) {
+    foreach ($keys::write_keys($legacy) as $key) {
+      $order->update_meta_data($key, $value);
+    }
+  }
   $order->set_status("processing");
   echo $order->save();
 ' --path="$wp_root")"
 [[ "$paid_order_id" =~ ^[0-9]+$ ]] || { echo "FAIL: could not seed the paid order ($paid_order_id)" >&2; exit 1; }
 
-: > "$headers_file"
-: > "$body_file"
-supcheckout_curl_once_or_diagnose \
-  'browser return with provider-glued query' \
-  "$server_pid" \
-  "$server_log" \
-  -sS -D "$headers_file" -o "$body_file" \
-  --max-time 20 \
-  -X GET \
-  "$base_url/?wc-api=wc_upayments&page=success&wc_order_id=${paid_order_id}?payment_id=100628810000033571&result=CAPTURED&track_id=cert-glued-track&requested_order_id=cert-glued-requested" \
-  >/dev/null
+# The store's own route first; the permanent wc_upayments route must answer the same.
+glued_routes=("$store_route")
+[[ "$store_route" == "wc_upayments" ]] || glued_routes+=("wc_upayments")
+for glued_route in "${glued_routes[@]}"; do
+  : > "$headers_file"
+  : > "$body_file"
+  supcheckout_curl_once_or_diagnose \
+    "browser return with provider-glued query on ${glued_route}" \
+    "$server_pid" \
+    "$server_log" \
+    -sS -D "$headers_file" -o "$body_file" \
+    --max-time 20 \
+    -X GET \
+    "$base_url/?wc-api=${glued_route}&page=success&wc_order_id=${paid_order_id}?payment_id=100628810000033571&result=CAPTURED&track_id=cert-glued-track&requested_order_id=cert-glued-requested" \
+    >/dev/null
 
-glued_headers="$(tr -d '\r' <"$headers_file")"
-echo "glued-return status line: $(head -n 1 <<<"$glued_headers")"
-grep -Eiq '^Location:.*order-received' <<<"$glued_headers" || {
-  echo "FAIL: paid order's browser return with the provider's glued query did not reach order-received" >&2
-  echo "$glued_headers" >&2
-  exit 1
-}
-echo 'PASS: browser return with the provider-glued query reaches order-received'
-assert_no_cache_headers 'browser return with provider-glued query'
+  glued_headers="$(tr -d '\r' <"$headers_file")"
+  echo "glued-return status line (${glued_route}): $(head -n 1 <<<"$glued_headers")"
+  grep -Eiq '^Location:.*order-received' <<<"$glued_headers" || {
+    echo "FAIL: paid order's browser return with the provider's glued query on ${glued_route} did not reach order-received" >&2
+    echo "$glued_headers" >&2
+    exit 1
+  }
+  echo "PASS: browser return with the provider-glued query on ${glued_route} reaches order-received"
+  assert_no_cache_headers "browser return with provider-glued query on ${glued_route}"
+done
 
 # 0b Task 8: the supcheckout route answers the same requests identically under the
 # same no-cache policy, and answers the preflight probe (only there) with a no-op 200.

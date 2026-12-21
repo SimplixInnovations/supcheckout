@@ -158,6 +158,13 @@ jobs:
           SUPCHECKOUT_CERT_PHASE: verify
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/PluginActivationTest.php" --path="$RUNNER_TEMP/wordpress"
 
+      # WordPress.org readiness B3: the seed above is a legacy footprint, so this store keeps
+      # the legacy names (the clean-store fresh path is certified in Ecosystem Certification).
+      - name: Verify the legacy classification keeps the legacy names
+        env:
+          SUPCHECKOUT_CERT_STORE: legacy
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/FreshInstallRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
+
       - name: Verify release support metadata
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/ReleaseMetadataTest.php" --path="$RUNNER_TEMP/wordpress"
 

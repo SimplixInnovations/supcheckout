@@ -21,12 +21,17 @@ if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) 
     \Simplixi\SUPCheckout\Subscription\Presentation::register_product_class();
 }
 
+
+// WordPress.org readiness B3: seed the store the way it writes its own data. A clean
+// activation is a fresh install: gateway `supcheckout`, the supcheckout_subscription
+// product type and the supcheckout meta names (Keys::write_keys()).
+$identity = supcheckout_cert_identity();
 function supcheckout_r4c_product() {
     static $product = null;
     if ($product) {
         return $product;
     }
-    $product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
+    $product = supcheckout_cert_new_subscription_product();
     $product->set_name('R4C Subscription');
     $product->set_regular_price('10.00');
     $product->set_price('10.00');
@@ -37,16 +42,16 @@ function supcheckout_r4c_product() {
 function supcheckout_r4c_parent($user_id, $suffix) {
     $order = wc_create_order(array('customer_id' => $user_id));
     $order->add_product(supcheckout_r4c_product(), 1);
-    $order->set_payment_method('upayments');
+    $order->set_payment_method(\Simplixi\SUPCheckout\Takeover\Keys::gateway_id());
     $order->set_billing_email('r4c-' . $suffix . '@example.invalid');
     $order->set_currency('KWD');
     $order->calculate_totals();
-    $order->update_meta_data('_upay_customer_unique_token', 'r4c-cust-' . $suffix);
-    $order->update_meta_data('_upay_credit_card_token', 'r4c-card-' . $suffix);
-    $order->update_meta_data('_upay_subscription_plan', 'monthly');
-    $order->update_meta_data('_upay_subscription_interval', 1);
-    $order->update_meta_data('UPayments_AutoDeduction', 'no');
-    $order->update_meta_data('_upay_subscription_status', 'active');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_customer_unique_token', 'r4c-cust-' . $suffix);
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_credit_card_token', 'r4c-card-' . $suffix);
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_subscription_plan', 'monthly');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_subscription_interval', 1);
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, 'UPayments_AutoDeduction', 'no');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_subscription_status', 'active');
     $order->update_status('processing');
     $order->save();
     $fresh = wc_get_order($order->get_id());
@@ -74,7 +79,7 @@ for ($i = 1; $i <= 10; $i++) {
     $noise->set_payment_method('cod');
     $noise->save();
     $paused = supcheckout_r4c_parent($user_id, 'paused' . $i);
-    $paused->update_meta_data('_upay_subscription_status', 'paused');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($paused, '_upay_subscription_status', 'paused');
     $paused->save();
 }
 
@@ -114,7 +119,7 @@ $due_a = Enrollment::next_run_at($parent);
 supcheckout_cert_assert($due_a !== null, 'cycle A due computed');
 supcheckout_cert_assert(ASBridge::ensure_cycle_action((int) $parent->get_id(), $due_a), 'cycle A scheduled');
 // Simulate A resolved: last_billed advances to cycle A's due timestamp.
-$parent->update_meta_data('_upay_last_billed_at', gmdate('Y-m-d H:i:s', $due_a));
+\Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($parent, '_upay_last_billed_at', gmdate('Y-m-d H:i:s', $due_a));
 $parent->save();
 $fresh = wc_get_order($parent->get_id());
 $due_b = Enrollment::next_run_at($fresh);
@@ -127,7 +132,7 @@ supcheckout_cert_assert(
 
 // --- HELD / unresolved must not schedule next charge ---
 $held_parent = supcheckout_r4c_parent($user_id, 'held');
-$held_parent->update_meta_data('_upay_last_attempt_at', '2020-01-01 00:00:00'); // force legacy hold path
+\Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($held_parent, '_upay_last_attempt_at', '2020-01-01 00:00:00'); // force legacy hold path
 $held_parent->save();
 $before = ASBridge::has_open_cycle_action((int) $held_parent->get_id(), (int) Enrollment::next_run_at($held_parent));
 Worker::handle((int) $held_parent->get_id(), (int) Enrollment::next_run_at($held_parent));
@@ -145,7 +150,7 @@ $dueC = (int) Enrollment::next_run_at($pC);
 ASBridge::ensure_cycle_action((int) $pA->get_id(), $dueA, null, 0);
 ASBridge::ensure_cycle_action((int) $pB->get_id(), $dueB, null, 0);
 ASBridge::ensure_cycle_action((int) $pC->get_id(), $dueC, time() + 60, 1);
-$pA->update_meta_data('_upay_subscription_status', 'paused');
+\Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($pA, '_upay_subscription_status', 'paused');
 $pA->save();
 LifecycleScheduler::cancel_after_state_change($pA);
 supcheckout_cert_assert(
@@ -164,7 +169,7 @@ supcheckout_cert_assert(
 // --- Resume while automatic renewal charges are blocked (fix A1-01, owner decision
 // 2026-10-22): no action is queued and the parent carries one paused-renewal note. Before
 // the decision, resume created exactly one attempt-0 action here. ---
-$pA->update_meta_data('_upay_subscription_status', 'active');
+\Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($pA, '_upay_subscription_status', 'active');
 $pA->save();
 supcheckout_cert_assert(
     LifecycleScheduler::schedule_resume($pA) === false,

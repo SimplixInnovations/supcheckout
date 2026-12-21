@@ -13,8 +13,13 @@ require_once dirname(__DIR__, 2) . '/src/Subscription/CycleEconomics.php';
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 
+// WordPress.org readiness B3: the journal table and schema option this store runs under
+// (supcheckout_billing_attempts / supcheckout_billing_cycle_schema_version on the fresh
+// install a clean activation makes), never the legacy names a fresh store does not use.
+$identity = supcheckout_cert_identity();
 $table = CycleClaim::table_name();
-$option_key = CycleClaim::OPTION_KEY;
+$option_key = $identity['schema_option'];
+supcheckout_cert_assert($table === $identity['table'], 'CycleClaim journal table is ' . $identity['table']);
 
 function supcheckout_cycleclaim_drop_table() {
     global $wpdb;

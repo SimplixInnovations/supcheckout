@@ -36,8 +36,15 @@ function supcheckout_cert_http_context_payload($force_sessionless = false) {
             $available = $wc->payment_gateways()->get_available_payment_gateways();
         }
 
+        // WordPress.org readiness B3: the gateway id this store runs under (`supcheckout`
+        // on a fresh install, `upayments` on a legacy store).
+        $gateway_id = class_exists('\\Simplixi\\SUPCheckout\\Takeover\\Keys')
+            ? \Simplixi\SUPCheckout\Takeover\Keys::gateway_id()
+            : '';
+
         return array(
-            'gateway_present' => isset($available['upayments']),
+            'gateway_id'      => $gateway_id,
+            'gateway_present' => $gateway_id !== '' && isset($available[$gateway_id]),
             'cod_present'     => isset($available['cod']),
             'context'         => array(
                 'is_checkout'     => function_exists('is_checkout') && is_checkout(),

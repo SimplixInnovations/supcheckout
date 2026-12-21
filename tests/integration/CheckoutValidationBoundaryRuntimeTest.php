@@ -9,6 +9,10 @@
 
 require_once __DIR__ . '/bootstrap.php';
 
+// WordPress.org readiness B3: the gateway id and callback route this store runs under
+// (`supcheckout` on the fresh install a clean activation makes, else the legacy names).
+$supcheckout_identity = supcheckout_cert_identity();
+
 if (! WC()->session) {
     WC()->session = new WC_Session_Handler();
     WC()->session->init();
@@ -92,7 +96,7 @@ try {
         'billing_email' => 'shipping-boundary@example.invalid',
         'shipping_country' => 'KW',
         'ship_to_different_address' => false,
-        'payment_method' => 'upayments',
+        'payment_method' => \Simplixi\SUPCheckout\Takeover\Keys::gateway_id(),
     );
     $errors = new WP_Error();
     $checkout->supcheckout_validate_checkout($data, $errors);

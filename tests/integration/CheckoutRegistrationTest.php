@@ -18,7 +18,13 @@ supcheckout_cert_assert(
     'SUPCheckout registered a server-side Blocks payment-method callback'
 );
 
-$original_settings = get_option('woocommerce_upayments_settings');
+// WordPress.org readiness B3: every name below is the one this store runs under (a clean
+// activation is a fresh install: gateway, Blocks and settings are `supcheckout`).
+$identity = supcheckout_cert_identity();
+$gateway_id = $identity['gateway'];
+$settings_option = $identity['settings'];
+
+$original_settings = get_option($settings_option);
 $original_currency = get_option('woocommerce_currency');
 
 $cases = array(
@@ -67,14 +73,18 @@ $cases = array(
 );
 
 foreach ($cases as $label => $case) {
-    supcheckout_cert_store_option_raw('woocommerce_upayments_settings', $case['settings']);
+    supcheckout_cert_store_option_raw($settings_option, $case['settings']);
 
     $registry = new Automattic\WooCommerce\Blocks\Payments\PaymentMethodRegistry();
     $registry->initialize();
 
-    supcheckout_cert_assert($registry->is_registered('upayments'), 'Blocks registry contains upayments for case ' . $label);
+    supcheckout_cert_assert($registry->is_registered($gateway_id), 'Blocks registry contains ' . $gateway_id . ' for case ' . $label);
+    if ($identity['fresh']) {
+        supcheckout_cert_assert(!$registry->is_registered('upayments'), 'a fresh store registers no legacy upayments Blocks method for case ' . $label);
+    }
 
-    $integration = $registry->get_registered('upayments');
+    $integration = $registry->get_registered($gateway_id);
+    supcheckout_cert_assert($integration->get_name() === $gateway_id, 'Blocks integration name is ' . $gateway_id . ' for case ' . $label);
     supcheckout_cert_assert($integration instanceof \Simplixi\SUPCheckout\Blocks\PaymentMethodType, 'Blocks registry returns SUPCheckout integration for case ' . $label);
     supcheckout_cert_assert($integration->is_active() === $case['active'], 'Blocks availability is exact for case ' . $label);
     supcheckout_cert_assert(
@@ -126,7 +136,7 @@ $classic_cases = array(
 );
 
 foreach ($classic_cases as $label => $case) {
-    supcheckout_cert_store_option_raw('woocommerce_upayments_settings', $case['settings']);
+    supcheckout_cert_store_option_raw($settings_option, $case['settings']);
     update_option('woocommerce_currency', $case['currency'], false);
     wp_cache_delete('woocommerce_currency', 'options');
 
@@ -141,7 +151,7 @@ foreach ($classic_cases as $label => $case) {
 // This is an observable storefront contract and is intentionally characterized
 // independently from provider mode or payment-state behavior.
 supcheckout_cert_store_option_raw(
-    'woocommerce_upayments_settings',
+    $settings_option,
     array(
         'enabled'   => 'yes',
         'api_key'   => 'certification-key',
@@ -168,7 +178,7 @@ if (!class_exists('SUPCheckoutAvailabilityLimitProbeGateway', false)) {
 }
 
 supcheckout_cert_store_option_raw(
-    'woocommerce_upayments_settings',
+    $settings_option,
     array('enabled' => 'yes', 'api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret')
 );
 update_option('woocommerce_currency', 'KWD', false);
@@ -193,12 +203,12 @@ WC()->cart = $original_cart;
 $original_session = WC()->session;
 WC()->session = null;
 $sessionless_gateways = array(
-    'upayments' => (object) array('id' => 'upayments'),
+    $gateway_id => (object) array('id' => $gateway_id),
     'cod'       => (object) array('id' => 'cod'),
 );
 $sessionless_result = \Simplixi\SUPCheckout\Gateway\GatewayRegistration::filter_available($sessionless_gateways);
 supcheckout_cert_assert(
-    isset($sessionless_result['upayments']),
+    isset($sessionless_result[$gateway_id]),
     'Classic available-gateways filter preserves eligible UPayments without a WooCommerce session'
 );
 supcheckout_cert_assert(
@@ -211,7 +221,7 @@ WC()->session = $original_session;
 // account/custom integration that checks available gateways must not erase the
 // customer's already chosen checkout payment method as a side effect.
 supcheckout_cert_store_option_raw(
-    'woocommerce_upayments_settings',
+    $settings_option,
     array(
         'enabled'              => 'yes',
         'api_key'              => 'certification-key',
@@ -224,18 +234,18 @@ if (!WC()->session) {
     WC()->session = new WC_Session_Handler();
     WC()->session->init();
 }
-WC()->session->set('chosen_payment_method', 'upayments');
+WC()->session->set('chosen_payment_method', $gateway_id);
 $non_checkout_gateways = array(
-    'upayments' => (object) array('id' => 'upayments'),
+    $gateway_id => (object) array('id' => $gateway_id),
     'cod'       => (object) array('id' => 'cod'),
 );
 $non_checkout_result = \Simplixi\SUPCheckout\Gateway\GatewayRegistration::filter_available($non_checkout_gateways);
 supcheckout_cert_assert(
-    isset($non_checkout_result['upayments']),
+    isset($non_checkout_result[$gateway_id]),
     'Non-checkout availability inspection preserves eligible UPayments'
 );
 supcheckout_cert_assert(
-    WC()->session->get('chosen_payment_method') === 'upayments',
+    WC()->session->get('chosen_payment_method') === $gateway_id,
     'Non-checkout availability inspection does not mutate chosen payment method'
 );
 WC()->session = $original_session;
@@ -245,14 +255,22 @@ WC()->session = $original_session;
 // produces the same gateway failure result without provider I/O; pre-existing
 // notices from shipping/tax/address/fraud/funnel integrations must survive it.
 $rate_gate_missing = '__supcheckout_rate_gate_missing__';
-$original_rate_gate = get_option('upayments_payment_methods_rate_gate_live', $rate_gate_missing);
+// The live rate gate under every name this store reads (supcheckout_pmgate_v1_live when fresh).
+$rate_gate_names = \Simplixi\SUPCheckout\Takeover\Keys::ephemeral_names('upayments_payment_methods_rate_gate_live');
+if ($identity['fresh']) {
+    supcheckout_cert_assert($rate_gate_names === array('supcheckout_pmgate_v1_live'), 'a fresh store keeps its live rate gate under supcheckout_pmgate_v1_live');
+}
+$original_rate_gates = array();
+foreach ($rate_gate_names as $rate_gate_name) {
+    $original_rate_gates[$rate_gate_name] = get_option($rate_gate_name, $rate_gate_missing);
+}
 $notice_original_session = WC()->session;
 if (!WC()->session) {
     WC()->session = new WC_Session_Handler();
     WC()->session->init();
 }
 supcheckout_cert_store_option_raw(
-    'woocommerce_upayments_settings',
+    $settings_option,
     array(
         'enabled'   => 'yes',
         'api_key'   => 'notice-isolation-certification-key',
@@ -261,7 +279,9 @@ supcheckout_cert_store_option_raw(
 );
 $notice_gateway = new \Simplixi\SUPCheckout\Gateway\Gateway();
 supcheckout_cert_assert($notice_gateway->getMode() === false, 'Notice-isolation fixture uses live availability scope');
-update_option('upayments_payment_methods_rate_gate_live', time() + 65, false);
+foreach ($rate_gate_names as $rate_gate_name) {
+    update_option($rate_gate_name, time() + 65, false);
+}
 wc_clear_notices();
 $foreign_notice = 'Third-party checkout validation sentinel.';
 wc_add_notice($foreign_notice, 'error');
@@ -274,10 +294,12 @@ foreach ($notice_errors as $notice_error) {
     }
 }
 wc_clear_notices();
-if ($original_rate_gate === $rate_gate_missing) {
-    delete_option('upayments_payment_methods_rate_gate_live');
-} else {
-    update_option('upayments_payment_methods_rate_gate_live', $original_rate_gate, false);
+foreach ($original_rate_gates as $rate_gate_name => $original_rate_gate) {
+    if ($original_rate_gate === $rate_gate_missing) {
+        delete_option($rate_gate_name);
+    } else {
+        update_option($rate_gate_name, $original_rate_gate, false);
+    }
 }
 WC()->session = $notice_original_session;
 
@@ -299,7 +321,7 @@ supcheckout_cert_assert(
     'Provider availability failure preserves pre-existing third-party WooCommerce notices'
 );
 
-supcheckout_cert_store_option_raw('woocommerce_upayments_settings', $original_settings);
+supcheckout_cert_store_option_raw($settings_option, $original_settings);
 update_option('woocommerce_currency', $original_currency, false);
 wp_cache_delete('woocommerce_currency', 'options');
 supcheckout_cert_note('Classic and Blocks registration/availability certification complete');

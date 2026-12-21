@@ -25,6 +25,7 @@ use Simplixi\SUPCheckout\Subscription\Presentation;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge as ASBridge;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
 use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
+use Simplixi\SUPCheckout\Takeover\Keys;
 
 $total_orders = (int) (getenv('SUPCHECKOUT_BENCH_ORDERS') ?: 100);
 $storage      = (string) (getenv('SUPCHECKOUT_BENCH_STORAGE') ?: 'legacy');
@@ -68,9 +69,11 @@ if (!ASBridge::is_ready()) {
 }
 
 Presentation::register_product_class();
-if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) {
-    throw new RuntimeException('LegacyProductType unavailable');
-}
+
+// WordPress.org readiness B3: seed the store the way it writes its own data. A clean
+// activation is a fresh install: gateway `supcheckout`, the supcheckout_subscription
+// product type and the supcheckout meta names (Keys::write_keys()).
+$identity = supcheckout_cert_identity();
 
 mt_srand($seed);
 
@@ -84,13 +87,17 @@ if (is_wp_error($user_id)) {
 }
 $user_id = (int) $user_id;
 
-$sub_product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
+$sub_product = supcheckout_cert_new_subscription_product();
 $sub_product->set_name('R6 Bench Subscription');
 $sub_product->set_regular_price('10.00');
 $sub_product->set_price('10.00');
 $sub_product_id = (int) $sub_product->save();
 if ($sub_product_id <= 0) {
     throw new RuntimeException('bench subscription product create failed');
+}
+$stored_sub_product = wc_get_product($sub_product_id);
+if (!$stored_sub_product instanceof WC_Product || $stored_sub_product->get_type() !== $identity['product_type']) {
+    throw new RuntimeException('bench subscription product does not read back as ' . $identity['product_type']);
 }
 
 $normal_product = new WC_Product_Simple();
@@ -111,12 +118,12 @@ for ($i = 0; $i < $total_orders; $i++) {
 
     if ($bucket < 2) {
         $order->add_product($sub_product, 1);
-        $order->set_payment_method('upayments');
-        $order->update_meta_data('UPayments_order_id', 'merchant-r6-' . $i);
-        $order->update_meta_data('_upay_subscription_status', 'active');
-        $order->update_meta_data('_upay_subscription_plan', 'monthly');
-        $order->update_meta_data('_upay_subscription_interval', 1);
-        $order->update_meta_data('UPayments_AutoDeduction', 'no');
+        $order->set_payment_method($identity['gateway']);
+        Keys::update_order_meta($order, 'UPayments_order_id', 'merchant-r6-' . $i);
+        Keys::update_order_meta($order, '_upay_subscription_status', 'active');
+        Keys::update_order_meta($order, '_upay_subscription_plan', 'monthly');
+        Keys::update_order_meta($order, '_upay_subscription_interval', 1);
+        Keys::update_order_meta($order, 'UPayments_AutoDeduction', 'no');
         $order->set_currency('KWD');
         $order->calculate_totals();
         $order->update_status('processing');
@@ -124,12 +131,12 @@ for ($i = 0; $i < $total_orders; $i++) {
         $upayments_count++;
     } elseif ($bucket < 5) {
         $order->add_product($normal_product, 1);
-        $order->set_payment_method('upayments');
-        $order->update_meta_data('UPayments_order_id', 'merchant-r6-n' . $i);
+        $order->set_payment_method($identity['gateway']);
+        Keys::update_order_meta($order, 'UPayments_order_id', 'merchant-r6-n' . $i);
         if ($bucket === 3) {
-            $order->update_meta_data('_upay_subscription_status', 'paused');
+            Keys::update_order_meta($order, '_upay_subscription_status', 'paused');
         } elseif ($bucket === 4) {
-            $order->update_meta_data('UPayments_AutoDeduction', 'yes');
+            Keys::update_order_meta($order, 'UPayments_AutoDeduction', 'yes');
         }
         $order->set_currency('KWD');
         $order->calculate_totals();

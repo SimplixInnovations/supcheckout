@@ -12,7 +12,10 @@ $table = CycleClaim::table_name();
 global $wpdb;
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
 $wpdb->query("DROP TABLE IF EXISTS {$table}");
-delete_option(CycleClaim::OPTION_KEY);
+// The schema option under the name(s) this store writes (WordPress.org readiness B3).
+foreach (\Simplixi\SUPCheckout\Takeover\Keys::write_keys(CycleClaim::OPTION_KEY) as $option_name) {
+    delete_option($option_name);
+}
 
 if (!CycleClaim::maybe_install()) {
     throw new RuntimeException('FAIL: CycleClaim schema reset install failed');
