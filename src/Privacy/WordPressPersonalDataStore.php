@@ -2,6 +2,8 @@
 
 namespace Simplixi\SUPCheckout\Privacy;
 
+use Simplixi\SUPCheckout\Takeover\Keys;
+
 defined('ABSPATH') || exit;
 
 /**
@@ -17,13 +19,15 @@ final class WordPressPersonalDataStore implements PersonalDataStore {
         if (!function_exists('wc_get_orders')) {
             return array();
         }
-        // The same customer query as WooCommerce's own order exporter and eraser.
+        // The same customer query as WooCommerce's own order exporter and eraser, limited to
+        // the orders of this gateway: only they carry the UPayments tokens and references.
         $customer = array((string) $email);
         if ($user_id !== null) {
             $customer[] = (int) $user_id;
         }
         $ids = wc_get_orders(array(
             'customer' => $customer,
+            'payment_method' => Keys::payment_method_query(),
             'type' => 'shop_order',
             'status' => 'any',
             'limit' => (int) $per_page,

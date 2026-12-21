@@ -117,6 +117,8 @@ final class DualReadTest extends TestCase {
         $expected = array(
             'src/Migration/MigrationPreflight.php' => 2,
             'src/Payment/ReconciliationSweep.php' => 1,
+            // The privacy exporter and eraser's customer orders (WordPress.org readiness).
+            'src/Privacy/WordPressPersonalDataStore.php' => 1,
             'src/Subscription/Cron/Scheduler.php' => 1,
             'src/Subscription/Scheduling/HistoricalEnrollment.php' => 1,
             // Preflight's pending-order count and HPOS sample (0b Task 4).
