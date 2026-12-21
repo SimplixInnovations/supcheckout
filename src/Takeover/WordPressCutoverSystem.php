@@ -65,8 +65,7 @@ final class WordPressCutoverSystem implements RollbackSystem {
         if (!function_exists('get_plugins')) {
             require_once ABSPATH . 'wp-admin/includes/plugin.php';
         }
-        // Every entry inside SUPCheckout's own directory is ours (the transitional
-        // supcheckout/UPayments.php shim has no header, but never count it).
+        // Every entry inside SUPCheckout's own directory is ours; never count it.
         $own_dir = dirname(str_replace('\\', '/', (string) plugin_basename(dirname(__DIR__, 2) . '/supcheckout.php')));
         $found = array();
         foreach (array_keys((array) get_plugins()) as $basename) {

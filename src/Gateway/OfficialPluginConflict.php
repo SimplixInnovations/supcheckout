@@ -68,8 +68,8 @@ final class OfficialPluginConflict {
         if (!function_exists('get_option') || !function_exists('plugin_basename')) {
             return array();
         }
-        // Every entry inside SUPCheckout's own directory is ours, including the
-        // transitional supcheckout/UPayments.php shim; only other directories count.
+        // Every entry inside SUPCheckout's own directory is ours; only other
+        // directories count.
         $own_dir = self::own_dir($plugin_file);
         $active = get_option('active_plugins', array());
         $active = is_array($active) ? $active : array();

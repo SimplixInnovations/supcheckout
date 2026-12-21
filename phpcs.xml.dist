@@ -32,7 +32,6 @@
     <file>src/Release/Identity.php</file>
     <file>src/Autoloader.php</file>
     <file>src/Plugin.php</file>
-    <file>src/Bootstrap/BasenameMigration.php</file>
     <file>src/Bootstrap/Requirements.php</file>
     <file>src/Bootstrap/WooCommerceDeclarations.php</file>
     <file>src/Blocks/PaymentMethodRegistration.php</file>

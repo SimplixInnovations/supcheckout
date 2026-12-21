@@ -100,9 +100,8 @@ final class OfficialActivationContractTest extends TestCase {
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(dirname(__DIR__, 3) . '/src', \FilesystemIterator::SKIP_DOTS));
         $scanned = 0;
         foreach ($files as $file) {
-            // BasenameMigration moves SUPCheckout's OWN active entry across its main-file
-            // rename (Sub-project 0a); it never touches another plugin's entry.
-            if ($file->getExtension() !== 'php' || $file->getFilename() === 'BasenameMigration.php') {
+            // No exemption: the BasenameMigration exemption went with the shim (S2).
+            if ($file->getExtension() !== 'php') {
                 continue;
             }
             ++$scanned;

@@ -601,7 +601,7 @@ arch_assert(
 );
 arch_assert($bootstrapDefines === 0, 'supcheckout.php defines no constants itself (Plugin::boot() does)');
 // includes/ moved into src/ in Sub-project 0a Task 6.
-foreach (array('supcheckout.php', 'UPayments.php', 'src', 'templates') as $shipped) {
+foreach (array('supcheckout.php', 'src', 'templates') as $shipped) {
     $shippedPath = $root . '/' . $shipped;
     $shippedFiles = is_dir($shippedPath)
         ? iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($shippedPath, FilesystemIterator::SKIP_DOTS)))

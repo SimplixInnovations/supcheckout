@@ -797,7 +797,8 @@ if (!$child) {
 
 $scan = tic_scan($scan_root, $not_persisted);
 if (!$child) {
-    tic_assert(in_array('supcheckout.php', $scan['files']['php'], true) && in_array('UPayments.php', $scan['files']['php'], true), 'bootstrap and transitional shim are scanned');
+    // The transitional UPayments.php shim was removed (S2); it is still scanned if it ever returns.
+    tic_assert(in_array('supcheckout.php', $scan['files']['php'], true) && !in_array('UPayments.php', $scan['files']['php'], true) && !is_file($scan_root . '/UPayments.php'), 'bootstrap is scanned and no root UPayments.php ships');
     tic_assert(in_array(TIC_REGISTRY, $scan['files']['php'], true) && count($scan['files']['php']) >= 60, 'src/ and templates/ are scanned (' . count($scan['files']['php']) . ' PHP files)');
     tic_assert(count($scan['files']['js']) >= 4, 'assets/js is scanned (' . count($scan['files']['js']) . ' JS files)');
 }

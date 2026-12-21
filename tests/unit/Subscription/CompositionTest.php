@@ -82,7 +82,7 @@ final class CompositionTest extends TestCase {
 
     public function test_no_shipped_code_listens_on_or_fires_the_dead_payment_success_hook(): void {
         $root = dirname(__DIR__, 3);
-        $files = array_merge(array($root . '/supcheckout.php', $root . '/UPayments.php'), self::php_files($root . '/src'), self::php_files($root . '/templates'));
+        $files = array_merge(array($root . '/supcheckout.php'), self::php_files($root . '/src'), self::php_files($root . '/templates'));
         foreach ($files as $file) {
             $source = (string) file_get_contents($file);
             self::assertStringNotContainsString('upayments_payment_success', $source, $file);

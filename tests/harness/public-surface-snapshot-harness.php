@@ -570,7 +570,7 @@ function supcheckout_surface_callback_label($callable) {
     return $callable instanceof Closure ? 'closure' : (is_object($callable) ? get_class($callable) . '::__invoke' : 'unknown');
 }
 function supcheckout_surface_file_hook($type, $file) {
-    // Either root main file (supcheckout.php or a UPayments.php shim) is the plugin file.
+    // The root main file is the plugin file (a UPayments.php shim shipped until S2 removed it).
     $is_main = realpath(dirname((string) $file)) === realpath($GLOBALS['surface']['root'])
         && in_array(basename((string) $file), array('supcheckout.php', 'UPayments.php'), true);
     $hook = $is_main ? 'main_plugin_file' : basename((string) $file);

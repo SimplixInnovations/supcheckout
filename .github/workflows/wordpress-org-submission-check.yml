@@ -93,8 +93,8 @@ jobs:
           bash scripts/verify-release.sh "$ZIP"
           unzip -q "$ZIP" -d "${RUNNER_TEMP}/plugin-check"
           test -s "${RUNNER_TEMP}/plugin-check/supcheckout/supcheckout.php"
-          # The header-less transitional shim is part of the Plugin Check target too.
-          test -s "${RUNNER_TEMP}/plugin-check/supcheckout/UPayments.php"
+          # The package never ships a file named like the official plugin's main file.
+          test ! -e "${RUNNER_TEMP}/plugin-check/supcheckout/UPayments.php"
           test -s "${RUNNER_TEMP}/plugin-check/supcheckout/readme.txt"
 
       - name: Hold the Plugin Check toolchain to the 14-day dependency cooldown

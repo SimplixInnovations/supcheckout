@@ -47,7 +47,8 @@ $plugins_dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'supcheckout-coexisten
 @mkdir($plugins_dir . '/upayments', 0777, true);
 file_put_contents($plugins_dir . '/upayments/UPayments.php', "<?php
 ");
-// SUPCheckout's own transitional shim (Task 2b) is a real file inside its own directory.
+// A leftover UPayments.php inside SUPCheckout's own directory (the transitional shim of
+// Sub-project 0a Task 2b, removed for WordPress.org in S2) is never the official plugin.
 @mkdir($plugins_dir . '/supcheckout', 0777, true);
 file_put_contents($plugins_dir . '/supcheckout/UPayments.php', "<?php
 ");
@@ -115,7 +116,7 @@ coexistence_assert(strpos($alone['out'], 'ACTIVE_PLUGINS_FILTERS:0') !== false, 
 // UPayments request signing: the signing notice (missing Secret Key (HMAC) or a rejected
 // signature) is a booted SUPCheckout's own store notice, counted on its own.
 coexistence_assert(strpos($alone['out'], 'SIGNING_NOTICES:1') !== false, 'SUPCheckout alone registers the request-signing notice once');
-foreach (array('stale', 'unrelated', 'shim') as $booted_scenario) {
+foreach (array('stale', 'unrelated', 'own_pre_rename_entry') as $booted_scenario) {
     $booted = coexistence_run($root, $booted_scenario, $official_stub);
     coexistence_assert(strpos($booted['out'], 'SIGNING_NOTICES:1') !== false, "booted ({$booted_scenario}): the request-signing notice is registered once");
     coexistence_assert(strpos($booted['out'], 'PAUSED_RENEWAL_NOTICES:1') !== false, "booted ({$booted_scenario}): the paused-renewal notice is registered once");
@@ -164,16 +165,7 @@ coexistence_assert(strpos($unrelated['out'], 'DECLARED:yes') !== false && strpos
 
 $own_entry = coexistence_run($root, 'own_pre_rename_entry', $official_stub);
 coexistence_assert($own_entry['code'] === 0, 'own pre-rename entry: SUPCheckout loads without error');
-coexistence_assert(strpos($own_entry['out'], 'DECLARED:yes') !== false && strpos($own_entry['out'], 'NOTICES:0') !== false, 'SUPCheckout\'s own supcheckout/UPayments.php shim entry never pauses SUPCheckout');
-
-$shim = coexistence_run($root, 'shim', $official_stub);
-coexistence_assert($shim['code'] === 0, 'loading through the shim: SUPCheckout loads without error');
-coexistence_assert(strpos($shim['out'], 'DECLARED:yes') !== false && strpos($shim['out'], 'NOTICES:0') !== false, 'loading through the shim with the official plugin inactive is never a false pause');
-coexistence_assert(strpos($shim['out'], 'ACTIVE:["supcheckout/supcheckout.php"]') !== false, 'loading through the shim moves the active entry to supcheckout/supcheckout.php');
-
-$shim_official = coexistence_run($root, 'shim_official', $official_stub);
-coexistence_assert($shim_official['code'] === 0 && strpos($shim_official['out'], 'DECLARED:no') !== false && strpos($shim_official['out'], 'NOTICES:1') !== false, 'loading through the shim while the official plugin is active still pauses SUPCheckout');
-coexistence_assert(strpos($shim_official['out'], 'ACTIVE:["supcheckout/supcheckout.php","upayments/UPayments.php"]') !== false, 'the shim moves only SUPCheckout\'s entry; the official upayments/UPayments.php entry is untouched');
+coexistence_assert(strpos($own_entry['out'], 'DECLARED:yes') !== false && strpos($own_entry['out'], 'NOTICES:0') !== false, 'a leftover supcheckout/UPayments.php entry in SUPCheckout\'s own directory never pauses SUPCheckout');
 
 // Sub-project 0a Task 8: the official plugin's full global surface (constants, global
 // functions and classes, UPayments\Subscription classes) next to SUPCheckout, in both
@@ -245,7 +237,6 @@ foreach (array(
     'notice_admin' => $notice_admin,
     'notice_shopper' => $notice_shopper,
     'sitewide' => $sitewide,
-    'shim_official' => $shim_official,
 ) as $scenario => $result) {
     coexistence_assert(
         strpos($result['out'], 'GATEWAY_HOOKS:[]') !== false,
@@ -263,7 +254,6 @@ foreach (array(
     'traversal' => $traversal,
     'unrelated' => $unrelated,
     'own_pre_rename_entry' => $own_entry,
-    'shim' => $shim,
 ) as $scenario => $result) {
     coexistence_assert(
         strpos($result['out'], $all_gateway_hooks) !== false,
@@ -299,7 +289,6 @@ foreach (array(
     'notice_admin' => $notice_admin,
     'notice_shopper' => $notice_shopper,
     'sitewide' => $sitewide,
-    'shim_official' => $shim_official,
 ) as $scenario => $result) {
     coexistence_assert(strpos($result['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ']') !== false, "paused ({$scenario}): a web request registers nothing but the conflict notice, the WooCommerce feature declarations, the takeover REST routes and the lazy driver registration");
     coexistence_assert(strpos($result['out'], 'CLI_COMMANDS:[]') !== false, "paused ({$scenario}): no command outside WP-CLI");
@@ -399,10 +388,8 @@ function coexistence_child($root, $scenario, $official_stub) {
         $active = array($own, '../upayments/UPayments.php');
     } elseif ($scenario === 'unrelated') {
         $active = array($own, 'woocommerce/woocommerce.php', 'funnel-builder/funnel-builder.php');
-    } elseif ($scenario === 'own_pre_rename_entry' || $scenario === 'shim') {
+    } elseif ($scenario === 'own_pre_rename_entry') {
         $active = array('supcheckout/UPayments.php');
-    } elseif ($scenario === 'shim_official') {
-        $active = array('supcheckout/UPayments.php', 'upayments/UPayments.php');
     }
     $GLOBALS['coexistence'] = array(
         'own' => $own,
@@ -443,11 +430,7 @@ function coexistence_child($root, $scenario, $official_stub) {
     // to declare nothing global.
     $functions_before = get_defined_functions()['user'];
     $classes_before = array_merge(get_declared_classes(), get_declared_interfaces());
-    if ($scenario === 'shim' || $scenario === 'shim_official') {
-        require $root . '/UPayments.php';
-    } else {
-        require $root . '/supcheckout.php';
-    }
+    require $root . '/supcheckout.php';
     // 0c Task 8: fire `rest_api_init` the way WordPress does on a REST request, so the routes
     // the paused boot registered are the ones observed.
     $GLOBALS['coexistence']['rest_routes'] = array();

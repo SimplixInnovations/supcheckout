@@ -29,7 +29,6 @@ parameters:
         - src/Autoloader.php
         - src/Blocks/PaymentMethodRegistration.php
         - src/Blocks/PaymentMethodType.php
-        - src/Bootstrap/BasenameMigration.php
         - src/Bootstrap/Deactivation.php
         - src/Bootstrap/Requirements.php
         - src/Bootstrap/Translations.php
