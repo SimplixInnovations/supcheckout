@@ -77,7 +77,7 @@ case "$step" in
     ;;
 
   sinkhole)
-    hosts=(upayments.com www.upayments.com api.upayments.com apiv2api.upayments.com sandboxapi.upayments.com uapi.upayments.com sandbox.upayments.com)
+    hosts=(upayments.com www.upayments.com api.upayments.com apiv2api.upayments.com sandboxapi.upayments.com uapi.upayments.com sandbox.upayments.com beta-apiv2api.upayments.com)
     for host in "${hosts[@]}"; do
       printf '0.0.0.0 %s\n:: %s\n' "$host" "$host" | sudo tee -a /etc/hosts >/dev/null
     done
