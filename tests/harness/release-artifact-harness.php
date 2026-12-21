@@ -218,6 +218,11 @@ release_assert(strpos($workflow, 'cmp "$CANONICAL_SIDECAR" windows/Windows.zip.s
 release_assert(strpos($workflow, 'cmp "$CANONICAL_MANIFEST" linux/Linux.manifest.sha256') !== false, 'release workflow binds Linux manifest to canonical artifact');
 release_assert(strpos($workflow, 'cmp "$CANONICAL_MANIFEST" windows/Windows.manifest.sha256') !== false, 'release workflow binds Windows manifest to canonical artifact');
 release_assert(strpos($workflow, 'CROSS_PLATFORM_RESULT:') !== false, 'Release Gate consumes cross-platform determinism result');
+// WordPress.org readiness B3 (final review F3): the built ZIP is also certified as a fresh install.
+release_assert(strpos($workflow, "  packaged-fresh-install:\n") !== false, 'release workflow installs the built ZIP on a clean store as a fresh install');
+release_assert(preg_match('/packaged-fresh-install:.*?Activate packaged SUPCheckout on the clean store.*?SUPCHECKOUT_CERT_STORE: fresh\n\s+run: [^\n]*FreshInstallRuntimeTest\.php.*?PersonalDataTest\.php.*?\n  package-identity-migration:/s', $workflow) === 1, 'packaged fresh install runs FreshInstallRuntimeTest (fresh) and PersonalDataTest');
+release_assert(strpos($workflow, 'needs: [artifact-build, cross-platform-determinism, packaged-runtime, packaged-fresh-install, package-identity-migration]') !== false, 'Release Gate needs the packaged fresh install');
+release_assert(strpos($workflow, 'test "$PACKAGED_FRESH_INSTALL_RESULT" = "success"') !== false, 'Release Gate requires the packaged fresh install to succeed');
 
 if ($version !== '') {
     $tmp = sys_get_temp_dir() . '/supcheckout-release-' . getmypid() . '-' . substr(hash('sha256', __FILE__), 0, 8);

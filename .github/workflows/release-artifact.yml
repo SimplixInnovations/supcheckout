@@ -317,6 +317,88 @@ jobs:
           SUPCHECKOUT_HPOS_MODE: ${{ matrix.storage }}
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/HposCompatibilityTest.php" --path="$RUNNER_TEMP/wordpress"
 
+  # WordPress.org readiness B3 (final review F3): the built ZIP on a clean store with no
+  # seed classifies as a fresh install and runs under SUPCheckout's own names. The
+  # packaged-runtime cells seed legacy settings first, so they certify the legacy path.
+  packaged-fresh-install:
+    name: Packaged fresh install WP 7.2 / WC 11.4.1 / PHP 8.3
+    needs: artifact-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.RELEASE_SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.3'
+          extensions: curl, mbstring, mysqli, zip
+          coverage: none
+          tools: none
+
+      - name: Download exact built release evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: supcheckout-release-${{ env.RELEASE_SOURCE_SHA }}
+          path: release-output
+
+      - name: Verify downloaded release artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="$(find release-output -maxdepth 1 -type f -name 'supcheckout-*.zip' -print -quit)"
+          test -n "$ZIP"
+          bash scripts/verify-release.sh "$ZIP"
+
+      - name: Install pinned WP-CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 15 --max-time 120 https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar -o /tmp/wp-cli.phar
+          echo 'ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c  /tmp/wp-cli.phar' | sha256sum -c -
+          chmod +x /tmp/wp-cli.phar
+          /tmp/wp-cli.phar --version
+
+      - name: Install packaged SUPCheckout into a clean WordPress and WooCommerce
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="$(find "$GITHUB_WORKSPACE/release-output" -maxdepth 1 -type f -name 'supcheckout-*.zip' -print -quit)"
+          test -n "$ZIP"
+          SUPCHECKOUT_PLUGIN_ZIP="$ZIP" \
+          WP_CLI_BIN=/tmp/wp-cli.phar \
+          bash scripts/install-wp-test-environment.sh 7.2 11.4.1 "$RUNNER_TEMP/wordpress"
+
+      # No seed: the first boot (activation) finds no legacy footprint.
+      - name: Activate packaged SUPCheckout on the clean store
+        run: /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
+
+      - name: Verify the packaged fresh-install classification and SUPCheckout names
+        env:
+          SUPCHECKOUT_CERT_STORE: fresh
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/FreshInstallRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
+
+      - name: Verify the packaged personal data exporter and eraser on the fresh store
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/PersonalDataTest.php" --path="$RUNNER_TEMP/wordpress"
+
   package-identity-migration:
     name: ${{ matrix.previous_slug }} → SUPCheckout WP ${{ matrix.wordpress }} / WC ${{ matrix.woocommerce }} / PHP 8.3
     needs: artifact-build
@@ -481,7 +563,7 @@ jobs:
   release-gate:
     name: Release Gate
     if: ${{ always() }}
-    needs: [artifact-build, cross-platform-determinism, packaged-runtime, package-identity-migration]
+    needs: [artifact-build, cross-platform-determinism, packaged-runtime, packaged-fresh-install, package-identity-migration]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -490,6 +572,7 @@ jobs:
           ARTIFACT_RESULT: ${{ needs.artifact-build.result }}
           CROSS_PLATFORM_RESULT: ${{ needs.cross-platform-determinism.result }}
           PACKAGED_RUNTIME_RESULT: ${{ needs.packaged-runtime.result }}
+          PACKAGED_FRESH_INSTALL_RESULT: ${{ needs.packaged-fresh-install.result }}
           PACKAGE_MIGRATION_RESULT: ${{ needs.package-identity-migration.result }}
         shell: bash
         run: |
@@ -497,4 +580,5 @@ jobs:
           test "$ARTIFACT_RESULT" = "success"
           test "$CROSS_PLATFORM_RESULT" = "success"
           test "$PACKAGED_RUNTIME_RESULT" = "success"
+          test "$PACKAGED_FRESH_INSTALL_RESULT" = "success"
           test "$PACKAGE_MIGRATION_RESULT" = "success"
