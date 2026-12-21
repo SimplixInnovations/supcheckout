@@ -56,7 +56,7 @@ Hardening program (repository-executable fix loop) — **DONE / VERIFIED** (2026
 
 Owner staging verification of the hardened package — **DONE / OWNER-VERIFIED** (2026-10-24). [Evidence](evidence/OWNER-STAGING-VERIFICATION-HARDENED-2026-10-24.md). Verified package: 233 files, SHA-256 `f86744833a196a6eef7bcff5f79bd179face94dd0ad42b7f90bb5c6d091502d8` (batch 3, now historical; not owner accepted).
 
-Maintenance 2026-12 (`maintenance/2026-12`, not owner accepted): the dependency and audit updates, and WordPress 6.9.12, 7.0.9 and 7.1.5 and WooCommerce 11.4 certified (`WC tested up to: 11.4`; `Tested up to` declared in `readme.txt` only, as WordPress.org Plugin Check now requires). The current package is 233 files, SHA-256 `a53fe8dcdac5b8f36012f20c4fd7b283f58293f2d58f54abde20794ebc893f05` (`RELEASE-ENGINEERING.md`). A fresh owner technical acceptance must name the current `main` package.
+Maintenance 2026-12 (`maintenance/2026-12`, not owner accepted): the dependency and audit updates, and WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 11.4 certified (`WC tested up to: 11.4`; `Tested up to` declared in `readme.txt` only, as WordPress.org Plugin Check now requires). The current package is 233 files, SHA-256 `a53fe8dcdac5b8f36012f20c4fd7b283f58293f2d58f54abde20794ebc893f05` (`RELEASE-ENGINEERING.md`). A fresh owner technical acceptance must name the current `main` package.
 
 Current executable gate: **Revamp information architecture and branding from the owner (Sub-project 2+) — NEXT (owner input)**. Share the information architecture and branding when ready. Still owner-side and not blocking:
 - do a native Arabic review of the bundled translations;

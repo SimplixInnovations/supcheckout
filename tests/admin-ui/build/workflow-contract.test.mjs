@@ -61,13 +61,13 @@ test( 'the gate also needs the browser lane and fails on its skip or cancel', ()
 	expect( gate ).toContain( '"$BROWSER_RESULT" != success' );
 } );
 
-test( 'the browser lane runs real WordPress 6.9.12/WC 10.8.2 and 7.1.5/WC 11.4.1', () => {
+test( 'the browser lane runs real WordPress 6.9.12/WC 10.8.2 and 7.2/WC 11.4.1', () => {
 	const browser = job( 'browser' );
 	expect( browser ).toMatch(
 		/- wordpress: '6\.9\.12'\n\s+woocommerce: '10\.8\.2'/
 	);
 	expect( browser ).toMatch(
-		/- wordpress: '7\.1\.5'\n\s+woocommerce: '11\.4\.1'/
+		/- wordpress: '7\.2'\n\s+woocommerce: '11\.4\.1'/
 	);
 	expect( browser ).toContain( 'fail-fast: false' );
 	expect( browser ).toContain( "php-version: '8.3'" );
@@ -128,7 +128,7 @@ test( 'test:browser runs exactly the four browser projects', () => {
 	);
 } );
 
-test( 'the visual lane runs real WordPress 7.1.5/WC 11.4.1 on PHP 8.3 at the exact head', () => {
+test( 'the visual lane runs real WordPress 7.2/WC 11.4.1 on PHP 8.3 at the exact head', () => {
 	const visual = job( 'visual' );
 	// Baselines are Linux pixels of one OS image: moving it is a deliberate
 	// regeneration PR, never a silent runner-image update.
@@ -139,7 +139,7 @@ test( 'the visual lane runs real WordPress 7.1.5/WC 11.4.1 on PHP 8.3 at the exa
 	expect( visual ).toContain(
 		'test "$(git rev-parse HEAD)" = "$ADMIN_UI_SOURCE_SHA"'
 	);
-	expect( visual ).toContain( "SUP_UI_WP_VERSION: '7.1.5'" );
+	expect( visual ).toContain( "SUP_UI_WP_VERSION: '7.2'" );
 	expect( visual ).toContain( "SUP_UI_WC_VERSION: '11.4.1'" );
 	expect( visual ).toContain( "php-version: '8.3'" );
 	expect( visual ).toContain(

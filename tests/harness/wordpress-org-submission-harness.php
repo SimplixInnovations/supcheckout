@@ -43,7 +43,7 @@ wporg_assert(strpos($readme, '=== SUPCheckout for UPayments ===') !== false, 'Wo
 wporg_assert(strlen($readme) > 0 && strlen($readme) < 10000, 'WordPress.org readme remains below 10 KB directory guidance');
 wporg_assert($version !== '' && strpos($readme, 'Stable tag: ' . $version) !== false, 'readme Stable Tag matches canonical release version');
 wporg_assert(strpos($readme, 'Requires at least: 6.9') !== false, 'readme preserves verified WordPress floor');
-wporg_assert(strpos($readme, 'Tested up to: 7.1') !== false, 'readme preserves verified WordPress ceiling');
+wporg_assert(strpos($readme, 'Tested up to: 7.2') !== false, 'readme preserves verified WordPress ceiling');
 wporg_assert(strpos($readme, 'Requires PHP: 7.4') !== false, 'readme preserves verified PHP floor');
 wporg_assert(strpos($readme, 'License: MIT') !== false, 'readme declares repository license consistently');
 wporg_assert(strpos($readme, 'https://upayments.com/en/terms-of-service') !== false, 'readme documents external service terms');

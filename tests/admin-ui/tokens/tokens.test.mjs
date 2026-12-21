@@ -273,7 +273,9 @@ describe( 'token source', () => {
 			}
 			const entry = source.schemes[ scheme ];
 			expect( entry.$description ).toMatch( /wordpress-develop/ );
-			expect( entry.$description ).toMatch( /7\.1\.5/ );
+			expect( entry.$description ).toMatch(
+				/wordpress-develop 7\.2\.0 /
+			);
 			expect( entry.sourceColor.$value ).toMatch( /^#[0-9a-f]{6}$/ );
 			expect( entry.wpAdminThemeColor.$value ).toMatch(
 				/^#[0-9a-f]{6}$/
@@ -287,7 +289,7 @@ describe( 'token source', () => {
 		);
 		const deltas = source.$wpAdminThemeColorDeltas;
 		expect( deltas ).toEqual( {
-			$description: expect.stringMatching( /7\.1\.5/ ),
+			$description: expect.stringMatching( /WordPress 7\.2\b/ ),
 			// Observed in real wp-admin on WordPress 6.9.12 (Admin UI
 			// Certification browser lane): the pre-7.0 scheme highlights.
 			'6.9.12': {
@@ -305,7 +307,7 @@ describe( 'token source', () => {
 				continue;
 			}
 			expect( version ).toMatch( /^\d+\.\d+\.\d+$/ );
-			expect( version ).not.toBe( '7.1.5' );
+			expect( version ).not.toBe( '7.2' );
 			for ( const [ scheme, color ] of Object.entries( schemes ) ) {
 				expect( SCHEME_NAMES ).toContain( scheme );
 				expect( color ).toMatch( /^#[0-9a-f]{6}$/ );
@@ -318,7 +320,7 @@ describe( 'token source', () => {
 		expect( JSON.stringify( loadTokens() ) ).not.toContain( '#0085ba' );
 	} );
 
-	test( 'each scheme records the --wp-admin-theme-color that WordPress 7.1.5 ships', () => {
+	test( 'each scheme records the --wp-admin-theme-color that WordPress 7.2 ships', () => {
 		const source = readJson(
 			'assets/admin/src/tokens/admin-schemes.tokens.json'
 		);

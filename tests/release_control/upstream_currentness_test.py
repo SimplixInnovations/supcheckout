@@ -13,9 +13,11 @@ TOOL = ROOT / "scripts" / "check-release-upstream-currentness.py"
 
 FAILS = []
 
-# The certified pins (re-certified 2026-12-21): WordPress 6.9/7.0/7.1 and the WooCommerce
-# floor (10.8) plus the three newest WooCommerce minor lines, each at its latest patch.
-CERTIFIED_WP = "6.9.12,7.0.9,7.1.5"
+# The certified pins (re-certified 2026-12-21): the WordPress floor (6.9) plus the three
+# newest WordPress minor lines, and the WooCommerce floor (10.8) plus the three newest
+# WooCommerce minor lines, each at its latest patch. WordPress names a line's first
+# release without a patch digit ("7.2").
+CERTIFIED_WP = "6.9.12,7.0.9,7.1.5,7.2"
 CERTIFIED_WC = "10.8.2,11.2.3,11.3.2,11.4.1"
 
 
@@ -84,9 +86,21 @@ def main() -> int:
     rc, out = run(WP_BASE, WC_BASE)
     check(rc == 0 and "CURRENT" in out, "exact match → PASS")
 
-    wp_new = {"offers": [{"version": "6.9.12"}, {"version": "7.0.9"}, {"version": "7.1.6"}]}
+    wp_new = {"offers": [{"version": "6.9.12"}, {"version": "7.0.9"}, {"version": "7.1.6"}, {"version": "7.2"}]}
     rc, out = run(wp_new, WC_BASE)
     check(rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "7.1.6" in out, "new WP patch → STALE")
+
+    wp_new_latest = {"offers": [{"version": "7.2.1"}] + WP_BASE["offers"]}
+    rc, out = run(wp_new_latest, WC_BASE)
+    check(
+        rc == 2 and "certified=7.2 current=7.2.1" in out and "NEW_UPSTREAM_LINE" not in out,
+        "first patch of the newest certified WP line → STALE, not a new line",
+    )
+
+    # The live version-check payload repeats the newest version and offers older lines too.
+    wp_live_shape = {"offers": [{"version": "7.2"}, {"version": "7.2"}] + WP_BASE["offers"] + [{"version": "6.8.13"}]}
+    rc, out = run(wp_live_shape, WC_BASE)
+    check(rc == 0 and "WP 7.2: 7.2" in out, "live-shaped WP payload with the certified 7.2 → CURRENT")
 
     wc_new = WC_BASE + [{"tag_name": "11.4.2"}]
     rc, out = run(WP_BASE, wc_new)

@@ -10,7 +10,7 @@ ordinary PR CI.
 
 Usage:
   python3 scripts/check-release-upstream-currentness.py \
-    --wp-certified 6.9.12,7.0.9,7.1.5 \
+    --wp-certified 6.9.12,7.0.9,7.1.5,7.2 \
     --wc-certified 10.8.2,11.2.3,11.3.2,11.4.1 \
     [--offline-wp-file fixtures.json] [--offline-wc-file fixtures.json]
 

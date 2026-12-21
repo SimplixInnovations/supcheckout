@@ -22,7 +22,7 @@ supcheckout_cert_assert('6.9' === $headers['requires_wp'], 'WordPress minimum su
 // only in readme.txt, so the main file header must leave it empty and the readme carries it.
 $readme = get_file_data(dirname($plugin_file) . '/readme.txt', array('tested_wp' => 'Tested up to'));
 supcheckout_cert_assert('' === $headers['tested_wp'], 'the main plugin header does not declare Tested up to');
-supcheckout_cert_assert('7.1' === $readme['tested_wp'], 'WordPress tested series in readme.txt is matrix-proven 7.1');
+supcheckout_cert_assert('7.2' === $readme['tested_wp'], 'WordPress tested series in readme.txt is matrix-proven 7.2');
 supcheckout_cert_assert('7.4' === $headers['requires_php'], 'PHP runtime floor is matrix-proven 7.4');
 supcheckout_cert_assert('10.8' === $headers['requires_wc'], 'WooCommerce minimum support series is matrix-proven 10.8');
 supcheckout_cert_assert('11.4' === $headers['tested_wc'], 'WooCommerce tested series is matrix-proven 11.4');

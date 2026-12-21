@@ -1,6 +1,6 @@
 /**
  * The component tests run on the React that each lane names: React 18.3.1
- * (WordPress 6.9 and 7.1 `wp-element`) by default, and React 19.3.0 under
+ * (WordPress 6.9 and 7.2 `wp-element`) by default, and React 19.3.0 under
  * `npm run test:unit:react19` (`SUP_REACT=19`).
  */
 import { isValidElement, version as reactVersion } from 'react';

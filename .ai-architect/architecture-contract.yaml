@@ -271,7 +271,8 @@ tranches:
     hardening_batch_5_6_pr: 228
     hardening_batch_5_6_merged_main: 9837386e627fbbc32785525695e9d4e04e886840
     maintenance_2026_12_branch: maintenance/2026-12
-    maintenance_2026_12_certified_wordpress: 6.9.12, 7.0.9, 7.1.5
+    maintenance_2026_12_certified_wordpress: 6.9.12, 7.0.9, 7.1.5, 7.2
+    maintenance_2026_12_wp_tested_up_to: '7.2'
     maintenance_2026_12_certified_woocommerce: 10.8.2, 11.2.3, 11.3.2, 11.4.1
     maintenance_2026_12_wc_tested_up_to: '11.4'
     maintenance_2026_12_tested_up_to_in_readme_only: true
