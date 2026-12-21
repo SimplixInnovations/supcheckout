@@ -38,7 +38,6 @@ defined('ABSPATH') || exit;
 final class OnboardingController {
     public const HINT_SCHEDULER = 'Action Scheduler is not available; retry, or use WP-CLI (wp supcheckout takeover).';
     /** A \Throwable is answered with this and its message is never sent (it may hold anything). */
-    private const MESSAGE_UNEXPECTED = 'The request failed unexpectedly; check the status, then retry.';
     /** An operation takes many ticks: the hint asks for a lasting runner, not one queue run. */
     private const HINT_STALLED = 'Action Scheduler has not run the operation on time: WP-Cron may be disabled. To continue now, open any wp-admin page (each admin page view starts the Action Scheduler runner). To let every step run unattended, enable WP-Cron, or add a system cron that requests wp-cron.php every minute. `wp supcheckout takeover status` on the server shows the progress.';
 
@@ -296,7 +295,7 @@ final class OnboardingController {
 
     /** @return \WP_Error A generic 500: the exception's message is never sent. */
     private static function unexpected() {
-        return Responses::error('supcheckout_error', self::MESSAGE_UNEXPECTED, 500);
+        return Responses::error('supcheckout_error', __('The request failed unexpectedly; check the status, then retry.', 'supcheckout'), 500);
     }
 
     /**
@@ -342,7 +341,9 @@ final class OnboardingController {
             $running = Operation::is_running($current);
             return Responses::error(
                 'supcheckout_operation_in_progress',
-                $running ? 'Another onboarding operation is running; follow it on the status route.' : 'The operation could not be started; check the status route, then retry.',
+                $running
+                    ? __('Another onboarding operation is running; follow it on the status route.', 'supcheckout')
+                    : __('The operation could not be started; check the status route, then retry.', 'supcheckout'),
                 409,
                 array('operation_id' => $running ? (string) $current['id'] : null, 'kind' => $running ? (string) $current['kind'] : null)
             );
@@ -351,7 +352,7 @@ final class OnboardingController {
             // enqueue() already finished it when it returned false (this compare-and-swap is
             // then a no-op); after a throw this finishes it, so nothing is left running.
             Operation::finish($op['id'], Operation::FAILED, 'scheduler_unavailable', self::HINT_SCHEDULER, array(), time());
-            return Responses::error('supcheckout_scheduler_unavailable', 'The operation could not be scheduled; nothing was changed.', 503, array('operation_id' => (string) $op['id'], 'hint' => self::HINT_SCHEDULER));
+            return Responses::error('supcheckout_scheduler_unavailable', __('The operation could not be scheduled; nothing was changed.', 'supcheckout'), 503, array('operation_id' => (string) $op['id'], 'hint' => self::HINT_SCHEDULER));
         }
         $response = Responses::ok(array('operation' => self::operation_view($op)), 202);
         $response->header('Location', rest_url(Routes::NAMESPACE . '/onboarding/status'));

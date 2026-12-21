@@ -14,6 +14,12 @@ function __($text, $domain = 'default') {
     return (string) $text;
 }
 
+if (!function_exists('_n')) {
+    function _n($single, $plural, $number, $domain = 'default') {
+        return (int) $number === 1 ? (string) $single : (string) $plural;
+    }
+}
+
 function sanitize_text_field($value) {
     return trim(strip_tags((string) $value));
 }

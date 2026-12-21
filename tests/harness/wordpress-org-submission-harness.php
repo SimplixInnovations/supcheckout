@@ -176,6 +176,27 @@ foreach ($s5_files as $s10_path) {
     }
 }
 wporg_assert($s10_unexplained === array(), 'every PreparedSQL.NotPrepared annotation is a bound dynamic placeholder list (S10): ' . implode(', ', array_slice($s10_unexplained, 0, 8)));
+// S11: REST error messages an administrator reads are translatable: no Responses::error() or
+// WP_Error in src/Rest carries a bare English literal or the untranslated MESSAGE_ constant,
+// and the official-plugin-active refusal of the switch is translatable.
+$s11_bare = array();
+foreach (glob($root . '/src/Rest/*.php') ?: array() as $s11_path) {
+    $s11_source = (string) file_get_contents($s11_path);
+    $s11_pattern = '/(?:Responses::error\(\s*\'[^\']*\',\s*(?:\'|"|self::MESSAGE_|\$running \?)|new \\\\WP_Error\(\s*\'[^\']*\',\s*\')/';
+    if (preg_match_all($s11_pattern, $s11_source, $s11_matches, PREG_OFFSET_CAPTURE) > 0) {
+        foreach ($s11_matches[0] as $s11_match) {
+            $s11_bare[] = basename($s11_path) . ':' . (substr_count(substr($s11_source, 0, $s11_match[1]), "\n") + 1);
+        }
+    }
+}
+wporg_assert($s11_bare === array(), 'REST error messages are wrapped in __() with the supcheckout text domain (S11): ' . implode(', ', $s11_bare));
+$s11_onboarding = (string) file_get_contents($root . '/src/Takeover/Onboarding/Onboarding.php');
+wporg_assert(
+    substr_count($s11_onboarding, "is active; the copy is verified but the store was not switched.") === 1
+        && preg_match("/__\(\s*'the official UPayments plugin \(%s\) is active; the copy is verified but the store was not switched\./", $s11_onboarding) === 1
+        && preg_match("/__\(\s*'Deactivate the plugin named/", $s11_onboarding) === 1,
+    'the official-plugin-active refusal of the switch and rollback is translatable (S11)'
+);
 // S3: WordPress resolves the WooCommerce dependency itself (6.5+).
 wporg_assert(preg_match('/^ \* Requires Plugins: woocommerce$/m', $plugin) === 1, 'plugin header declares Requires Plugins: woocommerce (S3)');
 

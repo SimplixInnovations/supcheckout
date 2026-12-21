@@ -342,6 +342,9 @@ function sanitize_text_field($str) {
     return trim(preg_replace('/[\r\n\t\0\x0B]/', '', $str));
 }
 function __($text, $domain = '') { return $text; }
+if (!function_exists('_n')) {
+    function _n($single, $plural, $number, $domain = '') { return (int) $number === 1 ? $single : $plural; }
+}
 function _e($text, $domain = '') { echo $text; }
 function esc_html__($text, $domain = '') { return $text; }
 function esc_attr__($text, $domain = '') { return $text; }

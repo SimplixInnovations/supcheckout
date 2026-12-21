@@ -196,6 +196,11 @@ final class RequestGuardTest extends RestTestCase {
         self::assertSame(429, $refused->get_error_data()['status']);
         self::assertGreaterThanOrEqual(9, $refused->get_error_data()['retry_after']);
         self::assertLessThanOrEqual(10, $refused->get_error_data()['retry_after']);
+        // S11: the message is translatable with a real plural, not "second(s)".
+        self::assertSame(
+            'Too many requests; retry in ' . $refused->get_error_data()['retry_after'] . ' seconds.',
+            $refused->get_error_message()
+        );
     }
 
     public function test_rejected_requests_never_spend_a_rate_slot(): void {

@@ -58,7 +58,7 @@ final class RequestGuard {
         if (current_user_can(self::CAPABILITY)) {
             return true;
         }
-        return new \WP_Error('rest_forbidden', 'Sorry, you are not allowed to manage the SUPCheckout switch.', array('status' => rest_authorization_required_code()));
+        return new \WP_Error('rest_forbidden', __('Sorry, you are not allowed to manage the SUPCheckout switch.', 'supcheckout'), array('status' => rest_authorization_required_code()));
     }
 
     /**
@@ -71,11 +71,11 @@ final class RequestGuard {
     public static function check_write(\WP_REST_Request $request, array $allowed) {
         $nonce = $request->get_header('x_wp_nonce');
         if (!is_string($nonce) || $nonce === '' || !wp_verify_nonce($nonce, self::NONCE_ACTION)) {
-            return Responses::error('supcheckout_nonce_invalid', 'The request is missing a valid WordPress REST nonce (X-WP-Nonce); reload the admin page and try again.', 403);
+            return Responses::error('supcheckout_nonce_invalid', __('The request is missing a valid WordPress REST nonce (X-WP-Nonce); reload the admin page and try again.', 'supcheckout'), 403);
         }
         $unknown = self::unknown_parameters($request, $allowed);
         if ($unknown !== array()) {
-            return Responses::error('supcheckout_unknown_parameter', 'Unknown parameter(s); nothing was done.', 400, array('params' => $unknown));
+            return Responses::error('supcheckout_unknown_parameter', __('Unknown parameter(s); nothing was done.', 'supcheckout'), 400, array('params' => $unknown));
         }
         return true;
     }
@@ -97,7 +97,7 @@ final class RequestGuard {
         }
         return Responses::error(
             'supcheckout_capability_plugins',
-            'Finalizing the switch needs the activate_plugins capability (an administrator); nothing was done.',
+            __('Finalizing the switch needs the activate_plugins capability (an administrator); nothing was done.', 'supcheckout'),
             403
         );
     }
@@ -126,10 +126,15 @@ final class RequestGuard {
             if ($request->get_param('dry_run') === true || $request->get_param('confirm') === self::FINALIZE_WORD) {
                 return true;
             }
-            return Responses::error('supcheckout_confirmation_required', 'Finalize is irreversible: send confirm "' . self::FINALIZE_WORD . '" (or dry_run true for the plan only).', 400);
+            return Responses::error(
+                'supcheckout_confirmation_required',
+                /* translators: %s: the confirmation word, FINALIZE (sent as is, never translated). */
+                sprintf(__('Finalize is irreversible: send confirm "%s" (or dry_run true for the plan only).', 'supcheckout'), self::FINALIZE_WORD),
+                400
+            );
         }
         if (in_array($route, self::CONFIRMED, true) && $request->get_param('confirm') !== true) {
-            return Responses::error('supcheckout_confirmation_required', 'Send confirm true to start this step; nothing was done.', 400);
+            return Responses::error('supcheckout_confirmation_required', __('Send confirm true to start this step; nothing was done.', 'supcheckout'), 400);
         }
         return true;
     }
@@ -146,7 +151,11 @@ final class RequestGuard {
         $now = $now > 0 ? (int) $now : time();
         $wait = RateLimiter::hit($bucket, (int) $window, $now);
         if ($wait > 0) {
-            return Responses::error('supcheckout_rate_limited', 'Too many requests; retry in ' . $wait . ' second(s).', 429, array('retry_after' => $wait));
+            return Responses::error(
+                'supcheckout_rate_limited',
+                /* translators: %d: seconds to wait before retrying. */
+                sprintf(_n('Too many requests; retry in %d second.', 'Too many requests; retry in %d seconds.', $wait, 'supcheckout'), $wait),
+                429, array('retry_after' => $wait));
         }
         return true;
     }

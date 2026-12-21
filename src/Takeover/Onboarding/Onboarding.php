@@ -326,8 +326,10 @@ final class Onboarding {
             return Outcome::ok('the official UPayments plugin is inactive');
         }
         $message = $purpose === 'switch'
-            ? 'the official UPayments plugin (' . $official . ') is active; the copy is verified but the store was not switched. ' . self::deactivate_instruction($official)
-            : 'the official UPayments plugin (' . $official . ') is active; nothing was rolled back. ' . self::deactivate_instruction($official);
+            /* translators: %s: the official plugin's basename, e.g. upayments/UPayments.php. */
+            ? sprintf(__('the official UPayments plugin (%s) is active; the copy is verified but the store was not switched.', 'supcheckout'), $official) . ' ' . self::deactivate_instruction($official)
+            /* translators: %s: the official plugin's basename, e.g. upayments/UPayments.php. */
+            : sprintf(__('the official UPayments plugin (%s) is active; nothing was rolled back.', 'supcheckout'), $official) . ' ' . self::deactivate_instruction($official);
         return Outcome::fail(Outcome::BLOCKED, 'official_active', $message, self::official_data($official, array(), $purpose));
     }
 
@@ -347,7 +349,11 @@ final class Onboarding {
      * @return string The CLI's instruction (the REST hint is PluginsScreen::deactivate_message()).
      */
     private static function deactivate_instruction($official) {
-        return 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate ' . $official . '`), then rerun';
+        return sprintf(
+            /* translators: %s: the official plugin's basename, e.g. upayments/UPayments.php. */
+            __('Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate %s`), then rerun', 'supcheckout'),
+            $official
+        );
     }
 
     /**
