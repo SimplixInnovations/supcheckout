@@ -74,6 +74,18 @@ update_option('woocommerce_upayments_settings', array(
     'test_mode' => 'no',
     'title' => 'UPayments',
 ));
+// A copy of a switched (cut-over) store also holds its live settings in the SUPCheckout
+// option. Restored after the test: the takeover tests that follow start from an idle store.
+$supcheckout_settings_missing = '__supcheckout_settings_missing__';
+$supcheckout_settings_before = get_option('woocommerce_supcheckout_settings', $supcheckout_settings_missing);
+update_option('woocommerce_supcheckout_settings', array(
+    'enabled' => 'yes',
+    'api_key' => 'live-merchant-secret-switched',
+    'hmac_signature_key' => 'live-merchant-hmac-secret-switched',
+    'test_mode' => 'no',
+    'enable_multimerchant' => 'no',
+    'title' => 'SUPCheckout',
+));
 update_option('upayments_token_identity_secret_v2', 'copied-secret');
 // Per-order UPayments jobs carry arguments; wp_clear_scheduled_hook() alone would miss them.
 wp_schedule_single_event(time() + 3600, 'simplixpay_upayments_reconcile_order', array($order_id));
@@ -137,8 +149,13 @@ wp_cache_flush();
 supcheckout_cert_assert('real.customer@gmail.com' === wc_get_order($order_id)->get_billing_email(), 'dry run leaves order data unchanged');
 supcheckout_cert_assert('live-merchant-secret' === get_option('woocommerce_upayments_settings')['api_key'], 'dry run leaves gateway settings unchanged');
 supcheckout_cert_assert('live-merchant-hmac-secret' === get_option('woocommerce_upayments_settings')['hmac_signature_key'], 'dry run keeps the copied Secret Key (HMAC)');
-// api_key, hmac_signature_key, iban_number, multimerchant_accounts, enable_multimerchant and test_mode.
-supcheckout_cert_assert(6 === (int) $dry['gateway_secret_settings'], 'dry run reports the Secret Key (HMAC) with the other gateway secrets');
+// Legacy option: api_key, hmac_signature_key, iban_number, multimerchant_accounts,
+// enable_multimerchant and test_mode. SUPCheckout option: api_key, hmac_signature_key, test_mode.
+supcheckout_cert_assert(6 === (int) $dry['gateway_secret_settings:woocommerce_upayments_settings'], 'dry run reports the Secret Key (HMAC) with the other legacy gateway secrets');
+supcheckout_cert_assert(3 === (int) $dry['gateway_secret_settings:woocommerce_supcheckout_settings'], 'dry run reports the cut-over SUPCheckout option on its own line');
+supcheckout_cert_assert(9 === (int) $dry['gateway_secret_settings'], 'dry run totals every gateway settings option');
+supcheckout_cert_assert(!array_key_exists('gateway_secret_settings:woocommerce_your_gateway_id_settings', $dry), 'dry run lists only existing options');
+supcheckout_cert_assert('live-merchant-hmac-secret-switched' === get_option('woocommerce_supcheckout_settings')['hmac_signature_key'], 'dry run keeps the cut-over SUPCheckout option');
 
 // ---- Apply ----
 supcheckout_sanitizer_run(true);
@@ -173,6 +190,9 @@ supcheckout_cert_assert($admin_email === get_userdata($admin_id)->user_email, 'a
 $settings = get_option('woocommerce_upayments_settings');
 supcheckout_cert_assert('' === $settings['api_key'] && '' === $settings['iban_number'] && '' === $settings['multimerchant_accounts'], 'gateway secrets removed');
 supcheckout_cert_assert('' === $settings['hmac_signature_key'], 'copied Secret Key (HMAC) removed, like the API key');
+$switched_settings = get_option('woocommerce_supcheckout_settings');
+supcheckout_cert_assert('' === $switched_settings['api_key'] && '' === $switched_settings['hmac_signature_key'], 'cut-over SUPCheckout option: API key and Secret Key (HMAC) removed');
+supcheckout_cert_assert('yes' === $switched_settings['test_mode'] && 'SUPCheckout' === $switched_settings['title'], 'cut-over SUPCheckout option: forced to test mode, other settings kept');
 supcheckout_cert_assert('yes' === $settings['test_mode'] && 'no' === $settings['enable_multimerchant'], 'gateway forced to test mode without multi-merchant');
 supcheckout_cert_assert('UPayments' === $settings['title'], 'non-secret gateway settings kept for the upgrade test');
 supcheckout_cert_assert(false === get_option('upayments_token_identity_secret_v2', false), 'copied token identity secret removed');
@@ -194,5 +214,31 @@ supcheckout_cert_note('post-apply dry run: ' . wp_json_encode($again));
 foreach ($again as $step => $count) {
     supcheckout_cert_assert(0 === (int) $count, "nothing left for $step after apply");
 }
+
+// ---- Finalized copy: only the SUPCheckout option remains ----
+$legacy_after_apply = get_option('woocommerce_upayments_settings');
+delete_option('woocommerce_upayments_settings');
+update_option('woocommerce_supcheckout_settings', array(
+    'enabled' => 'yes',
+    'api_key' => 'live-merchant-secret-finalized',
+    'hmac_signature_key' => 'live-merchant-hmac-secret-finalized',
+    'test_mode' => 'no',
+));
+$finalized_dry = supcheckout_sanitizer_gateway_settings_report(false);
+supcheckout_cert_assert(array('gateway_secret_settings' => 3, 'gateway_secret_settings:woocommerce_supcheckout_settings' => 3) === $finalized_dry, 'finalized copy: dry run reports only the SUPCheckout option');
+supcheckout_sanitizer_gateway_settings_report(true);
+wp_cache_flush();
+$finalized_settings = get_option('woocommerce_supcheckout_settings');
+supcheckout_cert_assert('' === $finalized_settings['api_key'] && '' === $finalized_settings['hmac_signature_key'] && 'yes' === $finalized_settings['test_mode'], 'finalized copy: no live secret or live mode remains');
+supcheckout_cert_assert(false === get_option('woocommerce_upayments_settings', false), 'finalized copy: no legacy option is created');
+
+// Restore the fixtures the takeover tests that follow expect.
+update_option('woocommerce_upayments_settings', $legacy_after_apply);
+if ($supcheckout_settings_before === $supcheckout_settings_missing) {
+    delete_option('woocommerce_supcheckout_settings');
+} else {
+    update_option('woocommerce_supcheckout_settings', $supcheckout_settings_before);
+}
+wp_cache_flush();
 
 supcheckout_cert_note('staging sanitizer certified in ' . (supcheckout_sanitizer_hpos_authoritative() ? 'HPOS' : 'legacy') . ' storage');

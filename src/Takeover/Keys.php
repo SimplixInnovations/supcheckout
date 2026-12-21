@@ -137,6 +137,16 @@ final class Keys {
         return array('woocommerce_upayments_settings', 'woocommerce_your_gateway_id_settings');
     }
 
+    /**
+     * Every gateway settings option name the takeover can produce, whatever its state:
+     * the SUPCheckout target first, then the legacy sources. Not a read order.
+     *
+     * @return list<string>
+     */
+    public static function all_settings_option_names() {
+        return array_merge(array(self::SETTINGS_OPTION), self::settings_sources());
+    }
+
     /** @return array<string,string> WP-Cron and Action Scheduler hooks, legacy → new. */
     public static function cron_hooks() {
         return array(

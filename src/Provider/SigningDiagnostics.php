@@ -49,7 +49,7 @@ final class SigningDiagnostics {
      */
     public static function register() {
         add_action('admin_notices', array(self::class, 'render_notice'));
-        foreach (array_merge(array(Keys::SETTINGS_OPTION), Keys::settings_sources()) as $option) {
+        foreach (Keys::all_settings_option_names() as $option) {
             add_action('update_option_' . $option, array(self::class, 'clear_rejection'), 10, 0);
             add_action('add_option_' . $option, array(self::class, 'clear_rejection'), 10, 0);
         }
