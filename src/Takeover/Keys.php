@@ -221,8 +221,8 @@ final class Keys {
      *
      * The update-checker names carry the official plugin's update-checker slug, which
      * changed between releases. Up to 3.1.1 it is `upayments-V2.2.1`, a version-carrying
-     * suffix, so those names are version-agnostic prefixes that match only the bare prefix
-     * or the prefix plus `-V<version>` (is_official_update_checker_name()). Since 3.1.2
+     * suffix, so those names are version-agnostic prefixes that match only the prefix plus
+     * `-V<version>` (is_official_update_checker_name()). Since 3.1.2
      * (first tagged as 3.2.0) it is the fixed `woocommerce-upayments`, so those names are
      * exact. Neither matches a sibling slug such as `woocommerce-upayments-kfast`, which
      * another update-checker plugin may own.
@@ -252,7 +252,9 @@ final class Keys {
 
     /**
      * Whether a name is an official update-checker name under one of the version-agnostic
-     * prefixes of official_only(): the bare prefix, or the prefix plus `-V<version>`.
+     * prefixes of official_only(): the prefix plus `-V<version>`. The bare prefix never
+     * matches (R1): no official tag built its update checker with the slug `upayments`, so
+     * a bare `external_updates-upayments` belongs to another plugin's update checker.
      *
      * @param string       $name     Option name or cron hook.
      * @param list<string> $prefixes official_only()['option_prefixes'] or ['cron_hook_prefixes'].
@@ -261,9 +263,6 @@ final class Keys {
     public static function is_official_update_checker_name($name, array $prefixes) {
         $name = (string) $name;
         foreach ($prefixes as $prefix) {
-            if ($name === $prefix) {
-                return true;
-            }
             if (strpos($name, $prefix) === 0 && preg_match('/^-V[0-9]+(?:\.[0-9]+)*$/D', substr($name, strlen($prefix))) === 1) {
                 return true;
             }

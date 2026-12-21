@@ -80,8 +80,9 @@ final class FinalizeTest extends TestCase {
         $options['your_gateway_version'] = '3.0.0';
         $options['upayments_block_checkout_page_id'] = self::PAGE_ID;
         $options['upay_subscription_settings'] = array('x' => 1);
-        $options['external_updates-upayments'] = array('checked' => 1);
         $options['external_updates-upayments-V2.2.1'] = array('checked' => 2);
+        // R1: the bare slug `upayments` was never an official update-checker slug.
+        $options['external_updates-upayments'] = array('checked' => 1);
         // Official 3.1.2 and later: update-checker slug woocommerce-upayments.
         $options['external_updates-woocommerce-upayments'] = array('checked' => 4);
         // Sibling slugs (another update-checker plugin, such as a UPayments add-on): never touched.
@@ -102,7 +103,8 @@ final class FinalizeTest extends TestCase {
         $this->store->post_statuses[self::PAGE_ID] = 'publish';
         $this->store->named_tables['upay_subscriptions'] = true;
         $this->system->events[] = array('timestamp' => self::T0 + 60, 'hook' => 'upay_hourly_cron_job', 'args' => array(), 'schedule' => 'hourly');
-        $this->system->events[] = array('timestamp' => self::T0 + 120, 'hook' => 'puc_cron_check_updates-upayments', 'args' => array(), 'schedule' => 'daily');
+        $this->system->events[] = array('timestamp' => self::T0 + 120, 'hook' => 'puc_cron_check_updates-upayments-V2.2.1', 'args' => array(), 'schedule' => 'daily');
+        $this->system->events[] = array('timestamp' => self::T0 + 125, 'hook' => 'puc_cron_check_updates-upayments', 'args' => array(), 'schedule' => 'daily');
         $this->system->events[] = array('timestamp' => self::T0 + 150, 'hook' => 'puc_cron_check_updates-woocommerce-upayments', 'args' => array(), 'schedule' => 'daily');
         // Official 3.2 customer data: a phone-derived KFAST token on two customers.
         $this->store->user_meta[41]['customer_unique_token'] = array('12345678');
@@ -714,9 +716,9 @@ final class FinalizeTest extends TestCase {
 
         self::assertSame('official_active', $result['error'], (string) json_encode($result));
         self::assertContains('upay_hourly_cron_job', $this->hooks(), 'its cron event survives');
-        self::assertContains('puc_cron_check_updates-upayments', $this->hooks());
+        self::assertContains('puc_cron_check_updates-upayments-V2.2.1', $this->hooks());
         self::assertSame('1', get_option('_transient_upayments_cron_lock'), 'its cron mutex survives');
-        self::assertSame(array('checked' => 1), get_option('external_updates-upayments'), 'its options survive');
+        self::assertSame(array('checked' => 2), get_option('external_updates-upayments-V2.2.1'), 'its options survive');
         self::assertSame(0, $result['removed']['official_cron']);
     }
 
@@ -794,7 +796,7 @@ final class FinalizeTest extends TestCase {
         $result = $this->finalize()->run(true);
 
         self::assertTrue($result['ok'], (string) json_encode($result));
-        foreach (array('upayments_block_checkout_page_id', 'upay_subscription_settings', 'external_updates-upayments',
+        foreach (array('upayments_block_checkout_page_id', 'upay_subscription_settings',
             'external_updates-upayments-V2.2.1', 'external_updates-woocommerce-upayments', '_transient_upayments_cron_lock', '_transient_timeout_upayments_cron_lock',
             'simplixpay_upay_order_lock_v1_99', 'simplixpay_upay_status_v1_0123456789abcdef_bucket', 'upayments_payment_methods_rate_gate_live',
             '_transient_upay_pm_v3_0123456789abcdef', '_transient_timeout_upay_pm_v3_0123456789abcdef', '_transient_timeout_upay_pm_v3_fedcba9876543210') as $name) {
@@ -804,15 +806,17 @@ final class FinalizeTest extends TestCase {
         self::assertSame(array('checked' => 3), get_option('external_updates-other-plugin'), 'another plugin\'s update checker kept');
         self::assertSame(array('checked' => 5), get_option('external_updates-woocommerce-upayments-kfast'), 'a sibling slug\'s update checker kept');
         self::assertSame(array('checked' => 6), get_option('external_updates-upayments-kfast'), 'a sibling slug\'s update checker kept');
+        self::assertSame(array('checked' => 1), get_option('external_updates-upayments'), 'R1: the bare slug is never official: kept');
+        self::assertContains('puc_cron_check_updates-upayments', $this->hooks(), 'R1: the bare slug\'s cron event kept');
         self::assertContains('puc_cron_check_updates-woocommerce-upayments-kfast', $this->hooks(), 'a sibling slug\'s cron event kept');
         self::assertContains('puc_cron_check_updates-upayments-kfast', $this->hooks(), 'a sibling slug\'s cron event kept');
         self::assertSame('kept', get_option('some_other_plugin_option'));
         self::assertSame($translated, get_option('woocommerce_gateway_order'), 'the translated third-party value is kept');
         self::assertNotContains('upay_hourly_cron_job', $this->hooks());
-        self::assertNotContains('puc_cron_check_updates-upayments', $this->hooks());
+        self::assertNotContains('puc_cron_check_updates-upayments-V2.2.1', $this->hooks());
         self::assertNotContains('puc_cron_check_updates-woocommerce-upayments', $this->hooks());
         self::assertContains('other_plugin_cron', $this->hooks());
-        self::assertSame(5, $result['removed']['official_options']);
+        self::assertSame(4, $result['removed']['official_options']);
         self::assertSame('3.0.0', get_option('your_gateway_version'), 'a generic gateway-template option name another plugin may own: never deleted');
         self::assertSame(array('your_gateway_version'), $result['reported']['shared_options']);
         self::assertSame(1, $result['removed']['official_transients']);

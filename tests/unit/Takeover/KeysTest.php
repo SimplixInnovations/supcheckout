@@ -108,13 +108,18 @@ final class KeysTest extends TestCase {
     public function test_update_checker_names_match_only_the_official_slugs(): void {
         $official = Keys::official_only();
         // Official 3.0.0 to 3.1.1: slug upayments-V2.2.1, a version-carrying suffix, so a
-        // version-agnostic prefix: the bare prefix or the prefix plus -V<version>, nothing else.
-        foreach (array('external_updates-upayments-V2.2.1', 'external_updates-upayments-V3.1.1', 'external_updates-upayments') as $option) {
+        // version-agnostic prefix: the prefix plus -V<version>, nothing else.
+        foreach (array('external_updates-upayments-V2.2.1', 'external_updates-upayments-V3.1.1') as $option) {
             self::assertTrue(Keys::is_official_update_checker_name($option, $official['option_prefixes']), $option);
         }
-        foreach (array('puc_cron_check_updates-upayments-V2.2.1', 'puc_cron_check_updates-upayments-V3.1.1', 'puc_cron_check_updates-upayments') as $hook) {
+        foreach (array('puc_cron_check_updates-upayments-V2.2.1', 'puc_cron_check_updates-upayments-V3.1.1') as $hook) {
             self::assertTrue(Keys::is_official_update_checker_name($hook, $official['cron_hook_prefixes']), $hook);
         }
+        // R1: no official tag ever built its update checker with the bare slug `upayments`
+        // (3.0-3.1.1 use upayments-V2.2.1, 3.2.x woocommerce-upayments, 2.x has none), so the
+        // bare names belong to someone else's update checker and never match.
+        self::assertFalse(Keys::is_official_update_checker_name('external_updates-upayments', $official['option_prefixes']));
+        self::assertFalse(Keys::is_official_update_checker_name('puc_cron_check_updates-upayments', $official['cron_hook_prefixes']));
         // Official 3.1.2 and later: the fixed slug woocommerce-upayments, so exact names.
         self::assertContains('external_updates-woocommerce-upayments', $official['options']);
         self::assertContains('puc_cron_check_updates-woocommerce-upayments', $official['cron_hooks']);
