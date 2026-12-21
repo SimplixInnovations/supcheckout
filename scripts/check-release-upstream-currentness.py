@@ -50,26 +50,37 @@ def parse_version(v: str) -> tuple[int, ...]:
     m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?$", v.strip())
     if not m:
         raise ValueError(f"malformed version: {v!r}")
-    if m.group(4) is not None and m.group(3) is None:
-        raise ValueError(f"malformed version: {v!r}")
     return tuple(int(x or 0) for x in m.groups())
 
 
+def is_github_api(url: str) -> bool:
+    return urllib.parse.urlsplit(url).hostname == GITHUB_API_HOST
+
+
 def request_headers(url: str, env=None) -> dict[str, str]:
-    """Headers for one upstream call. Only api.github.com gets the read-only token."""
-    env = os.environ if env is None else env
+    """The non-secret headers for one upstream call; they may follow a redirect."""
     headers = {"User-Agent": "supcheckout-r6-currentness"}
-    if urllib.parse.urlsplit(url).hostname == GITHUB_API_HOST:
+    if is_github_api(url):
         headers["Accept"] = "application/vnd.github+json"
         headers["X-GitHub-Api-Version"] = "2022-11-28"
-        token = str(env.get("GITHUB_TOKEN") or "").strip()
-        if token:
-            headers["Authorization"] = "Bearer " + token
     return headers
 
 
+def build_request(url: str, env=None) -> urllib.request.Request:
+    """One upstream request. Only api.github.com gets the read-only token, and only as an
+    unredirected header: urllib copies ordinary headers onto a redirected request, even to
+    another host, but never an unredirected one."""
+    env = os.environ if env is None else env
+    req = urllib.request.Request(url, headers=request_headers(url, env))
+    if is_github_api(url):
+        token = str(env.get("GITHUB_TOKEN") or "").strip()
+        if token:
+            req.add_unredirected_header("Authorization", "Bearer " + token)
+    return req
+
+
 def fetch_json(url: str, timeout: int = 20):
-    req = urllib.request.Request(url, headers=request_headers(url))
+    req = build_request(url)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 

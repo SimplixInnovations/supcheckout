@@ -92,19 +92,34 @@ def check_github_auth() -> None:
     """R2: the GitHub API call is authenticated with a read-only token when one is set
     (unauthenticated calls share a 60/hour per-IP limit and flaked with 403); WordPress.org
     never receives it, and nothing prints it."""
+    import urllib.request
+
     tool = load_tool()
     token = "ghs_" + "x" * 36
-    gh = tool.request_headers(tool.WC_RELEASES_API, {"GITHUB_TOKEN": token})
-    check(gh.get("Authorization") == "Bearer " + token, "GitHub API request carries the token when GITHUB_TOKEN is set")
-    check(gh.get("Accept") == "application/vnd.github+json", "GitHub API request asks for the GitHub JSON media type")
-    check("Authorization" not in tool.request_headers(tool.WC_RELEASES_API, {}), "no token → unauthenticated GitHub request")
-    check("Authorization" not in tool.request_headers(tool.WC_RELEASES_API, {"GITHUB_TOKEN": "  "}), "blank token → unauthenticated GitHub request")
-    wp = tool.request_headers(tool.WP_API, {"GITHUB_TOKEN": token})
-    check("Authorization" not in wp, "the token never goes to api.wordpress.org")
+
+    def auth(req):
+        return req.unredirected_hdrs.get("Authorization")
+
+    gh = tool.build_request(tool.WC_RELEASES_API, {"GITHUB_TOKEN": token})
+    check(auth(gh) == "Bearer " + token, "GitHub API request carries the token when GITHUB_TOKEN is set")
+    check(gh.get_header("Accept") == "application/vnd.github+json", "GitHub API request asks for the GitHub JSON media type")
+    check("Authorization" not in gh.headers, "the token is an unredirected header, never a redirectable one (F7)")
+    check(auth(tool.build_request(tool.WC_RELEASES_API, {})) is None, "no token → unauthenticated GitHub request")
+    check(auth(tool.build_request(tool.WC_RELEASES_API, {"GITHUB_TOKEN": "  "})) is None, "blank token → unauthenticated GitHub request")
+    wp = tool.build_request(tool.WP_API, {"GITHUB_TOKEN": token})
+    check(auth(wp) is None and "Authorization" not in wp.headers, "the token never goes to api.wordpress.org")
     check(
-        "Authorization" not in tool.request_headers("https://api.github.com.example.org/x", {"GITHUB_TOKEN": token}),
+        auth(tool.build_request("https://api.github.com.example.org/x", {"GITHUB_TOKEN": token})) is None,
         "the token goes to api.github.com only (exact host)",
     )
+    # F7: a redirect, to the same or another host, never carries the token onward.
+    for target in ("https://objects.example.org/releases.json", "https://api.github.com/repositories/1/releases"):
+        followed = urllib.request.HTTPRedirectHandler().redirect_request(gh, None, 302, "Found", {}, target)
+        check(
+            followed is not None and followed.get_header("Authorization") is None and auth(followed) is None,
+            f"a redirect to {target} drops the token",
+        )
+    check("Authorization" not in tool.request_headers(tool.WC_RELEASES_API, {"GITHUB_TOKEN": token}), "the redirectable header set never holds the token")
     check(token not in TOOL.read_text(encoding="utf-8"), "the tool source holds no token")
     workflow = (ROOT / ".github" / "workflows" / "release-upstream-currentness.yml").read_text(encoding="utf-8")
     check("GITHUB_TOKEN: ${{ github.token }}" in workflow, "the currentness workflow passes its token to the tool")
