@@ -104,6 +104,29 @@ sg_ok(!supcheckout_sanitizer_preflight('staging', true, 'www.myorganicworld.net'
 sg_ok(!supcheckout_sanitizer_preflight('staging', true, 'myorganicworld.net.', 'MYORGANICWORLD.NET')['ok'], 'sanitizer production-host check ignores trailing dot and case');
 sg_ok(supcheckout_sanitizer_preflight('staging', true, 'staging.myorganicworld.net', 'www.myorganicworld.net')['ok'], 'a staging subdomain is not the production host');
 
+// Gateway secrets on a production copy: the Secret Key (HMAC) is a live signing
+// credential and is cleared exactly like the API key (dry run reports, apply blanks).
+$GLOBALS['sg_options'] = array();
+function get_option($name, $default = false) { return array_key_exists($name, $GLOBALS['sg_options']) ? $GLOBALS['sg_options'][$name] : $default; }
+function update_option($name, $value) { $GLOBALS['sg_options'][$name] = $value; return true; }
+$sg_copied_settings = array(
+    'enabled' => 'yes',
+    'api_key' => 'live-merchant-key',
+    'hmac_signature_key' => 'live-merchant-hmac-secret',
+    'test_mode' => 'yes',
+    'enable_multimerchant' => 'no',
+    'title' => 'UPayments',
+);
+sg_ok(in_array('hmac_signature_key', SUPCHECKOUT_SANITIZER_SECRET_SETTINGS, true) && in_array('api_key', SUPCHECKOUT_SANITIZER_SECRET_SETTINGS, true), 'sanitizer secret settings list the API key and the Secret Key (HMAC)');
+$GLOBALS['sg_options']['woocommerce_upayments_settings'] = $sg_copied_settings;
+sg_ok(2 === supcheckout_sanitizer_gateway_settings(false), 'sanitizer dry run reports the API key and the Secret Key (HMAC)');
+sg_ok($sg_copied_settings === $GLOBALS['sg_options']['woocommerce_upayments_settings'], 'sanitizer dry run keeps the copied gateway settings');
+sg_ok(2 === supcheckout_sanitizer_gateway_settings(true), 'sanitizer apply clears the API key and the Secret Key (HMAC)');
+$sg_after = $GLOBALS['sg_options']['woocommerce_upayments_settings'];
+sg_ok('' === $sg_after['api_key'] && '' === $sg_after['hmac_signature_key'], 'sanitizer apply blanks the API key and the Secret Key (HMAC)');
+sg_ok('UPayments' === $sg_after['title'] && 'yes' === $sg_after['test_mode'], 'sanitizer apply keeps the non-secret settings');
+sg_ok(0 === supcheckout_sanitizer_gateway_settings(false), 'a sanitized copy reports no remaining gateway secrets');
+
 $child = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' active';
 exec($child, $child_output, $child_rc);
 echo implode("\n", $child_output) . "\n";

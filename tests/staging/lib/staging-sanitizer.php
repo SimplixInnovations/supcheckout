@@ -59,8 +59,11 @@ const SUPCHECKOUT_SANITIZER_TOKEN_META = array(
     '_upay_credit_card_token',
 );
 
-/** Gateway settings fields that hold secrets or bank identifiers. */
-const SUPCHECKOUT_SANITIZER_SECRET_SETTINGS = array('api_key', 'iban_number', 'multimerchant_accounts');
+/**
+ * Gateway settings fields that hold secrets or bank identifiers. The Secret Key (HMAC)
+ * signs every UPayments request, so a copied live one is cleared like the API key.
+ */
+const SUPCHECKOUT_SANITIZER_SECRET_SETTINGS = array('api_key', 'hmac_signature_key', 'iban_number', 'multimerchant_accounts');
 
 const SUPCHECKOUT_SANITIZER_PERSONAL_USER_META = array(
     'first_name', 'last_name', 'nickname', 'description',

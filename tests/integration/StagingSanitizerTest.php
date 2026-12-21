@@ -67,6 +67,7 @@ $currency_before = wc_get_order($order_id)->get_currency();
 update_option('woocommerce_upayments_settings', array(
     'enabled' => 'yes',
     'api_key' => 'live-merchant-secret',
+    'hmac_signature_key' => 'live-merchant-hmac-secret',
     'iban_number' => 'KW00BANK0000000000000000000000',
     'multimerchant_accounts' => '[{"merchant":"x"}]',
     'enable_multimerchant' => 'yes',
@@ -135,6 +136,9 @@ foreach (array('gateway_secret_settings', 'token_identity_secret', 'upayments_cr
 wp_cache_flush();
 supcheckout_cert_assert('real.customer@gmail.com' === wc_get_order($order_id)->get_billing_email(), 'dry run leaves order data unchanged');
 supcheckout_cert_assert('live-merchant-secret' === get_option('woocommerce_upayments_settings')['api_key'], 'dry run leaves gateway settings unchanged');
+supcheckout_cert_assert('live-merchant-hmac-secret' === get_option('woocommerce_upayments_settings')['hmac_signature_key'], 'dry run keeps the copied Secret Key (HMAC)');
+// api_key, hmac_signature_key, iban_number, multimerchant_accounts, enable_multimerchant and test_mode.
+supcheckout_cert_assert(6 === (int) $dry['gateway_secret_settings'], 'dry run reports the Secret Key (HMAC) with the other gateway secrets');
 
 // ---- Apply ----
 supcheckout_sanitizer_run(true);
@@ -168,6 +172,7 @@ supcheckout_cert_assert($admin_email === get_userdata($admin_id)->user_email, 'a
 
 $settings = get_option('woocommerce_upayments_settings');
 supcheckout_cert_assert('' === $settings['api_key'] && '' === $settings['iban_number'] && '' === $settings['multimerchant_accounts'], 'gateway secrets removed');
+supcheckout_cert_assert('' === $settings['hmac_signature_key'], 'copied Secret Key (HMAC) removed, like the API key');
 supcheckout_cert_assert('yes' === $settings['test_mode'] && 'no' === $settings['enable_multimerchant'], 'gateway forced to test mode without multi-merchant');
 supcheckout_cert_assert('UPayments' === $settings['title'], 'non-secret gateway settings kept for the upgrade test');
 supcheckout_cert_assert(false === get_option('upayments_token_identity_secret_v2', false), 'copied token identity secret removed');
