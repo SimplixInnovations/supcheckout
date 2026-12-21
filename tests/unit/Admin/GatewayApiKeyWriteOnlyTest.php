@@ -114,6 +114,73 @@ final class GatewayApiKeyWriteOnlyTest extends TestCase {
         self::assertSame(array('api_key' => 'new-key', 'enabled' => 'yes'), $replaced);
     }
 
+    /*
+     * UPayments request signing: the Secret Key (HMAC), `hmac_signature_key`, signs every
+     * provider request and gets exactly the api_key treatment above.
+     */
+
+    public function test_the_secret_field_follows_the_api_key_and_is_a_password_field(): void {
+        $fields = GatewaySettings::fields('upayments', 'UPayments', 'Provider description');
+        $keys = array_keys($fields);
+
+        self::assertSame(array_search('api_key', $keys, true) + 1, array_search('hmac_signature_key', $keys, true));
+        self::assertSame('Secret Key (HMAC)', $fields['hmac_signature_key']['title']);
+        self::assertSame('password', $fields['hmac_signature_key']['type']);
+        self::assertSame('', $fields['hmac_signature_key']['default']);
+        self::assertStringContainsString('Merchant API Detail', $fields['hmac_signature_key']['description']);
+        self::assertSame(array('api_key', 'hmac_signature_key'), GatewaySettings::WRITE_ONLY_FIELDS);
+    }
+
+    public function test_a_blank_submitted_secret_keeps_the_stored_secret_and_a_new_one_replaces_it(): void {
+        foreach (array(array(), array('woocommerce_upayments_hmac_signature_key' => ''), array('woocommerce_upayments_hmac_signature_key' => '  ')) as $post) {
+            $kept = GatewaySettings::keep_saved_api_key($post, 'upayments', 'stored\\secret', 'hmac_signature_key');
+            self::assertSame('stored\\\\secret', $kept['woocommerce_upayments_hmac_signature_key'], 'posted back slashed');
+            self::assertArrayNotHasKey('woocommerce_upayments_api_key', $kept, 'only the named field');
+        }
+        $post = array('woocommerce_supcheckout_hmac_signature_key' => 'new-secret');
+        self::assertSame($post, GatewaySettings::keep_saved_api_key($post, 'supcheckout', 'stored-secret', 'hmac_signature_key'));
+        self::assertSame(array(), GatewaySettings::keep_saved_api_key(array(), 'upayments', '', 'hmac_signature_key'), 'nothing stored, nothing kept');
+    }
+
+    public function test_the_settings_screen_never_renders_the_stored_secret(): void {
+        $gateway = self::gateway(array('api_key' => 'k', 'hmac_signature_key' => self::SECRET, 'title' => 'UPayments'));
+        $fields = GatewaySettings::fields('upayments', 'UPayments', 'Provider description');
+
+        $html = $gateway->generate_password_html('hmac_signature_key', $fields['hmac_signature_key']);
+
+        self::assertStringNotContainsString(self::SECRET, $html);
+        self::assertStringContainsString('value=""', $html);
+        self::assertStringContainsString('autocomplete="new-password"', $html);
+        self::assertStringContainsString('aria-describedby="woocommerce_upayments_hmac_signature_key-saved"', $html);
+        self::assertStringContainsString('A key is saved. For security it is never shown.', $html);
+        self::assertSame(self::SECRET, $gateway->settings['hmac_signature_key'], 'the loaded settings are restored');
+    }
+
+    public function test_the_rest_read_blanks_the_secret_and_a_blank_rest_write_keeps_it(): void {
+        $data = array('id' => 'upayments', 'settings' => array(
+            'api_key' => array('id' => 'api_key', 'type' => 'password', 'value' => 'key-value'),
+            'hmac_signature_key' => array('id' => 'hmac_signature_key', 'type' => 'password', 'value' => self::SECRET),
+        ));
+        $ours = GatewaySettings::mask_rest_api_key(self::response($data), (object) array('id' => 'upayments'));
+        self::assertSame('', $ours->get_data()['settings']['hmac_signature_key']['value']);
+        self::assertSame('', $ours->get_data()['settings']['api_key']['value']);
+        self::assertStringNotContainsString(self::SECRET, (string) json_encode($ours->get_data()));
+
+        $GLOBALS['supcheckout_test_options']['woocommerce_upayments_settings'] = array('api_key' => 'stored-key', 'hmac_signature_key' => self::SECRET);
+        $gateway = new class {
+            public $id = 'upayments';
+            public function get_option_key() { return 'woocommerce_upayments_settings'; }
+        };
+        self::assertSame(
+            array('api_key' => 'stored-key', 'hmac_signature_key' => self::SECRET),
+            GatewaySettings::keep_saved_api_key_on_rest_save(array('api_key' => '', 'hmac_signature_key' => ''), $gateway)
+        );
+        self::assertSame(
+            array('api_key' => 'stored-key', 'hmac_signature_key' => 'replaced'),
+            GatewaySettings::keep_saved_api_key_on_rest_save(array('api_key' => '', 'hmac_signature_key' => 'replaced'), $gateway)
+        );
+    }
+
     /**
      * The get_data()/set_data() surface of WP_HTTP_Response (the shared REST stub has no setter).
      *

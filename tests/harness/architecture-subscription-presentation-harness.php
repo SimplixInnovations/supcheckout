@@ -305,7 +305,7 @@ a4_assert(strpos($composition, 'register_presentation_hooks') !== false && strpo
 // Hardening batch 6 (A6-06) re-pinned both after runtime-neutral PHPStan edits: PHPDoc on
 // the by-reference cleanup variables, one reasoned @phpstan-ignore, and the removal of
 // branches the native ?DateTime / array parameter types make unreachable.
-a4_same('8a82256fcbddd3b52b6abc825685eaa1f45a34b3', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
+a4_same('f3c9a68d17c46ee476fad5ee243257b8d4191f84', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
 a4_same('34974720b22b668d230e045b2313ca4ec0cc20cc', a4_git_blob_sha($root . '/src/Subscription/Cron/CycleClaim.php'), 'protected CycleClaim blob remains exact');
 
 echo "\nArchitecture Subscription Presentation: {$pass} PASS / {$fail} FAIL\n";

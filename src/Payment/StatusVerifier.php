@@ -4,10 +4,19 @@ namespace Simplixi\SUPCheckout\Payment;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Provider\RequestSigner;
+use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
- * Bearer-authenticated Get Payment Status client + strict order binding.
+ * Bearer-authenticated, HMAC-signed Get Payment Status client + strict order binding.
+ *
+ * The request is signed (RequestSigner) with the gateway's Secret Key (HMAC), or with
+ * the public sandbox secret where SigningSecret allows it. With no secret, no request
+ * is sent and no rate slot is taken (`signing_secret_missing`). A 401 INVALID_SIGNATURE
+ * answer is `signature_rejected`: unauthenticated, never retried by PaymentLifecycle
+ * (like every other 401), and recorded for the admin.
  */
 final class StatusVerifier {
     /**
@@ -62,6 +71,17 @@ final class StatusVerifier {
             return self::base_result('status_url_invalid');
         }
 
+        // Sign before taking a rate slot: an unsignable request is never sent. A GET
+        // signs an empty body.
+        // A test or third-party gateway object may lack the property; a missing secret reads as none.
+        $configured_secret = isset($gateway->hmacSecret) ? $gateway->hmacSecret : null;
+        $secret = SigningSecret::resolve_for_url($configured_secret, $gateway->apiKey, $url);
+        $signature = $secret === null ? null : RequestSigner::headers($url, 'GET', '', $secret);
+        if ($signature === null) {
+            SigningDiagnostics::refused();
+            return self::base_result('signing_secret_missing');
+        }
+
         if (!StatusRateGate::acquire($gateway, $source)) {
             return self::base_result('status_rate_limited');
         }
@@ -71,10 +91,11 @@ final class StatusVerifier {
             'limit_response_size' => 1048576,
             'redirection'         => 0,
             'sslverify'   => true,
-            'headers'     => array(
+            'headers'     => array_merge(array(
                 'Accept'        => 'application/json',
+                'Content-Type'  => 'application/json',
                 'Authorization' => 'Bearer ' . $gateway->apiKey,
-            ),
+            ), $signature),
         ));
 
         if (is_wp_error($response)) {
@@ -82,6 +103,9 @@ final class StatusVerifier {
         }
 
         $http_status = (int) wp_remote_retrieve_response_code($response);
+        if (SigningDiagnostics::observe($http_status, wp_remote_retrieve_body($response), SigningDiagnostics::response_date($response))) {
+            return self::base_result('signature_rejected');
+        }
         if ($http_status !== 201) {
             return self::base_result('unexpected_http_' . $http_status);
         }

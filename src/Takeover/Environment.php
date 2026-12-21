@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Takeover;
 use Simplixi\SUPCheckout\Gateway\Gateway;
 use Simplixi\SUPCheckout\Provider\EndpointResolver;
 use Simplixi\SUPCheckout\Provider\PaymentMethodAvailability;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 
 defined('ABSPATH') || exit;
 
@@ -364,8 +365,9 @@ final class Environment {
     public static function probe_availability(array $settings) {
         $test_mode = isset($settings['test_mode']) && $settings['test_mode'] === 'yes';
         $api_key = isset($settings['api_key']) && is_string($settings['api_key']) ? $settings['api_key'] : '';
-        $service = new PaymentMethodAvailability($test_mode, $api_key, static function () use ($test_mode, $api_key) {
-            return self::provider_get($test_mode, $api_key);
+        $secret = isset($settings[SigningSecret::SETTING]) ? $settings[SigningSecret::SETTING] : null;
+        $service = new PaymentMethodAvailability($test_mode, $api_key, static function () use ($test_mode, $api_key, $secret) {
+            return self::provider_get($test_mode, $api_key, $secret);
         });
         return $service->probe();
     }
@@ -409,23 +411,28 @@ final class Environment {
 
     /**
      * The availability GET through the gateway's own transport
-     * (Gateway::execute_upayments_request(): Bearer auth, 15 s, no redirects, 1 MB cap,
-     * the gateway's user agent and endpoint), so Preflight adds no provider HTTP
-     * implementation. The instance skips the gateway constructor, which loads settings
-     * and registers hooks; only the credential and mode are set. The response goes to
-     * PaymentMethodAvailability::probe() and is never logged or stored.
+     * (Gateway::execute_upayments_request(): Bearer auth, HMAC request signing, 15 s, no
+     * redirects, 1 MB cap, the gateway's user agent and endpoint), so Preflight adds no
+     * provider HTTP implementation. The instance skips the gateway constructor, which
+     * loads settings and registers hooks; only the credential, the Secret Key (HMAC) and
+     * the mode are set, and a signature refusal is not recorded for the admin notice, so
+     * the probe stays read-only. The response goes to PaymentMethodAvailability::probe()
+     * and is never logged or stored.
      *
      * @param bool   $test_mode Sandbox.
      * @param string $api_key   Credential.
+     * @param mixed  $secret    Saved Secret Key (HMAC).
      * @return mixed The transport outcome, or a failed outcome without WooCommerce.
      */
-    private static function provider_get($test_mode, $api_key) {
+    private static function provider_get($test_mode, $api_key, $secret = null) {
         if (!class_exists('WC_Payment_Gateway', false)) {
             return array('transport_ok' => false, 'body' => null, 'http_status' => 0, 'curl_errno' => 1);
         }
         $gateway = new class() extends Gateway {
-            /** Skip settings load and hook registration. */
-            public function __construct() {}
+            /** Skip settings load and hook registration; record nothing (read-only probe). */
+            public function __construct() {
+                $this->record_signature_rejection = false;
+            }
 
             /** @return mixed */
             public function availability_request() {
@@ -433,6 +440,7 @@ final class Environment {
             }
         };
         $gateway->apiKey = $api_key;
+        $gateway->hmacSecret = $secret;
         $gateway->testMode = $test_mode ? 'yes' : 'no';
         return $gateway->availability_request();
     }

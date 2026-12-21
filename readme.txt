@@ -45,7 +45,7 @@ Use UPayments sandbox/test mode for initial validation. Do not place production 
 
 1. Install and activate WooCommerce.
 2. Install and activate SUPCheckout for UPayments.
-3. Open WooCommerce payment settings and configure the UPayments gateway.
+3. Open WooCommerce payment settings and configure the UPayments gateway: enter the API Key and the Secret Key (HMAC) from the UPayments dashboard (Payment Gateway Details, Merchant API Detail). UPayments rejects requests that are not signed with the Secret Key.
 4. Validate checkout using UPayments sandbox/test mode.
 5. Confirm the merchant account is enabled for each payment method or wallet you intend to offer before enabling production transactions.
 

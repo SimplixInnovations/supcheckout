@@ -19,6 +19,7 @@ final class GatewaySettingsTest extends TestCase {
             'title',
             'description',
             'api_key',
+            'hmac_signature_key',
             'debug',
             'test_mode',
             'is_order_complete',

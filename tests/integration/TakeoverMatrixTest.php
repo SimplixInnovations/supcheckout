@@ -588,7 +588,7 @@ function supcheckout_matrix_assert_cards_under_new_names_only(array $manifest) {
 if ($phase === 'pre0b_seed') {
     supcheckout_cert_assert(defined('SUPCHECKOUT_VERSION') && !class_exists('Simplixi\\SUPCheckout\\Takeover\\TakeoverState'), 'the pre-0b SUPCheckout package is active (no takeover engine)');
     update_option('woocommerce_currency', 'KWD');
-    update_option('woocommerce_upayments_settings', supcheckout_matrix_official_settings('3.1.1'));
+    update_option('woocommerce_upayments_settings', supcheckout_matrix_merchant_settings('3.1.1'));
     delete_option(CustomerTokenIdentity::SECRET_OPTION);
     $user_id = (int) wp_insert_user(array('user_login' => 'matrix-h12-customer', 'user_pass' => wp_generate_password(24, true, true), 'user_email' => 'matrix-h12@example.invalid', 'role' => 'customer'));
     // The real H12 path: the provider confirms the submitted canonical token with a 201.

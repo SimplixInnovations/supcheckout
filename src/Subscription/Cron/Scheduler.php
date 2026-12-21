@@ -27,6 +27,9 @@ require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/HistoricalEnrol
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/DueParentWorker.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/LifecycleScheduler.php';
 
+use Simplixi\SUPCheckout\Provider\RequestSigner;
+use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\RenewalCardAuthority;
@@ -644,20 +647,16 @@ class Scheduler
             // This is pure local construction. No provider request occurs until
             // wp_remote_request() below, after the durable dispatching marker.
             $request_url = $gateway->getAPIUrl('auto-deduct');
-            $request_args = [
-                'method'      => 'POST',
-                'timeout'             => 15,
-                'limit_response_size' => 1048576,
-                'redirection'         => 0,
-                'sslverify'   => true,
-                'user-agent'  => $gateway->getUserAgent(),
-                'headers'     => [
-                    'Authorization' => 'Bearer ' . $gateway->apiKey,
-                    'Accept'        => 'application/json',
-                    'Content-Type'  => 'application/json',
-                ],
-                'body'        => $params,
-            ];
+            $request_args = self::auto_deduct_request_args($gateway, $request_url, $params);
+            if ($request_args === null) {
+                SigningDiagnostics::refused();
+                $logger->info(
+                    'Auto-deduct request cannot be signed; zero provider POST.',
+                    $context + ['order_id' => $order->get_id()]
+                );
+                $release_pre_dispatch();
+                return;
+            }
 
             // ---- T7 final local eligibility revalidation immediately before dispatch ----
             // Protects races between initial qualification and dispatch. Does
@@ -750,6 +749,13 @@ class Scheduler
             // we drop our ownership marker.
             $claim_owned = false;
 
+            // A 401 INVALID_SIGNATURE was held above like every non-2xx answer
+            // (never retried); record it for the admin only after the cycle state
+            // is settled.
+            if (!is_wp_error($http_response)) {
+                SigningDiagnostics::observe($http_code, $response, SigningDiagnostics::response_date($http_response));
+            }
+
         } catch (\Throwable $e) {
             // Per-parent Throwable isolation. Decide cleanup policy based
             // on whether we have crossed the dispatching boundary.
@@ -769,6 +775,43 @@ class Scheduler
                 ]
             );
         }
+    }
+
+    /**
+     * The WordPress HTTP arguments of one auto-deduct POST, signed (UPayments request
+     * signing, HMAC): $params is the exact body sent, so it is exactly what is signed.
+     * Null when the request cannot be signed (no Secret Key (HMAC) resolves for the
+     * request URL's mode, or the URL has no /api/v1/): the caller sends nothing. Pure
+     * construction, so it adds no write before the dispatching marker; the timestamp is
+     * taken here, moments before the request is sent.
+     *
+     * @param object $gateway     The gateway (apiKey, hmacSecret, getUserAgent()).
+     * @param string $request_url Full auto-deduct URL.
+     * @param string $params      Exact JSON body.
+     * @return array<string, mixed>|null
+     */
+    private static function auto_deduct_request_args($gateway, $request_url, $params) {
+        // A test or third-party gateway object may lack the property; a missing secret reads as none.
+        $configured_secret = isset($gateway->hmacSecret) ? $gateway->hmacSecret : null;
+        $secret = SigningSecret::resolve_for_url($configured_secret, $gateway->apiKey, $request_url);
+        $signature = $secret === null ? null : RequestSigner::headers($request_url, 'POST', $params, $secret);
+        if ($signature === null) {
+            return null;
+        }
+        return [
+            'method'      => 'POST',
+            'timeout'             => 15,
+            'limit_response_size' => 1048576,
+            'redirection'         => 0,
+            'sslverify'   => true,
+            'user-agent'  => $gateway->getUserAgent(),
+            'headers'     => array_merge([
+                'Authorization' => 'Bearer ' . $gateway->apiKey,
+                'Accept'        => 'application/json',
+                'Content-Type'  => 'application/json',
+            ], $signature),
+            'body'        => $params,
+        ];
     }
 
     /**

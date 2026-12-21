@@ -135,14 +135,19 @@ final class PaymentMethodAvailabilityProbeTest extends TestCase {
             'non-strict status' => array($this->envelope(array('isWhiteLabel' => 0), 1), 201, false),
             'missing white label' => array($this->envelope(array('payButtons' => array())), 201, false),
             'malformed button' => array($this->envelope(array('isWhiteLabel' => 0, 'payButtons' => array('knet' => 'yes'))), 201, false),
+            // UPayments request signing: the transport's explicit classification is passed on.
+            'signature rejected' => array(array('transport_ok' => false, 'http_status' => 401, 'curl_errno' => 0, 'body' => '{"status":false,"message":"INVALID_SIGNATURE"}', 'signature_rejected' => true), 401, false, true),
+            'not signed, nothing sent' => array(array('transport_ok' => false, 'http_status' => 0, 'curl_errno' => 0, 'body' => null, 'signing_error' => 'secret_missing'), 0, true),
         );
-        foreach ($responses as $label => list($response, $http_status, $unavailable)) {
+        foreach ($responses as $label => $case) {
+            list($response, $http_status, $unavailable) = $case;
+            $signature_rejected = isset($case[3]) ? $case[3] : false;
             \supcheckout_test_reset_availability();
             $calls = 0;
             $service = new PaymentMethodAvailability(false, 'key-' . md5($label), $this->transport($calls, $response));
 
             self::assertSame(
-                array('result' => 'failure', 'http_status' => $http_status, 'provider_unavailable' => $unavailable),
+                array('result' => 'failure', 'http_status' => $http_status, 'provider_unavailable' => $unavailable, 'signature_rejected' => $signature_rejected),
                 $service->probe(),
                 $label
             );

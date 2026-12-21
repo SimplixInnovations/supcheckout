@@ -10,6 +10,7 @@ use Simplixi\SUPCheckout\Payment\StatusVerifier;
 
 final class StatusVerifierGateway {
     public $apiKey = 'test-api-key-secret';
+    public $hmacSecret = 'test-hmac-secret';
     public $test_mode = true;
     public $scheme = 'https';
     public $userinfo = '';
@@ -132,6 +133,80 @@ final class StatusVerifierTest extends TestCase {
         self::assertSame('application/json', $call['args']['headers']['Accept']);
         self::assertSame('Bearer test-api-key-secret', $call['args']['headers']['Authorization']);
         self::assertStringNotContainsString('test-api-key-secret', implode('|', array_keys($GLOBALS['supcheckout_test_options'])));
+        // UPayments request signing (HMAC): a GET signs the path after /api/v1/ and an empty body.
+        self::assertSame('application/json', $call['args']['headers']['Content-Type']);
+        $timestamp = $call['args']['headers']['X-Timestamp'];
+        self::assertMatchesRegularExpression('/^[0-9]+$/', $timestamp);
+        self::assertLessThanOrEqual(5, abs((int) $timestamp - time()));
+        self::assertSame(
+            base64_encode(hash_hmac('sha256', $timestamp . 'GET' . 'get-payment-status/track-abc', 'test-hmac-secret', true)),
+            $call['args']['headers']['X-Signature']
+        );
+        self::assertArrayNotHasKey('body', $call['args']);
+        self::assertStringNotContainsString('test-hmac-secret', serialize($GLOBALS['supcheckout_test_options']));
+    }
+
+    public function test_live_mode_without_a_secret_makes_no_status_call_and_takes_no_rate_slot(): void {
+        $gateway = new StatusVerifierGateway();
+        $gateway->test_mode = false;
+        $gateway->host = 'apiv2api.upayments.com';
+        $gateway->hmacSecret = '';
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $this->respond_with_transaction($this->transaction($order));
+
+        $result = StatusVerifier::verify($gateway, $order, 'track-abc');
+
+        $this->assert_unauthenticated_failure('signing_secret_missing', $result);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_options'], 'no rate slot and no diagnosis write');
+    }
+
+    public function test_a_gateway_without_the_secret_property_fails_closed(): void {
+        $gateway = new class {
+            public $apiKey = 'test-api-key-secret';
+            public function getAPIUrl($route = '') {
+                return 'https://apiv2api.upayments.com/api/v1/' . $route;
+            }
+            public function getCurrencyCode($currency) {
+                return $currency;
+            }
+        };
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+
+        self::assertSame('signing_secret_missing', StatusVerifier::verify($gateway, $order, 'track-abc')['reason']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls']);
+    }
+
+    public function test_sandbox_with_the_public_key_and_no_secret_signs_with_the_public_sandbox_secret(): void {
+        $gateway = new StatusVerifierGateway();
+        $gateway->apiKey = \Simplixi\SUPCheckout\Provider\SigningSecret::PUBLIC_SANDBOX_API_KEYS[0];
+        $gateway->hmacSecret = '';
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $this->respond_with_transaction($this->transaction($order));
+
+        self::assertTrue(StatusVerifier::verify($gateway, $order, 'track-abc')['bound']);
+        $headers = $GLOBALS['supcheckout_test_http_calls'][0]['args']['headers'];
+        self::assertSame(
+            base64_encode(hash_hmac('sha256', $headers['X-Timestamp'] . 'GET' . 'get-payment-status/track-abc', \Simplixi\SUPCheckout\Provider\SigningSecret::PUBLIC_SANDBOX_SECRET, true)),
+            $headers['X-Signature']
+        );
+    }
+
+    public function test_a_signature_refusal_is_classified_unauthenticated_and_not_retried(): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $GLOBALS['supcheckout_test_http_response'] = array(
+            'response' => array('code' => 401),
+            'body'     => '{"status":false,"message":"INVALID_SIGNATURE"}',
+        );
+
+        $result = StatusVerifier::verify($gateway, $order, 'track-abc');
+
+        $this->assert_unauthenticated_failure('signature_rejected', $result);
+        self::assertSame(ProviderResult::INDETERMINATE, $result['classification']);
+        self::assertNull($result['transaction']);
+        self::assertCount(1, $GLOBALS['supcheckout_test_http_calls']);
+        self::assertIsArray(\get_option(\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION));
     }
 
     public function test_live_status_host_uses_the_same_exact_authenticated_contract(): void {

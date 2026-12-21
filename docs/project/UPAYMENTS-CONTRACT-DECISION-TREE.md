@@ -43,6 +43,17 @@ any probe REJECTED_AUTH
 
 A written provider answer, if one arrives, supersedes the probe result.
 
+## HMAC resolution — mandatory (2026-12)
+
+UPayments has published the request-signing contract ([HMAC Authentication](https://developers.upayments.com/reference/hmac-authentication)) and made it mandatory: production rejects unsigned requests from 2026-12-31 (Kuwait time), and invalid signatures are rejected already. Outcome A below applies:
+
+```text
+HMAC=RESOLVED_MANDATORY
+NEW_RUNTIME_TRANCHE_REQUIRED=HMAC (implemented: feat/hmac-request-signing)
+```
+
+The tranche signs every egress through one signer (`Provider\RequestSigner`): Charge, check-payment-button-status, retrieve-customer-cards and create-customer-unique-token through the gateway transport, the track-ID payment status through `StatusVerifier`, and auto-deduct through the Scheduler (still gated off by fix A1-01). The Takeover Preflight loopback probe is not a UPayments request and is not signed. The Secret Key (HMAC) is the write-only gateway setting `hmac_signature_key`. Missing secret: fail closed, no request, admin notice, Preflight BLOCKING. `401 INVALID_SIGNATURE`: classified, never retried, never a payment verdict. Fresh release-sensitive recertification and owner acceptance remain required as stated below.
+
 ## HMAC outcome A — mandatory
 
 If UPayments confirms mandatory dynamic HMAC for production Charge and/or Status:

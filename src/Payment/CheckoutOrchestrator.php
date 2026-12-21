@@ -97,6 +97,11 @@ class CheckoutOrchestrator {
         if (!is_object($order) || !method_exists($order, 'add_order_note')) {
             return;
         }
+        if (is_array($transport) && isset($transport['signing_error'])) {
+            // The transport refused to send an unsignable request: UPayments never saw it.
+            $order->add_order_note(__('The payment request was not sent: UPayments requires every request to be signed and no Secret Key (HMAC) is saved for this mode. Enter it in the gateway settings. The customer was asked to try again.', 'supcheckout'));
+            return;
+        }
         $http_status = is_array($transport) && isset($transport['http_status']) ? (int) $transport['http_status'] : 0;
         // transport_ok means 2xx only; a 4xx/5xx still carries the provider's status
         // and body, so the provider was reached whenever cURL succeeded.
@@ -108,6 +113,10 @@ class CheckoutOrchestrator {
             return;
         }
         $detail = ProviderErrorSummary::detail(isset($transport['body']) ? $transport['body'] : '');
+        if (is_array($transport) && !empty($transport['signature_rejected'])) {
+            $detail = ($detail !== '' ? $detail . ' ' : '')
+                . __('(signature rejected: check the Secret Key (HMAC) and the server clock)', 'supcheckout');
+        }
         $order->add_order_note(sprintf(
             /* translators: 1: HTTP status code, 2: sanitized provider reason. */
             __('UPayments rejected the payment request (HTTP %1$d): %2$s', 'supcheckout'),

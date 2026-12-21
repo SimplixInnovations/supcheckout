@@ -48,6 +48,7 @@ q6_assert(!q6_contains($phpstan, 'ignoreErrors'), 'Q6 introduces no ignored anal
 foreach (array(
     "'enabled' => array(",
     "'api_key' => array(",
+    "'hmac_signature_key' => array(",
     "'enable_save_card' => array(",
     "'enable_multimerchant' => array(",
     "'multimerchant_accounts' => array(",
@@ -55,7 +56,8 @@ foreach (array(
 ) as $field_marker) {
     q6_assert(q6_contains($settings, $field_marker), "gateway schema marker remains: {$field_marker}");
 }
-q6_assert(substr_count($settings, "'type' =>") === 21, 'gateway settings retain exactly 21 ordered fields');
+// 21 inherited fields plus the write-only Secret Key (HMAC) (UPayments request signing).
+q6_assert(substr_count($settings, "'type' =>") === 22, 'gateway settings retain exactly 22 ordered fields');
 q6_assert(q6_contains($settings, "\$settings['enable_save_card'] = 'yes';"), 'subscriptions still force saved-card support');
 q6_assert(
     q6_contains($settings, "!is_string(\$api_key) || trim(\$api_key) === ''"),

@@ -73,9 +73,22 @@ Live source base characterized:
 
 ## Frozen provider/lifecycle contract
 
+### Request signing (HMAC)
+
+UPayments requires every API request to be signed ([HMAC Authentication](https://developers.upayments.com/reference/hmac-authentication)): production rejects unsigned requests from 2026-12-31 (Kuwait time) and rejects invalid signatures already. Every SUPCheckout egress (Charge, check-payment-button-status, retrieve-customer-cards, create-customer-unique-token, get-payment-status, auto-deduct) is signed by one signer, `Provider\RequestSigner`:
+
+- headers `Authorization: Bearer <API key>`, `X-Timestamp` (Unix seconds) and `X-Signature` = Base64(raw HMAC-SHA256(timestamp + UPPER(method) + path + body, Secret Key));
+- the path is everything after `/api/v1/` in the exact request URL; a URL without `/api/v1/` is never sent;
+- the body is serialized once and the signed string is the exact string sent; GET signs an empty body;
+- the Secret Key (HMAC) is the write-only gateway setting `hmac_signature_key` (never rendered, returned by REST, logged, exported or reported); test mode with a documented public sandbox API key and no saved secret uses the documented public sandbox secret;
+- no secret resolves → no request is sent: Charge fails with a generic checkout error and an order note, status verification returns `signing_secret_missing` (unauthenticated, no rate slot taken, not retried), auto-deduct is released before dispatch, and the admin sees a notice;
+- `401 INVALID_SIGNATURE` → `signature_rejected`: never retried (Charge, create-token, auto-deduct), status follows the existing non-retryable 401 path, no order is marked paid or failed from it, and an admin notice asks to check the Secret Key and the server clock (signatures are valid for 60 seconds).
+
+Signing changes authentication only. Payment authority is unchanged: an authenticated, bound Get Payment Status response remains the only financial truth.
+
 ### Charge
 
-- POST `/api/v1/charge` with Bearer authentication.
+- POST `/api/v1/charge` with Bearer authentication and HMAC request signing.
 - `notificationUrl` is mandatory.
 - Charge success requires HTTP `201`, boolean `status === true`, structurally valid response data and a valid external redirect URL under the existing H12 contract.
 - Successful Charge initialization is **not** proof that funds were captured.
@@ -98,7 +111,7 @@ The new lifecycle controller:
 
 Financial truth is established only through this chain:
 
-1. Bearer-authenticated Get Payment Status response;
+1. Bearer-authenticated, HMAC-signed Get Payment Status response;
 2. exact HTTPS UPayments status-host/path allowlist;
 3. HTTP `201` and strict top-level success/schema validation;
 4. strict transaction binding to the WooCommerce order;

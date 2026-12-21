@@ -44,6 +44,14 @@ return array(
         'default' => '',
         'desc_tip' => true,
     ),
+    // Deliberate addition (UPayments request signing, HMAC): the write-only Secret Key.
+    'hmac_signature_key' => array(
+        'title' => 'Secret Key (HMAC)',
+        'type' => 'password',
+        'description' => 'Copy it from the UPayments dashboard → Payment Gateway Details → Merchant API Detail. UPayments rejects requests that are not signed with it.',
+        'default' => '',
+        'desc_tip' => true,
+    ),
     'debug' => array(
         'title' => 'Debug logging',
         'type' => 'checkbox',

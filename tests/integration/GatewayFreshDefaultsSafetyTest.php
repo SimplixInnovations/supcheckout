@@ -133,9 +133,12 @@ supcheckout_cert_assert(strpos($admin_save_messages, 'Save Card must be enabled 
 // Hardening T6 (A2-01): the stored API key is write-only. The settings screen renders the
 // field empty, the WooCommerce REST read is masked, and a blank submission keeps the key.
 $write_only_secret = 'A2-01-SENTINEL-KEY-' . wp_generate_password(12, false);
+// UPayments request signing: the Secret Key (HMAC) gets the same write-only treatment.
+$write_only_hmac = 'HMAC-SENTINEL-SECRET-' . wp_generate_password(12, false);
 supcheckout_cert_store_option_raw($option_name, array(
     'enabled'              => 'yes',
     'api_key'              => $write_only_secret,
+    'hmac_signature_key'   => $write_only_hmac,
     'use_new_design'       => 'yes',
     'enable_save_card'     => 'yes',
     'enable_subscriptions' => 'no',
@@ -149,10 +152,13 @@ supcheckout_cert_assert(strpos($write_only_html, 'name="woocommerce_upayments_ap
 supcheckout_cert_assert(strpos($write_only_html, $write_only_secret) === false, 'Settings screen never renders the stored API key');
 supcheckout_cert_assert(strpos($write_only_html, 'A key is saved. For security it is never shown.') !== false, 'Settings screen says a key is saved');
 supcheckout_cert_assert($write_only_gateway->get_option('api_key') === $write_only_secret, 'Rendering the settings screen leaves the loaded API key in place');
+supcheckout_cert_assert(strpos($write_only_html, 'name="woocommerce_upayments_hmac_signature_key"') !== false, 'Settings screen renders the Secret Key (HMAC) field');
+supcheckout_cert_assert(strpos($write_only_html, $write_only_hmac) === false, 'Settings screen never renders the stored Secret Key (HMAC)');
+supcheckout_cert_assert($write_only_gateway->get_option('hmac_signature_key') === $write_only_hmac, 'Rendering the settings screen leaves the loaded Secret Key (HMAC) in place');
 
 $write_only_response = apply_filters(
     'woocommerce_rest_prepare_payment_gateway',
-    new \WP_REST_Response(array('id' => 'upayments', 'settings' => array('api_key' => array('id' => 'api_key', 'value' => $write_only_secret)))),
+    new \WP_REST_Response(array('id' => 'upayments', 'settings' => array('api_key' => array('id' => 'api_key', 'value' => $write_only_secret), 'hmac_signature_key' => array('id' => 'hmac_signature_key', 'value' => $write_only_hmac)))),
     $write_only_gateway,
     new \WP_REST_Request('GET', '/wc/v3/payment_gateways/upayments')
 );
@@ -160,10 +166,15 @@ supcheckout_cert_assert(
     $write_only_response instanceof \WP_REST_Response && strpos((string) wp_json_encode($write_only_response->get_data()), $write_only_secret) === false,
     'WooCommerce REST read of the gateway never returns the stored API key'
 );
+supcheckout_cert_assert(
+    $write_only_response instanceof \WP_REST_Response && strpos((string) wp_json_encode($write_only_response->get_data()), $write_only_hmac) === false,
+    'WooCommerce REST read of the gateway never returns the stored Secret Key (HMAC)'
+);
 
 $write_only_gateway->set_post_data(array(
     'woocommerce_upayments_enabled'        => '1',
     'woocommerce_upayments_api_key'        => '',
+    'woocommerce_upayments_hmac_signature_key' => '',
     'woocommerce_upayments_use_new_design' => '1',
     'woocommerce_upayments_enable_save_card' => '1',
 ));
@@ -172,6 +183,7 @@ wp_cache_delete($option_name, 'options');
 $write_only_saved = get_option($option_name);
 supcheckout_cert_assert(is_array($write_only_saved) && isset($write_only_saved['title']), 'Saving the settings with the API key field empty is not refused while a key is stored (the full field set is written)');
 supcheckout_cert_assert(is_array($write_only_saved) && isset($write_only_saved['api_key']) && $write_only_saved['api_key'] === $write_only_secret, 'Saving the settings with the API key field empty keeps the stored key');
+supcheckout_cert_assert(is_array($write_only_saved) && isset($write_only_saved['hmac_signature_key']) && $write_only_saved['hmac_signature_key'] === $write_only_hmac, 'Saving the settings with the Secret Key (HMAC) field empty keeps the stored secret');
 
 // Review round 1 #4: the same write-only contract through WooCommerce's real REST
 // controllers, as an administrator (rest_do_request(), no HTTP).
@@ -189,6 +201,7 @@ wp_set_current_user($rest_admin_id);
 supcheckout_cert_store_option_raw($option_name, array(
     'enabled'              => 'yes',
     'api_key'              => $write_only_secret,
+    'hmac_signature_key'   => $write_only_hmac,
     'use_new_design'       => 'yes',
     'enable_save_card'     => 'yes',
     'enable_subscriptions' => 'no',
@@ -218,6 +231,7 @@ foreach (array('/wc/v3/payment_gateways/upayments', '/wc/v2/payment_gateways/upa
         $rest_read->get_status() === 200 && $rest_value_of($rest_read_data) === '' && strpos((string) wp_json_encode($rest_read_data), $write_only_secret) === false,
         "REST GET {$rest_route} as an administrator returns the gateway with the API key blank or absent"
     );
+    supcheckout_cert_assert(strpos((string) wp_json_encode($rest_read_data), $write_only_hmac) === false, "REST GET {$rest_route} never returns the stored Secret Key (HMAC)");
 }
 $rest_collection = rest_do_request(new \WP_REST_Request('GET', '/wc/v3/payment_gateways'));
 $rest_collection_ours = null;
@@ -233,13 +247,17 @@ supcheckout_cert_assert(
 );
 
 $rest_blank = new \WP_REST_Request('PUT', '/wc/v3/payment_gateways/upayments');
-$rest_blank->set_body_params(array('settings' => array('api_key' => '')));
+$rest_blank->set_body_params(array('settings' => array('api_key' => '', 'hmac_signature_key' => '')));
 $rest_blank_response = rest_do_request($rest_blank);
 wp_cache_delete($option_name, 'options');
 $rest_after_blank = get_option($option_name);
 supcheckout_cert_assert(
     $rest_blank_response->get_status() === 200 && is_array($rest_after_blank) && isset($rest_after_blank['api_key']) && $rest_after_blank['api_key'] === $write_only_secret,
     'REST PUT with settings.api_key blank keeps the stored API key'
+);
+supcheckout_cert_assert(
+    is_array($rest_after_blank) && isset($rest_after_blank['hmac_signature_key']) && $rest_after_blank['hmac_signature_key'] === $write_only_hmac,
+    'REST PUT with settings.hmac_signature_key blank keeps the stored Secret Key (HMAC)'
 );
 
 $rest_new_key = 'A2-01-REPLACED-KEY-' . wp_generate_password(12, false);

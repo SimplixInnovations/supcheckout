@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Takeover;
 
 use Simplixi\SUPCheckout\Admin\GatewaySettings;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 
 defined('ABSPATH') || exit;
 
@@ -67,6 +68,7 @@ final class Preflight {
     public const SETTINGS_TARGET_FOREIGN = 'settings_target_foreign';
     public const ORDERS_TO_COPY = 'orders_to_copy';
     public const OFFICIAL_ONLY_USER_META = 'official_only_user_meta';
+    public const HMAC_SECRET_MISSING = 'hmac_secret_missing';
 
     public const BLOCKING = 'blocking';
     public const WARNING = 'warning';
@@ -139,6 +141,7 @@ final class Preflight {
             self::SETTINGS_TARGET_FOREIGN => self::BLOCKING,
             self::ORDERS_TO_COPY => self::FACT,
             self::OFFICIAL_ONLY_USER_META => self::FACT,
+            self::HMAC_SECRET_MISSING => self::BLOCKING,
         );
     }
 
@@ -205,17 +208,25 @@ final class Preflight {
     /**
      * The credential check on its own (also used by the 0c self-test and setup checks):
      * exactly one read-only availability probe through Environment, and none when the
-     * settings hold no key. Findings: credential_unverified when the key is not verified,
-     * then account_mode.
+     * settings hold no key or no Secret Key (HMAC) resolves (SigningSecret: none saved, in
+     * live mode or with any key but the documented public sandbox key). UPayments rejects
+     * unsigned requests and SUPCheckout sends none, while the official plugin treats the
+     * secret as optional, so a missing secret is hmac_secret_missing (BLOCKING) before the
+     * switch. Findings: hmac_secret_missing, credential_unverified when the key is not
+     * verified, then account_mode.
      *
      * @param Environment          $env      Environment.
      * @param array<string, mixed> $settings Gateway settings (the API key is read, never returned).
      * @return list<array{severity:string, code:string, message:string, data:array<string,mixed>}>
      */
     public static function credential_findings(Environment $env, array $settings) {
-        $availability = self::probe_credential($env, $settings);
         $findings = array();
-        $unverified = self::credential_unverified($settings, $availability);
+        $signable = SigningSecret::source_for_settings($settings) !== SigningSecret::MISSING;
+        if (!$signable) {
+            $findings[] = self::hmac_secret_missing($settings);
+        }
+        $availability = $signable ? self::probe_credential($env, $settings) : null;
+        $unverified = self::credential_unverified($settings, $availability, $signable);
         if ($unverified !== null) {
             $findings[] = $unverified;
         }
@@ -403,15 +414,33 @@ final class Preflight {
     }
 
     /**
+     * @param array<string, mixed> $settings Source settings.
+     * @return array{severity:string, code:string, message:string, data:array<string,mixed>}
+     */
+    private static function hmac_secret_missing(array $settings) {
+        return self::finding(self::BLOCKING, self::HMAC_SECRET_MISSING,
+            __('No Secret Key (HMAC) is saved. UPayments rejects requests that are not signed with it, so SUPCheckout sends none and checkout cannot work. Enter your Secret Key (HMAC) from the UPayments dashboard → Payment Gateway Details → Merchant API Detail in the gateway settings before switching.', 'supcheckout'),
+            array('test_mode' => isset($settings['test_mode']) && $settings['test_mode'] === 'yes'));
+    }
+
+    /**
      * @param array<string, mixed>      $settings     Source settings.
      * @param array<string, mixed>|null $availability Probe result.
+     * @param bool                      $signable     Whether a Secret Key (HMAC) resolves.
      * @return array{severity:string, code:string, message:string, data:array<string,mixed>}|null
      */
-    private static function credential_unverified(array $settings, $availability) {
+    private static function credential_unverified(array $settings, $availability, $signable = true) {
         if (self::is_verified($availability)) {
             return null;
         }
-        if ($availability === null) {
+        $has_key = isset($settings['api_key']) && is_string($settings['api_key']) && trim($settings['api_key']) !== '';
+        if ($availability === null && $has_key && !$signable) {
+            $reason = 'secret_missing';
+            $message = __('The saved API key was not checked: no Secret Key (HMAC) is saved, and every UPayments request must be signed with it.', 'supcheckout');
+        } elseif (is_array($availability) && isset($availability['signature_rejected']) && $availability['signature_rejected'] === true) {
+            $reason = 'signature_rejected';
+            $message = __('UPayments rejected the request signature: check the Secret Key (HMAC) and the server clock, then run the preflight again before switching.', 'supcheckout');
+        } elseif ($availability === null) {
             $reason = 'missing';
             $message = __('No UPayments API key is saved in the gateway settings. Save a valid key before switching.', 'supcheckout');
         } elseif (isset($availability['result']) && $availability['result'] === 'cooldown') {

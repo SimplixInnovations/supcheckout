@@ -251,6 +251,8 @@ namespace Simplixi\SUPCheckout\Payment {
 
     class FakeGateway {
         public $apiKey = 'test-api-key';
+        // UPayments request signing: the status GET is signed with this Secret Key (HMAC).
+        public $hmacSecret = 'test-hmac-secret';
         public $test_mode = true;
         public $force_complete = false;
         public $host = 'sandboxapi.upayments.com';
@@ -356,6 +358,10 @@ namespace {
     require_once __DIR__ . '/../../src/Payment/ProviderResult.php';
     require_once __DIR__ . '/../../src/Payment/StatusRateGate.php';
     require_once __DIR__ . '/../../src/Payment/OrderLock.php';
+    require_once __DIR__ . '/../../src/Provider/EndpointResolver.php';
+    require_once __DIR__ . '/../../src/Provider/RequestSigner.php';
+    require_once __DIR__ . '/../../src/Provider/SigningSecret.php';
+    require_once __DIR__ . '/../../src/Provider/SigningDiagnostics.php';
     require_once __DIR__ . '/../../src/Payment/StatusVerifier.php';
     require_once __DIR__ . '/../../src/Payment/PaymentLifecycle.php';
 

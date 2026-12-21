@@ -10,6 +10,9 @@ use Simplixi\SUPCheckout\Gateway\CheckoutAssets;
 use Simplixi\SUPCheckout\Gateway\OrderPresentation;
 use Simplixi\SUPCheckout\Provider\EndpointResolver;
 use Simplixi\SUPCheckout\Provider\PaymentMethodAvailability;
+use Simplixi\SUPCheckout\Provider\RequestSigner;
+use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Payment\CheckoutPayload;
 use Simplixi\SUPCheckout\Payment\CheckoutOrchestrator;
 use Simplixi\SUPCheckout\Payment\SavedCardDisplayCache;
@@ -30,6 +33,8 @@ class Gateway extends \WC_Payment_Gateway {
     public $domain = 'upayments';
     public $debug;
     public $apiKey;
+    /** @var mixed The saved Secret Key (HMAC); write-only, never rendered, logged or returned. */
+    public $hmacSecret;
     public $testMode;
     public $isOrderComplete;
     public $fromPluginEnabled;
@@ -59,6 +64,12 @@ class Gateway extends \WC_Payment_Gateway {
 
     /** @var int Nesting depth of read_for_display() calls in progress. */
     private $display_reads = 0;
+
+    /**
+     * @var bool Record a 401 INVALID_SIGNATURE for the admin notice. The read-only Preflight
+     *           probe (Takeover\Environment) turns it off, so it writes nothing.
+     */
+    protected $record_signature_rejection = true;
 
     /** Checkout payload compatibility delegates. */
     private static function field_present($source, $key) {
@@ -181,6 +192,7 @@ class Gateway extends \WC_Payment_Gateway {
         $this->description = $this->get_option("description");
         $this->debug = $this->get_option("debug");
         $this->apiKey = $this->get_option("api_key");
+        $this->hmacSecret = $this->get_option(SigningSecret::SETTING);
         // A1-11: a fresh install (no settings option) is hydrated from the field default, "no".
         // A stored option without the key keeps "yes", as the official 3.1.1 plugin read it
         // (the takeover copies settings verbatim). Held in memory only, so the settings screen
@@ -408,17 +420,24 @@ class Gateway extends \WC_Payment_Gateway {
      *     cross-host hops);
      *   - finite 15-second request timeout; inside read_for_display(), the
      *     saved-card listing route gets 5 seconds instead;
-     *   - Bearer Authorization applied for the entire call.
+     *   - Bearer Authorization applied for the entire call;
+     *   - UPayments request signing (HMAC): X-Timestamp and X-Signature over the
+     *     path after /api/v1/ and the exact body string sent (RequestSigner). A
+     *     request that cannot be signed (no Secret Key (HMAC) resolves, see
+     *     SigningSecret) is never sent: the outcome carries `signing_error` and no
+     *     HTTP request is made. A 401 INVALID_SIGNATURE answer is flagged with
+     *     `signature_rejected` and recorded for the admin; it is never retried here.
      *
      * SECURITY: This helper does NOT log raw request bodies, raw response
-     * bodies, raw transport-error text, the Authorization header, or any token.
+     * bodies, raw transport-error text, the Authorization header, the signing
+     * headers, the Secret Key (HMAC) or any token.
      * Callers classify the structured outcome and remain responsible for
      * redacting provider messages before showing them to customers.
      *
      * @param string      $route   API route relative to the API base.
      * @param string      $method  Uppercase HTTP method: 'GET' or 'POST'.
      * @param string|null $body    JSON-encoded request body, or null for GET.
-     * @return array{transport_ok: bool, body: string|null, http_status: int, curl_errno: int}
+     * @return array{transport_ok: bool, body: string|null, http_status: int, curl_errno: int, signing_error?: string, signature_rejected?: bool}
      */
     protected function execute_upayments_request($route, $method, $body = null)
     {
@@ -434,6 +453,17 @@ class Gateway extends \WC_Payment_Gateway {
             return $outcome;
         }
 
+        // The body is serialized once by the caller; exactly these bytes are signed and sent.
+        $request_body = $method === 'POST' ? (string) $body : '';
+        $url = $this->getAPIUrl($route);
+        $secret = SigningSecret::resolve_for_url($this->hmacSecret, $this->apiKey, $url);
+        $signature = $secret === null ? null : RequestSigner::headers($url, $method, $request_body, $secret);
+        if ($signature === null) {
+            SigningDiagnostics::refused();
+            $outcome['signing_error'] = $secret === null ? 'secret_missing' : 'unsignable_request';
+            return $outcome;
+        }
+
         $is_display_read = $this->display_reads > 0 && in_array($route, self::DISPLAY_ROUTES, true);
         $request_args = array(
             'method'      => $method,
@@ -442,18 +472,18 @@ class Gateway extends \WC_Payment_Gateway {
             'redirection'         => 0,
             'sslverify'   => true,
             'user-agent'  => $this->getUserAgent(),
-            'headers'     => array(
+            'headers'     => array_merge(array(
                 'Accept'        => 'application/json',
                 'Content-Type'  => 'application/json',
                 'Authorization' => 'Bearer ' . $this->apiKey,
-            ),
+            ), $signature),
         );
 
         if ($method === 'POST') {
-            $request_args['body'] = (string) $body;
+            $request_args['body'] = $request_body;
         }
 
-        $response = wp_remote_request($this->getAPIUrl($route), $request_args);
+        $response = wp_remote_request($url, $request_args);
         if (is_wp_error($response)) {
             // Keep the historical field for internal compatibility. A
             // nonzero value means transport failure; raw error text is
@@ -464,6 +494,9 @@ class Gateway extends \WC_Payment_Gateway {
 
         $status = (int) wp_remote_retrieve_response_code($response);
         $response_body = wp_remote_retrieve_body($response);
+        if (SigningDiagnostics::observe($status, $response_body, SigningDiagnostics::response_date($response), null, $this->record_signature_rejection)) {
+            $outcome['signature_rejected'] = true;
+        }
 
         // WordPress truncates at limit_response_size. A body that reaches
         // the cap is therefore ambiguous and must never be treated as a
@@ -731,17 +764,17 @@ class Gateway extends \WC_Payment_Gateway {
     }
 
     /**
-     * The settings screen never renders the stored API key (A2-01): the `api_key` field is
-     * drawn by WooCommerce's own password renderer with the loaded value blanked for that
-     * one call, then the loaded settings are restored. Every other password field renders
-     * as WooCommerce renders it.
+     * The settings screen never renders the stored API key or Secret Key (HMAC) (A2-01):
+     * each GatewaySettings::WRITE_ONLY_FIELDS field is drawn by WooCommerce's own password
+     * renderer with the loaded value blanked for that one call, then the loaded settings
+     * are restored. Every other password field renders as WooCommerce renders it.
      *
      * @param string $key  Field key.
      * @param array  $data Field data.
      * @return string
      */
     public function generate_password_html($key, $data) {
-        if ($key !== 'api_key') {
+        if (!in_array($key, GatewaySettings::WRITE_ONLY_FIELDS, true)) {
             return parent::generate_password_html($key, $data);
         }
         if (empty($this->settings)) {
@@ -751,9 +784,9 @@ class Gateway extends \WC_Payment_Gateway {
         $data = GatewaySettings::api_key_field(
             (array) $data,
             $this->get_field_key($key),
-            GatewaySettings::has_api_key(isset($loaded['api_key']) ? $loaded['api_key'] : null)
+            GatewaySettings::has_api_key(isset($loaded[$key]) ? $loaded[$key] : null)
         );
-        $this->settings['api_key'] = '';
+        $this->settings[$key] = '';
         try {
             return parent::generate_password_html($key, $data);
         } finally {
@@ -767,11 +800,11 @@ class Gateway extends \WC_Payment_Gateway {
     public function process_admin_options()
     {
         $this->init_settings();
-        // The API key field is write-only (A2-01): a blank submission keeps the stored key.
-        $prepared = GatewaySettings::prepare_post_data(
-            GatewaySettings::keep_saved_api_key($this->get_post_data(), $this->id, $this->get_option('api_key')),
-            $this->id
-        );
+        // The API key and Secret Key (HMAC) fields are write-only (A2-01): a blank
+        // submission keeps the stored value.
+        $post_data = GatewaySettings::keep_saved_api_key($this->get_post_data(), $this->id, $this->get_option('api_key'));
+        $post_data = GatewaySettings::keep_saved_api_key($post_data, $this->id, $this->get_option(SigningSecret::SETTING), SigningSecret::SETTING);
+        $prepared = GatewaySettings::prepare_post_data($post_data, $this->id);
         if ($prepared['api_key_missing'] || $prepared['multimerchant_missing']) {
             \WC_Admin_Settings::add_error($prepared['api_key_missing']
                 ? __('Please enter UPayments API Key', 'supcheckout')
@@ -784,6 +817,8 @@ class Gateway extends \WC_Payment_Gateway {
             $this->settings[$key] = $this->get_field_value($key, $field, $post_data);
         }
         delete_option("upayments_maat");
+        // The merchant has acted on a signature refusal notice (UPayments request signing).
+        SigningDiagnostics::clear_rejection();
         // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce Settings API defines this dynamic core hook name.
         return update_option($this->get_option_key(), apply_filters("woocommerce_settings_api_sanitized_fields_" . $this->id, $this->settings));
     }

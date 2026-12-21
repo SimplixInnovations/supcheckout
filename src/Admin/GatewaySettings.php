@@ -35,6 +35,13 @@ final class GatewaySettings {
     );
 
     /**
+     * Settings whose stored value is never shown or returned (A2-01): the UPayments API key
+     * and the Secret Key (HMAC) used to sign every request. Each is rendered empty, kept on
+     * a blank submission and blanked in the WooCommerce REST read.
+     */
+    public const WRITE_ONLY_FIELDS = array('api_key', 'hmac_signature_key');
+
+    /**
      * Return the canonical checkout currency allowlist for server/client parity.
      *
      * @return array<int, string>
@@ -110,6 +117,15 @@ final class GatewaySettings {
                 'title' => __('Api Key', 'supcheckout'),
                 'type' => 'password',
                 'description' => __('Copy/paste values from UPayments dashboard', 'supcheckout'),
+                'default' => '',
+                'desc_tip' => true,
+            ),
+            // UPayments request signing: every provider request carries an HMAC-SHA256
+            // signature made with this secret. Write-only, exactly like api_key.
+            'hmac_signature_key' => array(
+                'title' => __('Secret Key (HMAC)', 'supcheckout'),
+                'type' => 'password',
+                'description' => __('Copy it from the UPayments dashboard → Payment Gateway Details → Merchant API Detail. UPayments rejects requests that are not signed with it.', 'supcheckout'),
                 'default' => '',
                 'desc_tip' => true,
             ),
@@ -304,13 +320,16 @@ final class GatewaySettings {
      * The supported actions on a stored key are "replace the key" (submit a new one) or
      * "disable the gateway". There is no control to clear a stored key yet.
      *
+     * The same applies to every WRITE_ONLY_FIELDS setting, named by $setting.
+     *
      * @param array  $post_data  WooCommerce gateway post data.
      * @param string $gateway_id The current gateway id.
      * @param mixed  $stored     The stored key.
+     * @param string $setting    The write-only setting: api_key or hmac_signature_key.
      * @return array
      */
-    public static function keep_saved_api_key(array $post_data, $gateway_id, $stored) {
-        $field = 'woocommerce_' . $gateway_id . '_api_key';
+    public static function keep_saved_api_key(array $post_data, $gateway_id, $stored, $setting = 'api_key') {
+        $field = 'woocommerce_' . $gateway_id . '_' . $setting;
         $submitted = array_key_exists($field, $post_data) ? $post_data[$field] : null;
         if (self::has_api_key($submitted) || !self::has_api_key($stored) || ($submitted !== null && !is_string($submitted))) {
             return $post_data;
@@ -321,7 +340,7 @@ final class GatewaySettings {
 
     /**
      * `woocommerce_rest_prepare_payment_gateway`: the WooCommerce REST read of this gateway
-     * never returns the stored key (A2-01).
+     * never returns the stored key or the Secret Key (HMAC) (A2-01).
      *
      * @param mixed $response The REST response.
      * @param mixed $gateway  The gateway being read.
@@ -334,30 +353,42 @@ final class GatewaySettings {
             return $response;
         }
         $data = $response->get_data();
-        if (is_array($data) && isset($data['settings']['api_key']) && is_array($data['settings']['api_key'])) {
-            $data['settings']['api_key']['value'] = '';
+        $masked = false;
+        foreach (self::WRITE_ONLY_FIELDS as $setting) {
+            if (is_array($data) && isset($data['settings'][$setting]) && is_array($data['settings'][$setting])) {
+                $data['settings'][$setting]['value'] = '';
+                $masked = true;
+            }
+        }
+        if ($masked) {
             $response->set_data($data);
         }
         return $response;
     }
 
     /**
-     * `woocommerce_gateway_{id}_settings_values` (the WooCommerce REST write): a key sent
-     * back blank, as the masked read returns it, keeps the stored key.
+     * `woocommerce_gateway_{id}_settings_values` (the WooCommerce REST write): a key or
+     * Secret Key (HMAC) sent back blank, as the masked read returns it, keeps the stored one.
      *
      * @param mixed $settings Settings about to be stored.
      * @param mixed $gateway  The gateway.
      * @return mixed
      */
     public static function keep_saved_api_key_on_rest_save($settings, $gateway) {
-        if (!is_array($settings) || self::has_api_key(isset($settings['api_key']) ? $settings['api_key'] : null)
-            || !is_object($gateway) || !method_exists($gateway, 'get_option_key')
-        ) {
+        if (!is_array($settings) || !is_object($gateway) || !method_exists($gateway, 'get_option_key')) {
             return $settings;
         }
-        $stored = get_option($gateway->get_option_key(), array());
-        if (is_array($stored) && isset($stored['api_key']) && self::has_api_key($stored['api_key'])) {
-            $settings['api_key'] = $stored['api_key'];
+        $stored = null;
+        foreach (self::WRITE_ONLY_FIELDS as $setting) {
+            if (self::has_api_key(isset($settings[$setting]) ? $settings[$setting] : null)) {
+                continue;
+            }
+            if ($stored === null) {
+                $stored = get_option($gateway->get_option_key(), array());
+            }
+            if (is_array($stored) && isset($stored[$setting]) && self::has_api_key($stored[$setting])) {
+                $settings[$setting] = $stored[$setting];
+            }
         }
         return $settings;
     }

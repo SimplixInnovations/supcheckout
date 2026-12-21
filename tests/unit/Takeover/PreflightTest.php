@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Tests\Takeover;
 
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Journal;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -55,7 +56,61 @@ final class PreflightTest extends TestCase {
             'orders_to_copy' => 'fact',
             // Official 3.2 customer-token user meta: added, every earlier code is unchanged.
             'official_only_user_meta' => 'fact',
+            // UPayments request signing: added, every earlier code is unchanged.
+            'hmac_secret_missing' => 'blocking',
         ), Preflight::codes());
+    }
+
+    /**
+     * UPayments rejects unsigned requests, and the official plugin treats the Secret Key
+     * (HMAC) as optional: a store switching without one blocks before the switch, and the
+     * key is not probed, because SUPCheckout would send nothing it could sign.
+     */
+    public function test_a_missing_secret_blocks_in_live_mode_and_skips_the_probe(): void {
+        $report = Preflight::run_with(PreflightFixtures::env(array(
+            'option_values' => array('woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'test_mode' => 'no')),
+            'availability' => static function (array $settings) {
+                throw new \LogicException('no provider call without a Secret Key (HMAC)');
+            },
+        )));
+
+        $missing = PreflightFixtures::find($report['blocking'], 'hmac_secret_missing');
+        self::assertNotNull($missing);
+        self::assertSame(array('test_mode' => false), $missing['data']);
+        self::assertStringContainsString('Enter your Secret Key (HMAC) from the UPayments dashboard', $missing['message']);
+        self::assertStringContainsString('Merchant API Detail', $missing['message']);
+        $credential = PreflightFixtures::find($report['blocking'], 'credential_unverified');
+        self::assertSame('secret_missing', $credential['data']['reason']);
+        self::assertStringNotContainsString('test-api-key-123', (string) json_encode($report));
+    }
+
+    public function test_a_saved_secret_or_the_public_sandbox_default_does_not_block(): void {
+        $saved = Preflight::run_with(PreflightFixtures::env(array(
+            'option_values' => array('woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'k', 'hmac_signature_key' => 'merchant-secret-xyz', 'test_mode' => 'no')),
+        )));
+        self::assertNull(PreflightFixtures::find($saved['blocking'], 'hmac_secret_missing'));
+        self::assertSame(array(), $saved['blocking']);
+        self::assertStringNotContainsString('merchant-secret-xyz', (string) json_encode($saved), 'the secret is never reported');
+
+        $sandbox = Preflight::run_with(PreflightFixtures::env(array(
+            'option_values' => array('woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], 'test_mode' => 'yes')),
+        )));
+        self::assertSame(array(), $sandbox['blocking'], 'the documented public sandbox key signs with the public sandbox secret');
+
+        $own_sandbox_key = Preflight::run_with(PreflightFixtures::env(array(
+            'option_values' => array('woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'merchant-sandbox-key', 'test_mode' => 'yes')),
+        )));
+        self::assertSame(array('test_mode' => true), PreflightFixtures::find($own_sandbox_key['blocking'], 'hmac_secret_missing')['data']);
+    }
+
+    public function test_a_signature_refusal_is_reported_as_a_signature_problem(): void {
+        $report = Preflight::run_with(PreflightFixtures::env(array('availability' => static function () {
+            return array('result' => 'failure', 'http_status' => 401, 'provider_unavailable' => false, 'signature_rejected' => true);
+        })));
+
+        $credential = PreflightFixtures::find($report['blocking'], 'credential_unverified');
+        self::assertSame('signature_rejected', $credential['data']['reason']);
+        self::assertStringContainsString('check the Secret Key (HMAC) and the server clock', $credential['message']);
     }
 
     public function test_a_healthy_store_reports_only_the_descriptive_facts(): void {
@@ -501,7 +556,7 @@ final class PreflightTest extends TestCase {
         $report = Preflight::run_with(PreflightFixtures::env(array(
             'option_values' => array(
                 'woocommerce_upayments_settings' => array(),
-                'woocommerce_your_gateway_id_settings' => array('api_key' => $placeholder_key, 'test_mode' => 'no'),
+                'woocommerce_your_gateway_id_settings' => array('api_key' => $placeholder_key, 'hmac_signature_key' => 'placeholder-hmac', 'test_mode' => 'no'),
             ),
             'availability' => static function (array $settings) use (&$seen) {
                 $seen[] = $settings;
@@ -540,10 +595,10 @@ final class PreflightTest extends TestCase {
      */
     public function test_a5_04_a_kept_foreign_settings_target_blocks_preflight_with_a_hint(): void {
         // Cycle 1 copied A; the merchant edited the copy to B after cutover; the legacy source is C.
-        $copied = array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'title' => 'A');
+        $copied = array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'hmac_signature_key' => 'test-hmac-secret-123', 'title' => 'A');
         Journal::record('option', Keys::SETTINGS_OPTION, null, $copied, 'option:woocommerce_upayments_settings');
-        $kept = array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'title' => 'B');
-        $source = array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'title' => 'C');
+        $kept = array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'hmac_signature_key' => 'test-hmac-secret-123', 'title' => 'B');
+        $source = array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'hmac_signature_key' => 'test-hmac-secret-123', 'title' => 'C');
         $options_before = $GLOBALS['supcheckout_test_options'];
 
         $report = Preflight::run_with(PreflightFixtures::env(array('option_values' => array(
@@ -585,7 +640,7 @@ final class PreflightTest extends TestCase {
         Journal::flush_cache();
 
         $report = Preflight::run_with(PreflightFixtures::env(array('option_values' => array(
-            'woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'title' => 'C'),
+            'woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'hmac_signature_key' => 'test-hmac-secret-123', 'title' => 'C'),
             Keys::SETTINGS_OPTION => array('enabled' => 'yes', 'title' => 'B'),
         ))));
 
@@ -615,7 +670,7 @@ final class PreflightTest extends TestCase {
         }
         // After cutover the merchant edits the SUPCheckout settings: expected, not foreign.
         $report = Preflight::run_with(PreflightFixtures::env(array('option_values' => array(
-            'woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'title' => 'C'),
+            'woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'hmac_signature_key' => 'test-hmac-secret-123', 'title' => 'C'),
             Keys::SETTINGS_OPTION => array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'title' => 'Edited'),
         ))));
 
@@ -944,7 +999,7 @@ final class PreflightTest extends TestCase {
                 return 'https://shop.example/wc-api/' . $request . '/';
             }
         };
-        $GLOBALS['supcheckout_test_options']['woocommerce_upayments_settings'] = array('api_key' => 'test-api-key-123', 'test_mode' => 'yes');
+        $GLOBALS['supcheckout_test_options']['woocommerce_upayments_settings'] = array('api_key' => 'test-api-key-123', 'hmac_signature_key' => 'test-hmac-secret-123', 'test_mode' => 'yes');
         $GLOBALS['wpdb'] = PreflightFixtures::db();
         \supcheckout_test_reset_wp_http();
         // The listener's acknowledgement (LegacyCallbackListener::answer_probe()).
@@ -966,6 +1021,11 @@ final class PreflightTest extends TestCase {
         $provider = $GLOBALS['supcheckout_test_http_calls'][0]['args'];
         self::assertSame('GET', $provider['method'], 'the gateway transport, GET');
         self::assertSame('Bearer test-api-key-123', $provider['headers']['Authorization']);
+        // The probe is signed with the saved Secret Key (HMAC), like every UPayments request.
+        self::assertSame(
+            base64_encode(hash_hmac('sha256', $provider['headers']['X-Timestamp'] . 'GET' . 'check-payment-button-status', 'test-hmac-secret-123', true)),
+            $provider['headers']['X-Signature']
+        );
         self::assertSame('SandboxUpaymentsWoocommercePlugin/2.2.1', $provider['user-agent']);
         self::assertSame(0, $provider['redirection']);
         self::assertSame(0, $GLOBALS['supcheckout_test_http_calls'][1]['args']['redirection']);

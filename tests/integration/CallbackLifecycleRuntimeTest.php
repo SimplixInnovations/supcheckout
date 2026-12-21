@@ -36,6 +36,12 @@ function supcheckout_r5_process($order, $result) {
     $GLOBALS['supcheckout_r5_currency'] = (string) $order->get_currency();
 
     add_filter('pre_http_request', function ($preempt, $args, $url) {
+        // UPayments request signing: record the status GET's signature headers.
+        $GLOBALS['supcheckout_r5_signed'][] = array(
+            'timestamp' => isset($args['headers']['X-Timestamp']) ? (string) $args['headers']['X-Timestamp'] : '',
+            'signature' => isset($args['headers']['X-Signature']) ? (string) $args['headers']['X-Signature'] : '',
+            'path' => (string) preg_replace('#^https://[^/]+/api/v1/#', '', (string) $url),
+        );
         $tx = array(
             'result' => $GLOBALS['supcheckout_r5_result'],
             'track_id' => 'track-r5',
@@ -68,6 +74,8 @@ function supcheckout_r5_process($order, $result) {
     if (!$gateway instanceof \Simplixi\SUPCheckout\Gateway\Gateway) {
         $gateway = new \Simplixi\SUPCheckout\Gateway\Gateway();
     }
+    // Every status GET is signed; a synthetic certification Secret Key (HMAC).
+    $gateway->hmacSecret = 'r5-certification-hmac-secret';
 
     $m = new ReflectionMethod(PaymentLifecycle::class, 'process_order_status');
     return $m->invoke(null, $gateway, $order, 'track-r5', 'webhook');
@@ -97,6 +105,14 @@ $outcome = supcheckout_r5_process($order, 'CAPTURED');
 supcheckout_cert_note('captured outcome=' . json_encode($outcome));
 supcheckout_cert_assert(is_array($outcome) && ($outcome['state'] ?? '') === 'captured', 'CAPTURED outcome.state=captured');
 supcheckout_cert_assert(is_array($outcome) && ($outcome['reason'] ?? '') === 'captured', 'CAPTURED outcome.reason=captured');
+$signed = isset($GLOBALS['supcheckout_r5_signed'][0]) ? $GLOBALS['supcheckout_r5_signed'][0] : array('timestamp' => '', 'signature' => '', 'path' => '');
+supcheckout_cert_assert(
+    $signed['timestamp'] !== '' && hash_equals(
+        base64_encode(hash_hmac('sha256', $signed['timestamp'] . 'GET' . $signed['path'], 'r5-certification-hmac-secret', true)),
+        $signed['signature']
+    ),
+    'the status GET is HMAC signed over GET, its path and an empty body'
+);
 
 $fresh = wc_get_order($order_id);
 supcheckout_cert_assert($fresh instanceof WC_Order, 'CAPTURED order reloads');

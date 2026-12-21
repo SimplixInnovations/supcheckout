@@ -199,6 +199,8 @@ function t3_gateway() {
     $gateway = $r->newInstanceWithoutConstructor();
     $gateway->id = 'upayments';
     $gateway->apiKey = 'public-test-key';
+    // UPayments request signing: the status GET is signed, so the fixture has a secret.
+    $gateway->hmacSecret = 'public-test-hmac-secret';
     $gateway->debug = 'no';
     $gateway->testMode = 'yes';
     $gateway->isOrderComplete = 'no';

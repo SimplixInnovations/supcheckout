@@ -292,19 +292,29 @@ function supcheckout_takeover_rest_api_key() {
     return $key;
 }
 
+/** @return string The stored Secret Key (HMAC) (the certification secret TakeoverCliTest seeded). */
+function supcheckout_takeover_rest_hmac_secret() {
+    $settings = maybe_unserialize((string) supcheckout_takeover_rest_option_raw('woocommerce_upayments_settings'));
+    $secret = is_array($settings) && isset($settings['hmac_signature_key']) ? (string) $settings['hmac_signature_key'] : '';
+    supcheckout_cert_assert(strpos($secret, 'takeover-cli-certification-hmac-') === 0, 'the stored Secret Key (HMAC) is the certification secret');
+    return $secret;
+}
+
 /**
  * No response body of this process, no operation record and no stored check report holds
- * the stored API key.
+ * the stored API key or the stored Secret Key (HMAC).
  *
  * @param list<string> $extra More bodies (the real HTTP responses).
  * @return void
  */
 function supcheckout_takeover_rest_assert_no_secret(array $extra = array()) {
     $key = supcheckout_takeover_rest_api_key();
+    $hmac_secret = supcheckout_takeover_rest_hmac_secret();
     $bodies = array_merge($GLOBALS['supcheckout_takeover_rest_bodies'], $extra);
     supcheckout_cert_assert($bodies !== array(), 'responses were collected');
     foreach ($bodies as $index => $body) {
         supcheckout_cert_assert(strpos($body, $key) === false, 'response body #' . $index . ' never contains the API key');
+        supcheckout_cert_assert(strpos($body, $hmac_secret) === false, 'response body #' . $index . ' never contains the Secret Key (HMAC)');
     }
     $stored = array(Operation::OPTION);
     foreach (array(Operation::KIND_PREFLIGHT, Operation::KIND_SELF_TEST, Operation::KIND_SETUP_CHECKS) as $kind) {
@@ -313,6 +323,7 @@ function supcheckout_takeover_rest_assert_no_secret(array $extra = array()) {
     foreach ($stored as $name) {
         $raw = supcheckout_takeover_rest_option_raw($name);
         supcheckout_cert_assert($raw === null || strpos($raw, $key) === false, $name . ' never contains the API key');
+        supcheckout_cert_assert($raw === null || strpos($raw, $hmac_secret) === false, $name . ' never contains the Secret Key (HMAC)');
     }
     supcheckout_cert_note(count($bodies) . ' response bodies and ' . count($stored) . ' stored records hold no API key');
 }
@@ -614,6 +625,7 @@ if ($phase === 'rest_paused') {
         return $check['result'] . ($check['code'] === null ? '' : ' ' . $check['code']);
     }, $checks)));
     supcheckout_cert_assert(supcheckout_takeover_rest_result($checks, 'credential') === 'pass', 'self-test credential: pass (one read-only probe, answered by the mu-plugin)');
+    supcheckout_cert_assert(supcheckout_takeover_rest_result($checks, 'hmac_secret') === 'pass', 'self-test hmac_secret: pass (a Secret Key (HMAC) is saved)');
     supcheckout_cert_assert(supcheckout_takeover_rest_result($checks, 'event_journal') === 'deferred', 'self-test event_journal: deferred');
     supcheckout_cert_assert(supcheckout_takeover_rest_result($checks, 'gateway_registered') === 'pass', 'self-test gateway_registered: pass (checked in a fresh, fully booted process)');
     supcheckout_cert_assert($op['self_test']['ok'] === true && ($op['report']['warnings'] ?? null) === array(), 'the self-test passed, so the switch has no warning: ' . wp_json_encode($op['report']['warnings'] ?? null));

@@ -479,8 +479,9 @@ final class PaymentMethodAvailability {
      * - otherwise exactly one provider call, normalized like fetch(). It is not
      *   recorded in the gate, so a checkout refresh within the same minute may still
      *   call once more: the only cost of not writing. A failed call returns
-     *   array('result' => 'failure', 'http_status' => int, 'provider_unavailable' => bool)
-     *   so Preflight can tell an outage from a refusal; never the body or headers.
+     *   array('result' => 'failure', 'http_status' => int, 'provider_unavailable' => bool,
+     *   'signature_rejected' => bool) so Preflight can tell an outage from a refusal, and a
+     *   signature refusal from a key refusal; never the body or headers.
      *
      * @return array|null Normalized provider data (result 'success'), a failure or
      *                    cooldown result, or null when the credential is empty.
@@ -515,6 +516,9 @@ final class PaymentMethodAvailability {
             'result' => 'failure',
             'http_status' => is_array($transport) && isset($transport['http_status']) ? (int) $transport['http_status'] : 0,
             'provider_unavailable' => self::is_provider_unavailable($transport),
+            // A 401 INVALID_SIGNATURE (wrong Secret Key (HMAC) or server clock), as the
+            // gateway transport classified it.
+            'signature_rejected' => is_array($transport) && isset($transport['signature_rejected']) && $transport['signature_rejected'] === true,
         );
     }
 

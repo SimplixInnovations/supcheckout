@@ -183,6 +183,13 @@ sec_assert(strpos($status_verifier, 'strlen($body) >= 1048576') !== false, 'prov
 sec_assert(strpos($status_verifier, "'sslverify'   => true") !== false, 'provider status transport keeps TLS verification');
 sec_assert(strpos($status_verifier, "sandboxapi.upayments.com") !== false && strpos($status_verifier, "apiv2api.upayments.com") !== false, 'status verifier retains exact UPayments host allowlist');
 sec_assert(strpos($status_verifier, "'Authorization' => 'Bearer ' . \$gateway->apiKey") !== false, 'provider status authority remains server-side Bearer authenticated');
+// UPayments request signing (HMAC): every provider egress is signed, and none is sent unsigned.
+$gateway_transport = sec_source('src/Gateway/Gateway.php');
+$auto_deduct = sec_source('src/Subscription/Cron/Scheduler.php');
+sec_assert(strpos($status_verifier, 'RequestSigner::headers($url, \'GET\', \'\', $secret)') !== false, 'provider status requests are HMAC signed');
+sec_assert(strpos($gateway_transport, 'RequestSigner::headers($url, $method, $request_body, $secret)') !== false && strpos($gateway_transport, "\$request_args['body'] = \$request_body;") !== false, 'gateway provider requests are HMAC signed over exactly the body sent');
+sec_assert(strpos($auto_deduct, 'RequestSigner::headers($request_url, \'POST\', $params, $secret)') !== false && strpos($auto_deduct, '\'body\'        => $params,') !== false, 'auto-deduct requests are HMAC signed over exactly the body sent');
+sec_assert(substr_count($gateway_transport . $status_verifier . $auto_deduct, 'SigningDiagnostics::refused();') === 3, 'each provider egress refuses to send an unsignable request');
 sec_assert(strpos($migration_admin, "current_user_can(self::CAPABILITY)") !== false, 'migration admin retains capability authorization');
 sec_assert(strpos($migration_admin, "check_admin_referer(self::NONCE_ACTION, self::NONCE_FIELD)") !== false, 'migration admin retains action-and-field CSRF nonce verification');
 
@@ -246,7 +253,9 @@ foreach (array('upayments') as $rest_gateway_id) {
     sec_assert(strpos((string) json_encode($masked->get_data()), $api_secret) === false, "the WooCommerce REST read of gateway {$rest_gateway_id} never returns the stored API key");
 }
 $gateway_source_a2 = sec_source('src/Gateway/Gateway.php');
-sec_assert(strpos($gateway_source_a2, 'public function generate_password_html($key, $data)') !== false && strpos($gateway_source_a2, "\$this->settings['api_key'] = '';") !== false && strpos($gateway_source_a2, '$this->settings = $loaded;') !== false, 'the settings screen renders the API key field with the loaded key blanked, then restores the settings');
+sec_assert(strpos($gateway_source_a2, 'public function generate_password_html($key, $data)') !== false && strpos($gateway_source_a2, 'if (!in_array($key, GatewaySettings::WRITE_ONLY_FIELDS, true)) {') !== false && strpos($gateway_source_a2, "\$this->settings[\$key] = '';") !== false && strpos($gateway_source_a2, '$this->settings = $loaded;') !== false, 'the settings screen renders each write-only field (API key, Secret Key (HMAC)) with the loaded value blanked, then restores the settings');
+sec_assert(strpos(sec_source('src/Admin/GatewaySettings.php'), "public const WRITE_ONLY_FIELDS = array('api_key', 'hmac_signature_key');") !== false, 'the API key and the Secret Key (HMAC) are the write-only settings');
+sec_assert(strpos($gateway_source_a2, 'GatewaySettings::keep_saved_api_key($post_data, $this->id, $this->get_option(SigningSecret::SETTING), SigningSecret::SETTING)') !== false, 'the settings save keeps the stored Secret Key (HMAC) on a blank submission');
 sec_assert(strpos($gateway_source_a2, "add_filter('woocommerce_rest_prepare_payment_gateway', array(GatewaySettings::class, 'mask_rest_api_key'), 10, 2);") !== false, 'the WooCommerce REST read of the gateway is masked');
 sec_assert(strpos($gateway_source_a2, "'_settings_values', array(GatewaySettings::class, 'keep_saved_api_key_on_rest_save'), 10, 2);") !== false, 'a WooCommerce REST write that sends the key back blank keeps the stored key');
 sec_assert(strpos($gateway_source_a2, 'GatewaySettings::keep_saved_api_key($this->get_post_data(), $this->id, $this->get_option(\'api_key\'))') !== false, 'the settings save keeps the stored key on a blank submission');

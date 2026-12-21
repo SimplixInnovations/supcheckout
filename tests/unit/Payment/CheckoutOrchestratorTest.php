@@ -813,6 +813,81 @@ final class CheckoutOrchestratorTest extends TestCase {
         self::assertStringContainsString('could not be reached', $order->notes[0]);
     }
 
+    /**
+     * UPayments request signing: a Charge that cannot be signed (live mode, no Secret Key
+     * (HMAC)) is never sent by the transport. The shopper gets the generic notice; the
+     * merchant's note names the missing secret instead of a network failure.
+     */
+    public function test_an_unsigned_charge_is_never_sent_and_the_note_names_the_missing_secret(): void {
+        $gateway = new CheckoutOrchestratorGateway();
+        $order = new \WC_Order(42, 'KWD', '10.000', array(new \WC_Order_Item_Product(new \WC_Product('simple'))));
+        $GLOBALS['supcheckout_test_status_orders'][42] = $order;
+
+        $orchestrator = new CheckoutOrchestrator(
+            $gateway,
+            static function () { return ''; },
+            static function ($route, $method, $body) {
+                return $route === 'charge'
+                    ? array('transport_ok' => false, 'body' => null, 'http_status' => 0, 'curl_errno' => 0, 'signing_error' => 'secret_missing')
+                    : array();
+            },
+            supcheckout_test_callback_url_resolver()
+        );
+
+        $result = $orchestrator->process(42);
+
+        self::assertSame('failure', $result['result']);
+        self::assertSame(
+            array(array('Payment request could not be completed. Please try again.', 'error')),
+            $GLOBALS['supcheckout_test_subscription_presentation']['notices']
+        );
+        self::assertCount(1, $order->notes);
+        self::assertStringContainsString('was not sent', $order->notes[0]);
+        self::assertStringContainsString('Secret Key (HMAC)', $order->notes[0]);
+        self::assertStringNotContainsString('could not be reached', $order->notes[0]);
+        self::assertSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META), 'no attempt is recorded');
+    }
+
+    /** A 401 INVALID_SIGNATURE Charge is not retried and changes no order state. */
+    public function test_a_signature_rejected_charge_is_not_retried(): void {
+        $gateway = new CheckoutOrchestratorGateway();
+        $order = new \WC_Order(42, 'KWD', '10.000', array(new \WC_Order_Item_Product(new \WC_Product('simple'))));
+        $GLOBALS['supcheckout_test_status_orders'][42] = $order;
+        $charges = 0;
+
+        $orchestrator = new CheckoutOrchestrator(
+            $gateway,
+            static function () { return ''; },
+            static function ($route, $method, $body) use (&$charges) {
+                if ($route !== 'charge') {
+                    return array();
+                }
+                $charges++;
+                return array(
+                    'transport_ok' => false,
+                    'http_status' => 401,
+                    'curl_errno' => 0,
+                    'body' => '{"status":false,"message":"INVALID_SIGNATURE"}',
+                    'signature_rejected' => true,
+                );
+            },
+            supcheckout_test_callback_url_resolver()
+        );
+
+        $result = $orchestrator->process(42);
+
+        self::assertSame('failure', $result['result']);
+        self::assertSame(1, $charges, 'exactly one Charge request');
+        self::assertCount(1, $order->notes);
+        self::assertStringContainsString('HTTP 401', $order->notes[0]);
+        self::assertStringContainsString('check the Secret Key (HMAC) and the server clock', $order->notes[0]);
+        self::assertSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META), 'no attempt is recorded');
+        self::assertSame(
+            array(array('Payment request could not be completed. Please try again.', 'error')),
+            $GLOBALS['supcheckout_test_subscription_presentation']['notices']
+        );
+    }
+
     public function test_callback_urls_use_woocommerce_api_request_url_authority(): void {
         $gateway = new CheckoutOrchestratorGateway();
         $order = new \WC_Order(

@@ -1097,10 +1097,12 @@ arch2_assert(
             . 'TakeoverCli::register();'
             // Hardening T2 (A5-01): refuse reactivating the official plugin on a switched store.
             . 'ReactivationGuard::register(self::$main_file);'
+            // UPayments request signing: the missing-secret / rejected-signature store notice.
+            . 'add_action(admin_notices,array(SigningDiagnostics::class,render_notice));'
             // A3-08 (U8): the deactivation cleanup, named by ::class so it loads only on deactivation.
             . 'register_deactivation_hook(self::$main_file,array(Deactivation::class,deactivate));'
             . 'self::load_runtime(self::$main_file);',
-    'Plugin::boot is the idempotent composition root that first registers the bundled-translation fallback, then the gateway bindings and, in main-file order, every former main-file hook, then the takeover copy runner, the onboarding driver, the admin REST routes and CLI, then the official-reactivation guard, then the deactivation cleanup, then loads the former main-file runtime'
+    'Plugin::boot is the idempotent composition root that first registers the bundled-translation fallback, then the gateway bindings and, in main-file order, every former main-file hook, then the takeover copy runner, the onboarding driver, the admin REST routes and CLI, then the official-reactivation guard, then the request-signing notice, then the deactivation cleanup, then loads the former main-file runtime'
 );
 // The former main-file runtime block (constants, ordered loads, release constants) is pinned
 // exactly: before Task 5 the main-file byte ratchet guarded it, so a dropped or reordered
