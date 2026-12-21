@@ -697,7 +697,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         }
         self::assertStringNotContainsString('| GHSA-gfr2-rv44-r23c |', $release, 'markdown-it was adopted in #208');
         self::assertStringNotContainsString('| GHSA-vfj7-8cjw-p6xm |', $release, 'the braces allow-list entry was removed');        foreach (array(
-            'Playwright 1.64.1',
+            'Playwright 1.65.2',
             'WP 6.9.12 / WC 10.8.2',
             'WP 7.1.5 / WC 11.4.1',
             'React 18.3.1',
@@ -1036,7 +1036,22 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringNotContainsString('WordPress 7.1 / WooCommerce 11.1.0 / PHP 8.3', $release);
         self::assertStringContainsString('2027-03-04', $release);
         self::assertStringNotContainsString('expiring 2026-11-15', $release);
-        self::assertStringContainsString('`@wordpress/scripts` 37.0.0', $release);
+        self::assertStringContainsString('`@wordpress/scripts` 37.3.0', $release);
+        // The aged cross-spawn 7.1.2 and minimatch 11.0.10 fixes removed their entries; css-what is allow-listed.
+        $allowlist = json_decode(self::read_repository_file('tools/admin-ui/audit/audit-allowlist.json'), true);
+        self::assertIsArray($allowlist);
+        $allowlisted = array_column($allowlist, 'package', 'id');
+        foreach (array('GHSA-ghv9-86vm-4v8m', 'GHSA-m6qr-m48x-3xhh', 'GHSA-w3gc-668g-rf8f', 'GHSA-3924-r96c-gp9w') as $resolved) {
+            self::assertArrayNotHasKey($resolved, $allowlisted, $resolved . ' is resolved and must leave the allow-list');
+            self::assertStringNotContainsString('| ' . $resolved . ' |', $release, $resolved . ' must leave the current-entries table');
+        }
+        foreach (array('GHSA-4x64-245j-54h4', 'GHSA-2xp8-p559-r942', 'GHSA-9j36-46c5-8qff') as $css_what) {
+            self::assertSame('css-what', $allowlisted[$css_what] ?? null, $css_what . ' is allow-listed for css-what');
+            self::assertStringContainsString('| ' . $css_what . ' |', $release, $css_what . ' is in the current-entries table');
+        }
+        foreach ($allowlist as $entry) {
+            self::assertStringContainsString('| ' . $entry['id'] . ' |', $release, 'every allow-list entry has a current-entries row: ' . $entry['id']);
+        }
         self::assertStringContainsString('PHPStan 2.3.4', $release);
 
         $contract = self::read_repository_file('.ai-architect/architecture-contract.yaml');

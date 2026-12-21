@@ -1,26 +1,5 @@
 [
 	{
-		"id": "GHSA-ghv9-86vm-4v8m",
-		"package": "cross-spawn",
-		"severity": "critical",
-		"expires": "2027-01-15",
-		"reason": "Dev-only tooling (cross-spawn 7.0.6 via @wordpress/scripts, eslint, webpack-cli and jest), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 7.1.x releases were published 2026-11-28/29 and are younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
-	},
-	{
-		"id": "GHSA-m6qr-m48x-3xhh",
-		"package": "cross-spawn",
-		"severity": "high",
-		"expires": "2027-01-15",
-		"reason": "Dev-only tooling (cross-spawn 7.0.6 via @wordpress/scripts, eslint, webpack-cli and jest), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 7.1.x releases were published 2026-11-28/29 and are younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
-	},
-	{
-		"id": "GHSA-w3gc-668g-rf8f",
-		"package": "cross-spawn",
-		"severity": "high",
-		"expires": "2027-01-15",
-		"reason": "Dev-only tooling (cross-spawn 7.0.6 via @wordpress/scripts, eslint, webpack-cli and jest), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 7.1.x releases were published 2026-11-28/29 and are younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
-	},
-	{
 		"id": "GHSA-3g3m-2fjr-6pw4",
 		"package": "glob",
 		"severity": "moderate",
@@ -56,10 +35,24 @@
 		"reason": "Dev-only tooling (minimatch 10.2.6 via eslint 10, markdownlint-cli, test-exclude and glob 13; minimatch 9.0.9 via glob 10), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in minimatch 11.0.8+, outside the dependents' ^9/^10 ranges; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	},
 	{
-		"id": "GHSA-3924-r96c-gp9w",
-		"package": "minimatch",
-		"severity": "low",
-		"expires": "2027-01-15",
-		"reason": "Dev-only tooling (minimatch 11.0.9 via typescript-eslint and lighthouse > @sentry/node > glob 14), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fixed 11.0.10 was published 2026-11-30 and is younger than the 14-day release-age floor; owner decision 2026-10-24: allow-list until the fix ages, then upgrade and remove this entry."
+		"id": "GHSA-4x64-245j-54h4",
+		"package": "css-what",
+		"severity": "moderate",
+		"expires": "2027-03-21",
+		"reason": "Dev-only tooling (css-what 6.2.2 via svgo 3.3.5 and its css-select 5.2.2, both requiring css-what ^6.1.0, through the @wordpress/scripts toolchain), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in css-what 8.1.0, a major outside the dependents' ^6.1.0 range; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
+	},
+	{
+		"id": "GHSA-2xp8-p559-r942",
+		"package": "css-what",
+		"severity": "moderate",
+		"expires": "2027-03-21",
+		"reason": "Dev-only tooling (css-what 6.2.2 via svgo 3.3.5 and its css-select 5.2.2, both requiring css-what ^6.1.0, through the @wordpress/scripts toolchain), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in css-what 8.1.0, a major outside the dependents' ^6.1.0 range; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
+	},
+	{
+		"id": "GHSA-9j36-46c5-8qff",
+		"package": "css-what",
+		"severity": "moderate",
+		"expires": "2027-03-21",
+		"reason": "Dev-only tooling (css-what 6.2.2 via svgo 3.3.5 and its css-select 5.2.2, both requiring css-what ^6.1.0, through the @wordpress/scripts toolchain), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in css-what 8.1.0, a major outside the dependents' ^6.1.0 range; owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	}
 ]
