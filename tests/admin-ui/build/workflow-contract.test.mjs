@@ -2,7 +2,7 @@
  * Contract for the permanent Admin UI Certification workflow: the drift and
  * toolchain checks it must keep.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -229,4 +229,33 @@ test( 'test:visual runs exactly the four visual projects', () => {
 	expect( pkg.scripts[ 'test:visual' ] ).toBe(
 		'playwright test --config tests/admin-ui/playwright.config.ts --project=visual-light-ltr --project=visual-dark-ltr --project=visual-light-rtl --project=visual-dark-rtl'
 	);
+} );
+
+test( 'every job that installs Playwright browsers runs on ubuntu-24.04', () => {
+	// Playwright refuses Chromium on newer runner images (ubuntu-latest moved to
+	// 26.04), so a browser install must never follow ubuntu-latest.
+	const dir = join( ROOT, '.github/workflows' );
+	const installers = [];
+	for ( const file of readdirSync( dir ).filter( ( f ) =>
+		f.endsWith( '.yml' )
+	) ) {
+		const text = readFileSync( join( dir, file ), 'utf8' );
+		const body = text.slice( text.indexOf( '\njobs:\n' ) );
+		for ( const block of body
+			.split( /\n(?=  [a-z0-9_-]+:\n)/ )
+			.slice( 1 ) ) {
+			if ( ! block.includes( 'playwright install' ) ) {
+				continue;
+			}
+			installers.push( `${ file }:${ block.split( ':' )[ 0 ].trim() }` );
+			expect(
+				`${ file } ${ block.match( /runs-on: (.+)/ )?.[ 1 ] }`
+			).toBe( `${ file } ubuntu-24.04` );
+		}
+	}
+	expect( installers.sort() ).toEqual( [
+		'admin-ui-certification.yml:browser',
+		'admin-ui-certification.yml:visual',
+		'r6-final-evidence.yml:browser-rtl-axe',
+	] );
 } );
