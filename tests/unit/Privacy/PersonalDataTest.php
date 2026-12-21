@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Tests\Privacy;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Privacy\PersonalData;
 use Simplixi\SUPCheckout\Privacy\PersonalDataStore;
+use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
  * WordPress.org readiness (Privacy): the personal data exporter and eraser for what
@@ -159,6 +160,47 @@ final class PersonalDataTest extends TestCase {
         self::assertStringContainsString('active subscription', $messages);
         self::assertStringContainsString('#201', $messages);
         self::assertStringContainsString('#203', $messages);
+    }
+
+    /**
+     * Final review F10: the customer token the UPayments plugin itself saved in the user
+     * profile is exported masked, labelled as that plugin's data, and never changed.
+     */
+    public function test_export_lists_the_upayments_plugin_customer_token_masked_and_labelled(): void {
+        $store = self::store();
+        $official = Keys::official_only()['user_meta'][0];
+        $store->user_meta[7][$official] = array('official-customer-5566');
+
+        $result = PersonalData::export_with($store, self::EMAIL, 1);
+        $again = PersonalData::export_with($store, self::EMAIL, 2);
+
+        $items = self::by_item($result['data']);
+        self::assertSame(array('supcheckout-upayments-plugin-customer-token'), array_keys($items));
+        $item = $items['supcheckout-upayments-plugin-customer-token'];
+        self::assertSame(PersonalData::GROUP_ID, $item['group_id']);
+        self::assertContains('****5566', array_column($item['data'], 'value'));
+        self::assertStringNotContainsString('official-customer-5566', (string) json_encode($result['data']));
+        self::assertStringContainsString('UPayments plugin', implode("\n", array_column($item['data'], 'value')), 'labelled as the other plugin\'s data');
+        self::assertSame(array(), $again['data'], 'page two carries no user data');
+        self::assertSame(array('official-customer-5566'), $store->user_meta[7][$official], 'read-only');
+    }
+
+    public function test_erase_keeps_the_upayments_plugin_customer_token_and_says_why(): void {
+        $store = self::store();
+        $official = Keys::official_only()['user_meta'][0];
+        $store->user_meta[7][$official] = array('official-customer-5566');
+
+        $result = PersonalData::erase_with($store, self::EMAIL, 1);
+
+        self::assertSame(array('official-customer-5566'), $store->user_meta[7][$official], 'the UPayments plugin\'s data is never deleted');
+        self::assertFalse($result['items_removed']);
+        self::assertTrue($result['items_retained']);
+        self::assertCount(1, $result['messages']);
+        self::assertStringContainsString('UPayments plugin', $result['messages'][0]);
+        self::assertStringNotContainsString('official-customer-5566', $result['messages'][0]);
+
+        $second = PersonalData::erase_with($store, self::EMAIL, 2);
+        self::assertSame(array(), $second['messages'], 'reported once, on page one');
     }
 
     public function test_erase_fails_closed_when_the_subscription_scan_cannot_finish(): void {
