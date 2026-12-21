@@ -835,6 +835,12 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             'when upstream ships a stable WordPress or WooCommerce minor line newer than the highest certified line (`NEW_UPSTREAM_LINE wp 7.3` / `NEW_UPSTREAM_LINE wc 11.5`)',
             self::read_repository_file('docs/project/RELEASE-ENGINEERING.md')
         );
+        // A stable upstream version the tool cannot parse also fails closed (UNKNOWN, exit 3).
+        self::assertStringContainsString('unparsable_stable', $tool);
+        self::assertStringContainsString(
+            'a stable upstream version the tool cannot parse (such as a four-part `11.4.1.1`) also ends `UNKNOWN_UPSTREAM` (exit 3)',
+            self::read_repository_file('docs/project/RELEASE-ENGINEERING.md')
+        );
     }
 
     public function test_tested_up_to_is_declared_in_the_readme_only(): void {

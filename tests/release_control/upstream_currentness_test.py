@@ -186,6 +186,27 @@ def main() -> int:
     rc, out = run(wp_new_line, [{"tag_name": "11.5.0-beta.1"}])
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "new WP line with no stable WC for a certified line → UNKNOWN")
 
+    # Fail closed on a stable upstream version the tool cannot parse (a four-part
+    # emergency build, a suffixed hotfix): it may be newer than the certified pins.
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.1.1"}])
+    check(rc == 3 and "UNKNOWN_UPSTREAM" in out and "11.4.1.1" in out, "unparsable stable WC version → UNKNOWN, never CURRENT")
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.1-hotfix"}])
+    check(rc == 3 and "UNKNOWN_UPSTREAM" in out and "11.4.1-hotfix" in out, "suffixed stable WC version → UNKNOWN")
+    rc, out = run({"offers": WP_BASE["offers"] + [{"version": "7.2.0.1"}]}, WC_BASE)
+    check(rc == 3 and "UNKNOWN_UPSTREAM" in out and "7.2.0.1" in out, "unparsable WP offer → UNKNOWN, never CURRENT")
+    rc, out = run({"offers": WP_BASE["offers"] + [{"version": "latest"}]}, WC_BASE)
+    check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "non-version WP offer → UNKNOWN (the WP payload carries core versions only)")
+    # The WooCommerce repository also publishes releases of other packages whose tags are
+    # not core versions (live example: purple-1.1.0); they are not WooCommerce versions.
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "purple-1.1.0"}])
+    check(rc == 0 and "CURRENT" in out, "a non-core package release in the WC repository → ignored, CURRENT")
+    # Prerelease-marked unparsable versions stay ignored.
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.5.0-rc.1.2"}])
+    check(rc == 0 and "CURRENT" in out, "unparsable prerelease WC version → ignored, CURRENT")
+    # A newer line or patch still wins over nothing: UNKNOWN is never weaker than STALE.
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.2"}, {"tag_name": "11.4.2.1"}])
+    check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "unparsable stable version alongside a new patch → UNKNOWN (fail closed)")
+
     rc, out = run("not-json", WC_BASE)
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "malformed upstream → ERROR never PASS")
 

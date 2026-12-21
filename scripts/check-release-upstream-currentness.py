@@ -5,7 +5,8 @@ Compares certified WordPress/WooCommerce pins against the highest stable
 patch in each supported minor, and fails closed when upstream has a stable
 minor line newer than the highest certified line (printed as
 `NEW_UPSTREAM_LINE wp 7.3` / `NEW_UPSTREAM_LINE wc 11.5`). Fail closed when
-upstream truth cannot be established (network/malformed). Never used in
+upstream truth cannot be established (network/malformed, or a stable upstream
+version the tool cannot parse, such as a four-part `11.4.1.1`). Never used in
 ordinary PR CI.
 
 Usage:
@@ -32,6 +33,9 @@ WC_RELEASES_API = (
 )
 # Prerelease markers that must never be treated as stable.
 PRERELEASE = re.compile(r"(alpha|beta|rc|dev|nightly)", re.IGNORECASE)
+# A WooCommerce core version starts with <major>.<minor>; the WooCommerce repository also
+# publishes releases of other packages (for example `purple-1.1.0`), which are not core.
+CORE_VERSION_LIKE = re.compile(r"^\d+\.\d+")
 
 
 def parse_version(v: str) -> tuple[int, ...]:
@@ -84,6 +88,25 @@ def wc_versions_from_payload(payload) -> list[str]:
             tag = tag.lstrip("vV")
             if tag:
                 out.append(tag)
+    return out
+
+
+def unparsable_stable(versions: list[str], core_only: bool) -> list[str]:
+    """Stable (not prerelease-marked) versions that parse_version() rejects.
+
+    With core_only, only versions that look like a core version (`<major>.<minor>...`)
+    count; anything else in the payload is another package's release.
+    """
+    out = []
+    for v in versions:
+        if PRERELEASE.search(v):
+            continue
+        if core_only and not CORE_VERSION_LIKE.match(v.strip()):
+            continue
+        try:
+            parse_version(v)
+        except ValueError:
+            out.append(v)
     return out
 
 
@@ -180,6 +203,15 @@ def main(argv: list[str]) -> int:
 
     if not wp_versions or not wc_versions:
         print("UNKNOWN_UPSTREAM: malformed or empty upstream payload")
+        return 3
+
+    # Fail closed: a stable version the tool cannot parse may be newer than the pins.
+    # The WordPress payload carries core versions only; the WooCommerce releases also
+    # carry other packages, so only core-looking tags count there.
+    unparsable = [f"wp {v}" for v in unparsable_stable(wp_versions, core_only=False)]
+    unparsable += [f"wc {v}" for v in unparsable_stable(wc_versions, core_only=True)]
+    if unparsable:
+        print("UNKNOWN_UPSTREAM: unparsable stable upstream version(s): " + ", ".join(unparsable))
         return 3
 
     wp_current = {}
