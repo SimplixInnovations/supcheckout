@@ -53,11 +53,20 @@ const SUPCHECKOUT_SANITIZER_DATA_TABLES = array(
     'rank_math_404_logs',
 );
 
-/** Provider-side customer/card tokens kept on orders and users. */
+/** Provider-side customer/card tokens kept on orders and users, and SUPCheckout's copies. */
 const SUPCHECKOUT_SANITIZER_TOKEN_META = array(
     '_upay_customer_unique_token',
     '_upay_credit_card_token',
+    '_supcheckout_customer_token',
+    '_supcheckout_card_token',
 );
+
+/**
+ * User meta the official UPayments plugin (3.2+) writes: customer_unique_token holds a
+ * billing phone. Used when SUPCheckout is not loaded; otherwise Keys::official_only() is
+ * read. The staging guard harness pins both equal.
+ */
+const SUPCHECKOUT_SANITIZER_OFFICIAL_USER_META = array('customer_unique_token');
 
 /**
  * Gateway settings fields that hold secrets or bank identifiers. The Secret Key (HMAC)
@@ -159,6 +168,7 @@ function supcheckout_sanitizer_run($apply) {
     $report['customer_lookup_rows'] = supcheckout_sanitizer_customer_lookup($apply);
     $report['comment_authors'] = supcheckout_sanitizer_comments($apply);
     $report['token_meta_rows'] = supcheckout_sanitizer_token_meta($apply);
+    $report['official_customer_token_meta_rows'] = supcheckout_sanitizer_official_user_meta($apply);
     $report['data_table_rows'] = supcheckout_sanitizer_data_tables($apply);
     // Last: saving orders and users above queues background jobs of its own.
     $report['upayments_cron_hooks'] = supcheckout_sanitizer_cron($apply);
@@ -166,6 +176,69 @@ function supcheckout_sanitizer_run($apply) {
     $report['woocommerce_webhooks'] = supcheckout_sanitizer_webhooks($apply);
     $report['woocommerce_rest_api_keys'] = supcheckout_sanitizer_truncate_rows('woocommerce_api_keys', $apply);
     return $report;
+}
+
+/**
+ * The official plugin's user meta to remove, behind Preflight's evidence gate: the keys are
+ * not namespaced, so without evidence of the official plugin they may be another plugin's.
+ *
+ * @param bool $evidence supcheckout_sanitizer_official_evidence().
+ * @return list<string>
+ */
+function supcheckout_sanitizer_official_user_meta_keys($evidence) {
+    if (!$evidence) {
+        return array();
+    }
+    $keys = \Simplixi\SUPCheckout\Takeover\Keys::class;
+    if (class_exists($keys, false) && method_exists($keys, 'official_only')) {
+        return array_values($keys::official_only()['user_meta']);
+    }
+    return SUPCHECKOUT_SANITIZER_OFFICIAL_USER_META;
+}
+
+/**
+ * Preflight::official_evidence() when SUPCheckout is loaded. Otherwise (a copy still on the
+ * official plugin) the evidence is the installed official plugin itself.
+ *
+ * @return bool
+ */
+function supcheckout_sanitizer_official_evidence() {
+    $preflight = \Simplixi\SUPCheckout\Takeover\Preflight::class;
+    $environment = \Simplixi\SUPCheckout\Takeover\Environment::class;
+    if (class_exists($preflight) && class_exists($environment) && method_exists($preflight, 'official_evidence')) {
+        return (bool) \Simplixi\SUPCheckout\Takeover\Preflight::official_evidence(\Simplixi\SUPCheckout\Takeover\Environment::from_wordpress());
+    }
+    if (!defined('WP_PLUGIN_DIR')) {
+        return false;
+    }
+    foreach (glob(rtrim((string) WP_PLUGIN_DIR, '/\\') . '/*/UPayments.php') ?: array() as $file) {
+        if (basename(dirname($file)) !== 'supcheckout' && is_file($file)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Remove the official plugin's customer_unique_token user meta (evidence-gated).
+ *
+ * @param bool $apply False reports what would change; true changes it.
+ * @return int Rows found.
+ */
+function supcheckout_sanitizer_official_user_meta($apply) {
+    global $wpdb;
+    $keys = supcheckout_sanitizer_official_user_meta_keys(supcheckout_sanitizer_official_evidence());
+    $total = 0;
+    foreach ($keys as $key) {
+        $total += (int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE meta_key = %s', $wpdb->usermeta, $key));
+        if ($apply) {
+            $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE meta_key = %s', $wpdb->usermeta, $key));
+        }
+    }
+    if ($apply && $total > 0) {
+        wp_cache_flush();
+    }
+    return $total;
 }
 
 /** @return list<string> Gateway settings option names, from SUPCheckout when it is loaded. */

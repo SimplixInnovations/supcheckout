@@ -884,6 +884,27 @@ final class PreflightTest extends TestCase {
         self::assertNotNull(PreflightFixtures::find($report['facts'], 'official_only_user_meta'), 'an official cron hook');
     }
 
+    public function test_official_evidence_is_the_gate_the_customer_token_fact_uses(): void {
+        // Privacy: the staging sanitizer reuses this exact gate before it removes
+        // customer_unique_token from a copy, so both decide the same way.
+        $dir = PreflightFixtures::plugins_dir(array('upayments' => '3.2.6'));
+        try {
+            self::assertTrue(Preflight::official_evidence(PreflightFixtures::env(array('db' => PreflightFixtures::db(array()), 'plugins_dir' => $dir))), 'an installed official plugin');
+        } finally {
+            PreflightFixtures::remove_dir($dir);
+        }
+        foreach (array(
+            'no evidence' => array(),
+            'only the shared gateway-template option' => array('your_gateway_version'),
+            'only a sibling update checker' => array('external_updates-woocommerce-upayments-kfast'),
+        ) as $case => $rows) {
+            self::assertFalse(Preflight::official_evidence(PreflightFixtures::env(array('db' => PreflightFixtures::db(array('option_name IN (' => $rows))))), $case);
+        }
+        foreach (array('upay_subscription_settings', 'external_updates-woocommerce-upayments', '_transient_upayments_cron_lock') as $name) {
+            self::assertTrue(Preflight::official_evidence(PreflightFixtures::env(array('db' => PreflightFixtures::db(array('option_name IN (' => array($name)))))), $name);
+        }
+    }
+
     public function test_upay_subscriptions_table_present_is_reported_and_never_touched(): void {
         $db = PreflightFixtures::db(array('SHOW TABLES LIKE' => 'wp_upay_subscriptions'));
         $report = Preflight::run_with(PreflightFixtures::env(array('db' => $db)));

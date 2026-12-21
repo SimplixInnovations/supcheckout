@@ -184,7 +184,7 @@ final class Preflight {
             self::callback_findings($probe),
             array(
                 self::official_only_names($official_names),
-                self::official_only_user_meta($env, $official_plugins !== array() || self::has_official_names($official_names)),
+                self::official_only_user_meta($env, self::evidence_of($official_plugins, $official_names)),
                 self::upay_subscriptions_table_present($env),
                 self::leftovers($env, $official_names),
             )
@@ -856,6 +856,28 @@ final class Preflight {
         return self::finding(self::FACT, self::OFFICIAL_ONLY_NAMES,
             __('Data written only by the official UPayments plugin was found. SUPCheckout never deletes another plugin\'s data, not even at Finalize: Finalize lists what remains so you can remove it with that plugin\'s own tools or leave it.', 'supcheckout'),
             $names);
+    }
+
+    /**
+     * Evidence that the official plugin owns its non-namespaced names on this store: an
+     * installed official plugin, or an official-only name (FinalizeRemoval::SHARED_OPTIONS
+     * excepted). The staging sanitizer applies this same gate before it removes
+     * customer_unique_token from a copy (tests/staging/lib/staging-sanitizer.php).
+     *
+     * @param Environment $env Environment.
+     * @return bool
+     */
+    public static function official_evidence(Environment $env) {
+        return self::evidence_of(OfficialFootprint::plugins($env), OfficialFootprint::names($env));
+    }
+
+    /**
+     * @param list<array<string, mixed>>                                                                          $plugins OfficialFootprint::plugins().
+     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>, network_options: list<string>} $names   OfficialFootprint::names().
+     * @return bool
+     */
+    private static function evidence_of(array $plugins, array $names) {
+        return $plugins !== array() || self::has_official_names($names);
     }
 
     /**
