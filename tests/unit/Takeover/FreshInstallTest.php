@@ -196,6 +196,115 @@ final class FreshInstallTest extends TestCase {
         self::assertSame(FreshInstall::LEGACY, FreshInstall::classify(self::env(array('db' => $db))));
     }
 
+    /**
+     * A fake table of names: every query arg with an unescaped % is a LIKE pattern, every
+     * other arg an exact value; the handler answers a COUNT probe ('1'/'0') or, for a
+     * `_names` query, the matching names.
+     *
+     * @param list<string> $names
+     * @return callable(array<int, mixed>): (string|list<string>)
+     */
+    private static function rows(array $names, bool $list = false): callable {
+        return static function (array $args) use ($names, $list) {
+            $hits = array();
+            foreach ($names as $name) {
+                foreach (array_slice($args, 1) as $arg) {
+                    if (self::sql_like_matches((string) $arg, $name)) {
+                        $hits[] = $name;
+                        break;
+                    }
+                }
+            }
+            return $list ? $hits : ($hits === array() ? '0' : '1');
+        };
+    }
+
+    /** An arg with an unescaped % or _ is a LIKE pattern (case-insensitive); else exact. */
+    private static function sql_like_matches(string $pattern, string $name): bool {
+        if (preg_match('/(?<!\\\\)[%_]/', $pattern) !== 1) {
+            return $pattern === $name;
+        }
+        $regex = '';
+        $length = strlen($pattern);
+        for ($i = 0; $i < $length; $i++) {
+            $char = $pattern[$i];
+            if ($char === '\\' && $i + 1 < $length) {
+                $regex .= preg_quote($pattern[++$i], '/');
+            } elseif ($char === '%') {
+                $regex .= '.*';
+            } elseif ($char === '_') {
+                $regex .= '.';
+            } else {
+                $regex .= preg_quote($char, '/');
+            }
+        }
+        return preg_match('/^' . $regex . '$/is', $name) === 1;
+    }
+
+    /** @return array<string, array{0: list<string>, 1: string}> */
+    public static function update_checker_options(): array {
+        return array(
+            // Task 1 R1: the bare slug belongs to whoever registered it, so it is no footprint.
+            'bare external_updates-upayments' => array(array('external_updates-upayments'), FreshInstall::FRESH),
+            'a sibling slug' => array(array('external_updates-upayments-fork'), FreshInstall::FRESH),
+            'official versioned name' => array(array('external_updates-upayments-V3.1.2'), FreshInstall::LEGACY),
+            'official exact name' => array(array(Keys::OFFICIAL_UPDATE_CHECKER_OPTION), FreshInstall::LEGACY),
+        );
+    }
+
+    /**
+     * Final review F4: FreshInstall matches the official update-checker families exactly,
+     * through Keys::is_official_update_checker_name(), like Preflight and Finalize.
+     *
+     * @param list<string> $names
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('update_checker_options')]
+    public function test_only_the_official_update_checker_names_are_a_footprint(array $names, string $expected): void {
+        $db = self::db(array(
+            'AS legacy_update_checker_names' => self::rows($names, true),
+            'AS legacy_update_checker' => self::rows($names),
+            'AS legacy_options' => self::rows($names),
+        ));
+
+        self::assertSame($expected, FreshInstall::classify(self::env(array('db' => $db))));
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function update_checker_cron_hooks(): array {
+        return array(
+            'bare puc_cron_check_updates-upayments' => array('puc_cron_check_updates-upayments', FreshInstall::FRESH),
+            'official versioned hook' => array('puc_cron_check_updates-upayments-V3.2.6', FreshInstall::LEGACY),
+        );
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('update_checker_cron_hooks')]
+    public function test_only_the_official_update_checker_cron_hook_is_a_footprint(string $hook, string $expected): void {
+        $env = self::env(array('option_values' => array('cron' => array(1800000000 => array($hook => array())))));
+
+        self::assertSame($expected, FreshInstall::classify($env));
+    }
+
+    public function test_a_bare_update_checker_network_option_is_no_footprint_on_multisite(): void {
+        $names = array('external_updates-upayments');
+        $db = self::db(array(
+            'AS legacy_sitemeta_update_checker_names' => self::rows($names, true),
+            'AS legacy_sitemeta_update_checker' => self::rows($names),
+            'AS legacy_network' => self::rows($names),
+        ));
+        $db->sitemeta = 'wp_sitemeta';
+
+        self::assertSame(FreshInstall::FRESH, FreshInstall::classify(self::env(array('db' => $db))));
+    }
+
+    public function test_an_update_checker_candidate_that_cannot_be_listed_is_unknown(): void {
+        $db = self::db(array(
+            'AS legacy_update_checker_names' => PreflightFakeDb::FAIL,
+            'AS legacy_update_checker' => '1',
+        ));
+
+        self::assertSame(FreshInstall::UNKNOWN, FreshInstall::classify(self::env(array('db' => $db))));
+    }
+
     public function test_the_network_is_read_only_on_multisite(): void {
         $db = self::db();
         FreshInstall::classify(self::env(array('db' => $db)));

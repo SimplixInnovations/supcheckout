@@ -285,7 +285,9 @@ final class FreshInstall {
             $exact[] = '_transient_' . $transient;
             $exact[] = '_transient_timeout_' . $transient;
         }
-        $prefixes = $official['option_prefixes'];
+        // The official update-checker family is matched exactly below (Task 1 R1): the bare
+        // `upayments` slug belongs to whoever registered it.
+        $prefixes = array();
         foreach (Keys::ephemeral_storage() as $prefix => $storage) {
             if ($storage === 'option') {
                 $prefixes[] = $prefix;
@@ -294,7 +296,57 @@ final class FreshInstall {
                 $prefixes[] = '_transient_timeout_' . $prefix;
             }
         }
-        return self::exists($env, 'legacy_options', $env->table('options'), 'option_name', $exact, $prefixes);
+        $found = self::exists($env, 'legacy_options', $env->table('options'), 'option_name', $exact, $prefixes);
+        if ($found === true) {
+            return true;
+        }
+        $checker = self::update_checker($env, 'legacy_update_checker', $env->table('options'), 'option_name');
+        return $checker === true ? true : (($found === null || $checker === null) ? null : false);
+    }
+
+    /** Most candidate update-checker names read; a full page without a match is unknown. */
+    private const UPDATE_CHECKER_NAMES_LIMIT = 100;
+
+    /**
+     * An official update-checker name (`<prefix>-V<version>`) in $table, matched through
+     * Keys::is_official_update_checker_name() as Preflight and Finalize match it. A LIMIT 1
+     * probe first; only when a candidate exists are the candidates read and checked in PHP.
+     *
+     * @param Environment $env    Environment.
+     * @param string      $alias  Derived-table alias (also the query's tag).
+     * @param string      $table  Table ('' when unnamed: unknown).
+     * @param string      $column Name column.
+     * @return bool|null
+     */
+    private static function update_checker(Environment $env, $alias, $table, $column) {
+        if ($table === '') {
+            return null;
+        }
+        $prefixes = Keys::official_only()['option_prefixes'];
+        $likes = array();
+        foreach ($prefixes as $prefix) {
+            $likes[] = $env->esc_like($prefix . '-V') . '%';
+        }
+        $where = implode(' OR ', array_fill(0, count($likes), $column . ' LIKE %s'));
+        $candidate = self::count_positive($env->select_var(
+            'SELECT COUNT(*) FROM (SELECT 1 FROM %i WHERE ' . $where . ' LIMIT 1) AS ' . $alias,
+            array_merge(array($table), $likes)
+        ));
+        if ($candidate !== true) {
+            return $candidate;
+        }
+        $names = $env->select_col(
+            'SELECT name FROM (SELECT ' . $column . ' AS name FROM %i WHERE ' . $where . ' ORDER BY ' . $column
+                . ' LIMIT ' . self::UPDATE_CHECKER_NAMES_LIMIT . ') AS ' . $alias . '_names',
+            array_merge(array($table), $likes)
+        );
+        foreach ($names as $name) {
+            if (Keys::is_official_update_checker_name($name, $prefixes)) {
+                return true;
+            }
+        }
+        // No list (a failed read) or a full page without a match: cannot say "none".
+        return ($names === array() || count($names) >= self::UPDATE_CHECKER_NAMES_LIMIT) ? null : false;
     }
 
     /**
@@ -313,10 +365,8 @@ final class FreshInstall {
                 if (in_array($hook, $hooks, true)) {
                     return true;
                 }
-                foreach ($official['cron_hook_prefixes'] as $prefix) {
-                    if (strpos($hook, $prefix) === 0) {
-                        return true;
-                    }
+                if (Keys::is_official_update_checker_name($hook, $official['cron_hook_prefixes'])) {
+                    return true;
                 }
             }
         }
@@ -382,8 +432,13 @@ final class FreshInstall {
      * @return bool|null
      */
     private static function network(Environment $env) {
-        return self::exists($env, 'legacy_network', $env->table('sitemeta'), 'meta_key',
-            array(Keys::OFFICIAL_UPDATE_CHECKER_OPTION), Keys::official_only()['option_prefixes']);
+        $found = self::exists($env, 'legacy_network', $env->table('sitemeta'), 'meta_key',
+            array(Keys::OFFICIAL_UPDATE_CHECKER_OPTION), array());
+        if ($found === true) {
+            return true;
+        }
+        $checker = self::update_checker($env, 'legacy_sitemeta_update_checker', $env->table('sitemeta'), 'meta_key');
+        return $checker === true ? true : (($found === null || $checker === null) ? null : false);
     }
 
     /**
