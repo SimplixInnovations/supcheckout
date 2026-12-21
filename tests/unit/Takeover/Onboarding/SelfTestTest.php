@@ -162,6 +162,17 @@ final class SelfTestTest extends TestCase {
         ), $results);
     }
 
+    public function test_a_fresh_store_passes_without_claiming_a_switch(): void {
+        // Review L5: a fresh install used SUPCheckout from the start.
+        self::assertTrue(TakeoverState::record_classification(true));
+
+        $check = self::check(self::run_self_test(self::env(array()), true, true, TakeoverState::FINALIZED), 'takeover_state');
+
+        self::assertSame(array('pass', null), array($check['result'], $check['code']));
+        self::assertSame('This store has used SUPCheckout from the start.', $check['message']);
+        self::assertDoesNotMatchRegularExpression('/switch/i', $check['message']);
+    }
+
     public function test_a_failing_takeover_state_fails_the_report(): void {
         self::assertFalse(self::run_self_test(self::env(array()), true, true, TakeoverState::VERIFIED)['ok']);
     }

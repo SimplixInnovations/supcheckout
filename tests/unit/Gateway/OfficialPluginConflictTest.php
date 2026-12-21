@@ -76,6 +76,24 @@ final class OfficialPluginConflictTest extends TestCase {
         self::assertStringNotContainsString('settings stay in place', $html);
     }
 
+    /**
+     * Review L5: a fresh install never switched from anything, so the notice must not say it did.
+     */
+    public function test_a_fresh_store_never_says_it_switched(): void {
+        self::assertTrue(TakeoverState::record_classification(true));
+
+        $html = self::render();
+
+        self::assertStringContainsString('notice notice-error', $html);
+        self::assertStringContainsString('SUPCheckout is paused.', $html);
+        self::assertStringContainsString('This store has used SUPCheckout from the start, and the UPayments plugin is now active.', $html);
+        self::assertStringContainsString('Payments started with SUPCheckout cannot complete while SUPCheckout is paused', $html);
+        self::assertStringContainsString('Deactivate the plugin named &quot;UPayments&quot; (by UPayments Company), not &quot;SUPCheckout for UPayments&quot;, now', $html);
+        self::assertStringContainsString('Go to the Plugins screen', $html);
+        self::assertDoesNotMatchRegularExpression('/switch/i', $html);
+        self::assertStringNotContainsString('roll back', $html);
+    }
+
     public function test_a_cut_over_store_points_to_rollback_and_a_finalized_one_does_not(): void {
         self::state(TakeoverState::CUT_OVER);
         self::assertStringContainsString('roll back the switch in SUPCheckout', self::render());

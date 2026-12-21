@@ -83,6 +83,10 @@ final class SelfTest {
     private function takeover_state() {
         $status = $this->call($this->takeover_status);
         $status = is_string($status) ? $status : 'unknown';
+        if ($status === TakeoverState::FINALIZED && TakeoverState::is_fresh_install()) {
+            // A fresh install never switched from anything (WordPress.org readiness B3).
+            return Checks::check('takeover_state', Checks::PASS, null, __('This store has used SUPCheckout from the start.', 'supcheckout'), array('status' => $status));
+        }
         if ($status === TakeoverState::CUT_OVER || $status === TakeoverState::FINALIZED) {
             return Checks::check('takeover_state', Checks::PASS, null, __('The switch to SUPCheckout is complete.', 'supcheckout'), array('status' => $status));
         }

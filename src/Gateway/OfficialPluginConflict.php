@@ -18,7 +18,8 @@ defined('ABSPATH') || exit;
  * processing payments until it is deactivated. On a store that has already switched
  * (cut_over or finalized) the notice says so instead: payments started after the switch
  * call back on the `supcheckout` route, which a paused SUPCheckout does not answer
- * (A5-01). SUPCheckout never changes another plugin's activation (WordPress.org B1): the
+ * (A5-01); a fresh install, which used SUPCheckout from the start, is told that without
+ * any mention of a switch. SUPCheckout never changes another plugin's activation (WordPress.org B1): the
  * notice links to the Plugins screen, filtered to UPayments, where the administrator
  * deactivates it; a network-activated UPayments is pointed to the Network Admin Plugins
  * screen, because it pauses SUPCheckout on every site of the network.
@@ -177,6 +178,16 @@ final class OfficialPluginConflict {
                 . esc_html__('The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", to switch to SUPCheckout; your gateway settings stay in place.', 'supcheckout')
                 // $network is esc_html__() output and $link is built from esc_url()/esc_html__().
                 . $network . $link // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built, above and in plugins_link().
+                . '</p></div>';
+            return;
+        }
+        if (TakeoverState::is_fresh_install()) {
+            // A fresh install never switched from anything (WordPress.org readiness B3).
+            echo '<div class="notice notice-error"><p><strong>'
+                . esc_html__('SUPCheckout is paused.', 'supcheckout')
+                . '</strong> '
+                . esc_html__('This store has used SUPCheckout from the start, and the UPayments plugin is now active. Payments started with SUPCheckout cannot complete while SUPCheckout is paused, and UPayments does not have SUPCheckout\'s gateway settings, saved cards or orders. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", now to resume SUPCheckout.', 'supcheckout')
+                . $network . $link // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built, in render_notice() and plugins_link().
                 . '</p></div>';
             return;
         }
