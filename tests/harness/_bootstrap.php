@@ -36,7 +36,12 @@ if (!is_file($IDENTITY_FILE)) {
 // ---------------------------------------------------------------------------
 
 $GLOBALS['__upay_test_state'] = [
-    'options' => [],
+    // The H12 family models an existing legacy store with saved cards, so its first
+    // SUPCheckout boot has already classified it (WordPress.org readiness B3): the idle
+    // takeover record that FreshInstall writes for a legacy footprint. Without it the
+    // include-time classification runs against this fake (no plugins directory), cannot
+    // answer, and stores its retry marker, an option write no H12 scenario makes.
+    'options' => ['supcheckout_takeover_state_v1' => '{"status":"idle","cut_over_at":0,"cursor":0,"totals":[]}'],
     'usermeta' => [],
     'transients' => [],
     'locks' => [],
