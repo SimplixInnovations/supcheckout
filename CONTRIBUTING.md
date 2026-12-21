@@ -40,7 +40,7 @@ Payment-flow behavior, persisted IDs and provider contracts must not be changed 
 
 ## Admin UI (React) workflow
 
-The admin app lives in `assets/admin/src/` and its build is committed under `assets/admin/build/`. The release builder never runs npm; it packages the committed build ([`docs/project/RELEASE-ENGINEERING.md`](docs/project/RELEASE-ENGINEERING.md) "Admin UI build contract"). Design rules are in [`DESIGN.md`](DESIGN.md) "Admin app (Sub-project 1)" and [`UX-CONTRACT.md`](UX-CONTRACT.md).
+The admin app lives in `assets/admin/src/` and its build is committed under `assets/admin/build/`. The release builder never runs npm; the committed build stays in the repository and is not packaged until Sub-project 2 wires it (S6) ([`docs/project/RELEASE-ENGINEERING.md`](docs/project/RELEASE-ENGINEERING.md) "Admin UI build contract"). Design rules are in [`DESIGN.md`](DESIGN.md) "Admin app (Sub-project 1)" and [`UX-CONTRACT.md`](UX-CONTRACT.md).
 
 ```sh
 nvm use                     # Node 24.21.0 from .nvmrc; npm 11.19.0 (engine-strict)

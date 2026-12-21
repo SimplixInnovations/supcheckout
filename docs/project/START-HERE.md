@@ -273,7 +273,7 @@ Do not mechanically rename or refactor protected identities, including:
 
 They stay protected until migrated by the approved takeover (Sub-project 0b, `src/Takeover/`, `wp supcheckout takeover`): it copies, never moves, each mapped identity through `Keys`, never rewrites historical order `payment_method`, and serves `wc_upayments` permanently. `AGENTS.md` "Protected compatibility identities" is the full contract.
 
-`supcheckout/supcheckout.php` is the main file since Sub-project 0a (owner decision 2026-10-16, pre-release). A header-less transitional `supcheckout/UPayments.php` shim (Task 2b) moves pre-rename installs' active entry automatically on zip upload, WP-CLI and one-click/bulk updates. The exception is the classic non-JavaScript single-plugin Update-now flow (`update.php?action=upgrade-plugin`), which ends deactivated with data unchanged; see `docs/COMPATIBILITY.md`. It is removed in Sub-project 5 after the owner confirms every pre-rename install has loaded it.
+`supcheckout/supcheckout.php` is the main file since Sub-project 0a (owner decision 2026-10-16, pre-release). The package ships no `UPayments.php`: the transitional shim was removed before the first release (WordPress.org readiness S2), so a pre-release build still activated under the old file name ends deactivated when it takes this package, with its data unchanged; activating SUPCheckout once recovers it. See `docs/COMPATIBILITY.md`.
 
 Payment/security ambiguity fails closed. Routing input is not financial truth. Charge initialization is not capture. Paid state requires authenticated provider verification bound to the correct order/transaction/economics. Non-idempotent payment/refund/auto-deduct mutations are not blindly retried.
 

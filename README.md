@@ -102,7 +102,7 @@ Current engineering evidence belongs in [`docs/project/PROJECT-STATUS.md`](docs/
 
 The main file was renamed from `UPayments.php` to `supcheckout.php` before the first release. A pre-release build still activated under the old file name ends deactivated when it takes this package, with its data unchanged; activating SUPCheckout once recovers it. The package ships no file named `UPayments.php`. See [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md).
 
-Some UPayments-facing/persisted identities are also intentionally retained for merchant compatibility, including the gateway ID `upayments`, `woocommerce_upayments_settings`, callback identity `wc_upayments`, historical `_upay_*` metadata and related token/subscription state. See [`docs/project/NAMING-IDENTITY-STANDARD.md`](docs/project/NAMING-IDENTITY-STANDARD.md).
+Some UPayments-facing/persisted identities are also intentionally retained for merchant compatibility, including the gateway ID `upayments`, `woocommerce_upayments_settings`, callback identity `wc_upayments`, historical `_upay_*` metadata and related token/subscription state, retained on existing stores (fresh installs use `supcheckout` names; `wc_upayments` is served everywhere). See [`docs/project/NAMING-IDENTITY-STANDARD.md`](docs/project/NAMING-IDENTITY-STANDARD.md).
 
 ## Build the development package
 
