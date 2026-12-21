@@ -802,7 +802,7 @@ final class FinalizeTest extends TestCase {
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         // S1 (WordPress.org readiness): Finalize never deletes the official plugin's own data.
-        // It lists what remains; UPayments' own uninstall removes it.
+        // It lists what remains, for the merchant to remove with that plugin's own tools or leave.
         foreach ($official_rows as $name => $value) {
             self::assertSame($value, $GLOBALS['supcheckout_test_options'][$name] ?? null, $name . ' kept');
         }

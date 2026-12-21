@@ -139,7 +139,7 @@ $notice_admin = coexistence_run($root, 'notice_admin', $official_stub);
 coexistence_assert($notice_admin['code'] === 0, 'conflict notice renders without error');
 coexistence_assert(strpos($notice_admin['out'], 'notice notice-warning') !== false, 'administrators see a warning notice');
 coexistence_assert(strpos($notice_admin['out'], 'SUPCheckout is paused') !== false, 'notice says SUPCheckout is paused');
-coexistence_assert(strpos($notice_admin['out'], 'Deactivate the UPayments plugin') !== false, 'notice tells the administrator how to switch');
+coexistence_assert(strpos($notice_admin['out'], 'Deactivate the plugin named &quot;UPayments&quot; (by UPayments Company), not &quot;SUPCheckout for UPayments&quot;') !== false, 'notice tells the administrator how to switch, naming the official plugin exactly');
 coexistence_assert(strpos($notice_admin['out'], '<script') === false, 'notice output is escaped');
 
 $notice_shopper = coexistence_run($root, 'notice_shopper', $official_stub);

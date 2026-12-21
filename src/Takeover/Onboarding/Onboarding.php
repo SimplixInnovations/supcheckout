@@ -101,7 +101,7 @@ final class Onboarding {
     private const RUNNABLE = array(TakeoverState::IDLE, TakeoverState::PREFLIGHT_OK, TakeoverState::COPYING, TakeoverState::VERIFIED);
 
     /** require_official_inactive() purposes. */
-    private const PURPOSES = array('switch', 'rollback');
+    private const PURPOSES = array('switch', 'rollback', 'abort');
 
     /** @var callable */
     private $preflight;
@@ -232,7 +232,7 @@ final class Onboarding {
         if ($status === TakeoverState::CUT_OVER) {
             $official = $this->system->official_plugin();
             if ($official !== null) {
-                return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin (' . $official . ') is active again; SUPCheckout stays paused. ' . self::deactivate_instruction($official), self::official_data($official, array('status' => $status)));
+                return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin (' . $official . ') is active again; SUPCheckout stays paused. ' . self::deactivate_instruction($official), self::official_data($official, array('status' => $status), 'switch'));
             }
             return Outcome::ok('already cut over; nothing to do', array('next' => 'done', 'status' => $status));
         }
@@ -303,7 +303,7 @@ final class Onboarding {
      * (WordPress.org B1): while it is active the step stops with `official_active`, and the
      * administrator deactivates it on the Plugins screen and reruns, which continues here.
      *
-     * @param string $purpose 'switch' or 'rollback'.
+     * @param string $purpose 'switch', 'rollback' or 'abort' (the hint names the step to run again).
      * @return Outcome OK when no official plugin is active; BLOCKED `official_active` with
      *                 `data{official_plugin, plugins_url, hint}` otherwise.
      */
@@ -318,7 +318,7 @@ final class Onboarding {
         $message = $purpose === 'switch'
             ? 'the official UPayments plugin (' . $official . ') is active; the copy is verified but the store was not switched. ' . self::deactivate_instruction($official)
             : 'the official UPayments plugin (' . $official . ') is active; nothing was rolled back. ' . self::deactivate_instruction($official);
-        return Outcome::fail(Outcome::BLOCKED, 'official_active', $message, self::official_data($official));
+        return Outcome::fail(Outcome::BLOCKED, 'official_active', $message, self::official_data($official, array(), $purpose));
     }
 
     /**
@@ -337,19 +337,20 @@ final class Onboarding {
      * @return string The CLI's instruction (the REST hint is PluginsScreen::deactivate_message()).
      */
     private static function deactivate_instruction($official) {
-        return 'Deactivate UPayments on the Plugins screen (or run `wp plugin deactivate ' . $official . '`), then rerun';
+        return 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate ' . $official . '`), then rerun';
     }
 
     /**
-     * @param string               $official Active official plugin basename.
-     * @param array<string, mixed> $data     Other data.
+     * @param string               $official  Active official plugin basename.
+     * @param array<string, mixed> $data      Other data.
+     * @param string               $operation The step to run again: switch, rollback, abort or finalize.
      * @return array<string, mixed> $data plus `official_plugin`, `plugins_url` and `hint`.
      */
-    private static function official_data($official, array $data = array()) {
+    private static function official_data($official, array $data, $operation) {
         return $data + array(
             'official_plugin' => (string) $official,
             'plugins_url' => PluginsScreen::url('active'),
-            'hint' => PluginsScreen::deactivate_message(),
+            'hint' => PluginsScreen::deactivate_message($operation),
         );
     }
 
@@ -372,7 +373,7 @@ final class Onboarding {
         if (in_array('official_still_active', $result['warnings'], true)) {
             $lines[] = 'warning: official_still_active';
             $official = isset($result['report']['official']) && is_string($result['report']['official']) ? $result['report']['official'] : 'UPayments';
-            return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin is still active; SUPCheckout stays paused until it is deactivated. ' . self::deactivate_instruction($official), self::official_data($official, $data), $lines);
+            return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin is still active; SUPCheckout stays paused until it is deactivated. ' . self::deactivate_instruction($official), self::official_data($official, $data, 'switch'), $lines);
         }
         return Outcome::ok('cut over', $data, $lines);
     }
@@ -460,7 +461,7 @@ final class Onboarding {
             if ($error === 'official_active') {
                 $official = isset($result['report']['official']) && is_string($result['report']['official']) ? $result['report']['official'] : 'UPayments';
                 $lines[] = self::deactivate_instruction($official);
-                $data = self::official_data($official, $data);
+                $data = self::official_data($official, $data, $mode);
             }
             $code = isset(self::ROLLBACK_EXIT[$error]) ? self::ROLLBACK_EXIT[$error] : Outcome::ERROR;
             return Outcome::fail($code, $error, $mode . ' stopped: ' . $error . '; rerun to resume', $data, $lines);
@@ -508,7 +509,7 @@ final class Onboarding {
         $data = array('due_at' => Finalize::due_at($state), 'days_left' => $days, 'status' => $state['status']);
         $official = $this->system->official_plugin();
         if ($official !== null && in_array($state['status'], array(TakeoverState::CUT_OVER, TakeoverState::FINALIZED), true)) {
-            return Outcome::fail(Outcome::BLOCKED, 'official_active', 'the official UPayments plugin (' . $official . ') is active. ' . self::deactivate_instruction($official), self::official_data($official, $data));
+            return Outcome::fail(Outcome::BLOCKED, 'official_active', 'the official UPayments plugin (' . $official . ') is active. ' . self::deactivate_instruction($official), self::official_data($official, $data, 'finalize'));
         }
         if ($state['status'] === TakeoverState::FINALIZED) {
             return Outcome::ok('sweep allowed', $data);
@@ -563,7 +564,7 @@ final class Onboarding {
             if ($error === 'official_active') {
                 $official = isset($result['report']['official']) && is_string($result['report']['official']) ? $result['report']['official'] : 'UPayments';
                 $lines[] = self::deactivate_instruction($official);
-                $data = self::official_data($official, $data);
+                $data = self::official_data($official, $data, 'finalize');
             }
             $code = isset(self::FINALIZE_EXIT[$error]) ? self::FINALIZE_EXIT[$error] : Outcome::ERROR;
             return Outcome::fail($code, $error, 'finalize stopped: ' . $error . '; rerun to resume', $data, $lines);

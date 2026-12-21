@@ -5,11 +5,13 @@ namespace Simplixi\SUPCheckout\Rest;
 use Simplixi\SUPCheckout\Payment\OrderLock;
 use Simplixi\SUPCheckout\Takeover\Onboarding\AsyncDriver;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Bounded;
+use Simplixi\SUPCheckout\Takeover\Onboarding\DriverHints;
 use Simplixi\SUPCheckout\Takeover\Onboarding\DriverStep;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Onboarding;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Operation;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Outcome;
 use Simplixi\SUPCheckout\Takeover\Onboarding\RateLimiter;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 use Simplixi\SUPCheckout\Takeover\Rollback;
 
 defined('ABSPATH') || exit;
@@ -257,7 +259,7 @@ final class OnboardingController {
                 return self::unexpected();
             }
             if (!$planned->is_ok()) {
-                return Responses::from_outcome($planned);
+                return Responses::from_outcome($planned, self::viewer_hint($kind, $planned->reason()));
             }
             return $this->launch($kind, $consent, $now);
         } catch (\Throwable $e) {
@@ -366,7 +368,27 @@ final class OnboardingController {
         if (!is_array($op)) {
             return null;
         }
-        return Bounded::document(Responses::cap(Responses::project($op, self::OPERATION_FIELDS)));
+        $view = Responses::project($op, self::OPERATION_FIELDS);
+        $reworded = self::viewer_hint(isset($op['kind']) ? (string) $op['kind'] : '', isset($op['error']) ? $op['error'] : null);
+        if ($reworded !== array() && isset($view['hint'])) {
+            $view['hint'] = $reworded['hint'];
+        }
+        return Bounded::document(Responses::cap($view));
+    }
+
+    /**
+     * Review L-1: the official-plugin hint is stored in the administrator's wording; a viewer
+     * without `activate_plugins` (a Shop Manager) is asked to have an administrator do it.
+     *
+     * @param string $kind   Operation kind.
+     * @param mixed  $reason Outcome reason or operation error.
+     * @return array{hint?: string} `hint` only for an official-plugin refusal.
+     */
+    private static function viewer_hint($kind, $reason) {
+        if (!in_array($reason, array('official_active', 'official_still_active'), true)) {
+            return array();
+        }
+        return array('hint' => PluginsScreen::deactivate_message(DriverHints::official_operation($kind), current_user_can('activate_plugins')));
     }
 
     /**

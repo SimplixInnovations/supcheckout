@@ -57,6 +57,7 @@ final class OfficialPluginConflictTest extends TestCase {
         self::assertStringContainsString('SUPCheckout is paused.', $html);
         self::assertStringContainsString('UPayments keeps processing payments until you switch.', $html);
         self::assertStringContainsString('your gateway settings stay in place', $html);
+        self::assertStringContainsString('Deactivate the plugin named &quot;UPayments&quot; (by UPayments Company), not &quot;SUPCheckout for UPayments&quot;, to switch', $html);
     }
 
     #[DataProvider('switched_states')]
@@ -69,7 +70,8 @@ final class OfficialPluginConflictTest extends TestCase {
         self::assertStringContainsString('SUPCheckout is paused.', $html);
         self::assertStringContainsString('This store has already switched to SUPCheckout', $html);
         self::assertStringContainsString('Payments started after the switch cannot complete', $html);
-        self::assertStringContainsString('Deactivate the UPayments plugin now', $html);
+        // Review M-1: the official plugin is named exactly, never confused with SUPCheckout.
+        self::assertStringContainsString('Deactivate the plugin named &quot;UPayments&quot; (by UPayments Company), not &quot;SUPCheckout for UPayments&quot;, now', $html);
         self::assertStringNotContainsString('keeps processing payments', $html);
         self::assertStringNotContainsString('settings stay in place', $html);
     }
@@ -95,14 +97,14 @@ final class OfficialPluginConflictTest extends TestCase {
 
         $html = self::render();
 
-        self::assertStringContainsString('href="https://example.test/wp-admin/plugins.php?plugin_status=active&amp;s=UPayments"', $html);
+        self::assertStringContainsString('href="https://example.test/wp-admin/plugins.php?plugin_status=active&amp;s=UPayments%20Plugin"', $html);
         self::assertStringContainsString('Go to the Plugins screen', $html);
     }
 
     public function test_a_pre_switch_notice_links_to_the_plugins_screen_too(): void {
         self::state(TakeoverState::IDLE);
 
-        self::assertStringContainsString('href="https://example.test/wp-admin/plugins.php?plugin_status=active&amp;s=UPayments"', self::render());
+        self::assertStringContainsString('href="https://example.test/wp-admin/plugins.php?plugin_status=active&amp;s=UPayments%20Plugin"', self::render());
     }
 
     /**
@@ -129,7 +131,7 @@ final class OfficialPluginConflictTest extends TestCase {
         $html = self::render();
 
         self::assertStringContainsString('network-activated', $html);
-        self::assertStringContainsString('href="https://example.test/wp-admin/network/plugins.php?plugin_status=active&amp;s=UPayments"', $html);
+        self::assertStringContainsString('href="https://example.test/wp-admin/network/plugins.php?plugin_status=active&amp;s=UPayments%20Plugin"', $html);
         self::assertStringContainsString('Payments started after the switch cannot complete', $html);
     }
 

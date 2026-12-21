@@ -11,6 +11,7 @@ use Simplixi\SUPCheckout\Takeover\Onboarding\DriverHints;
 use Simplixi\SUPCheckout\Takeover\Onboarding\DriverStep;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Onboarding;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Operation;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 use Simplixi\SUPCheckout\Takeover\Quiesce;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 use Simplixi\SUPCheckout\Tests\Takeover\CutoverTest;
@@ -327,8 +328,8 @@ final class DriverStepTest extends TestCase {
         $this->start(Operation::KIND_SWITCH);
 
         self::assertSame(array('blocked', 'official_still_active'), array($this->tick()['outcome'], $this->last['error']));
-        self::assertSame(DriverHints::OFFICIAL, $this->last['hint']);
-        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', $this->last['report']['plugins_url']);
+        self::assertSame(DriverHints::official(Operation::KIND_SWITCH), $this->last['hint']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments%20Plugin', $this->last['report']['plugins_url']);
         self::assertSame(self::OFFICIAL, $this->system->official, 'never deactivated');
     }
 
@@ -515,9 +516,9 @@ final class DriverStepTest extends TestCase {
         $result = $this->tick();
 
         self::assertSame(array('blocked', 'official_active', null), array($result['outcome'], $result['error'], $result['next_delay']));
-        self::assertSame(DriverHints::OFFICIAL, $result['hint']);
-        self::assertSame('Deactivate UPayments on the Plugins screen, then select Continue.', $result['hint']);
-        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', $result['report']['plugins_url']);
+        self::assertSame(DriverHints::official(Operation::KIND_SWITCH), $result['hint']);
+        self::assertSame(PluginsScreen::deactivate_message('switch'), $result['hint']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments%20Plugin', $result['report']['plugins_url']);
         self::assertSame(self::OFFICIAL, $result['report']['official_plugin']);
         self::assertSame(TakeoverState::VERIFIED, self::takeover_status());
         self::assertSame(self::OFFICIAL, $this->system->official, 'never deactivated');
@@ -810,8 +811,8 @@ final class DriverStepTest extends TestCase {
         $this->start(Operation::KIND_ROLLBACK, array('deactivate_official' => true));
 
         self::assertSame(array('blocked', 'official_active'), array($this->tick()['outcome'], $this->last['error']));
-        self::assertSame(DriverHints::OFFICIAL, $this->last['hint']);
-        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', $this->last['report']['plugins_url']);
+        self::assertSame(DriverHints::official(Operation::KIND_ROLLBACK), $this->last['hint']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments%20Plugin', $this->last['report']['plugins_url']);
         self::assertSame(self::OFFICIAL, $this->system->official);
         self::assertSame(TakeoverState::CUT_OVER, self::takeover_status());
     }
@@ -849,9 +850,9 @@ final class DriverStepTest extends TestCase {
 
         self::assertSame('done', $result['outcome'], (string) json_encode($result));
         self::assertSame(array(), $result['report']['warnings']);
-        self::assertSame('To let UPayments process payments again, activate it on the Plugins screen.', $result['hint']);
+        self::assertSame(PluginsScreen::activate_message(), $result['hint']);
         self::assertSame(array(self::OFFICIAL), $result['report']['official_inactive']);
-        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments', $result['report']['plugins_url']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments%20Plugin', $result['report']['plugins_url']);
         self::assertNull($this->system->official, 'never activated');
     }
 

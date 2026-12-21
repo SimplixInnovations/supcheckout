@@ -156,7 +156,8 @@ final class OfficialPluginConflict {
 
     /**
      * The paused notice, worded for the takeover state, with a link to the Plugins screen
-     * filtered to UPayments (the Network Admin one for a network-activated UPayments).
+     * filtered to the official plugin (PluginsScreen::SEARCH; the Network Admin one for a
+     * network-activated UPayments).
      *
      * @return void
      */
@@ -173,7 +174,7 @@ final class OfficialPluginConflict {
             echo '<div class="notice notice-warning"><p><strong>'
                 . esc_html__('SUPCheckout is paused.', 'supcheckout')
                 . '</strong> '
-                . esc_html__('The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the UPayments plugin to switch to SUPCheckout; your gateway settings stay in place.', 'supcheckout')
+                . esc_html__('The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", to switch to SUPCheckout; your gateway settings stay in place.', 'supcheckout')
                 // $network is esc_html__() output and $link is built from esc_url()/esc_html__().
                 . $network . $link // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built, above and in plugins_link().
                 . '</p></div>';
@@ -185,7 +186,7 @@ final class OfficialPluginConflict {
         echo '<div class="notice notice-error"><p><strong>'
             . esc_html__('SUPCheckout is paused.', 'supcheckout')
             . '</strong> '
-            . esc_html__('This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the UPayments plugin now to resume SUPCheckout.', 'supcheckout')
+            . esc_html__('This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", now to resume SUPCheckout.', 'supcheckout')
             . ' '
             . esc_html($way_back)
             . $network . $link // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built, in render_notice() and plugins_link().

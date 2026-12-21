@@ -6,6 +6,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Simplixi\SUPCheckout\Rest\Responses;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Bounded;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Outcome;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 
 /**
  * 0c Task 7: the response envelope, the Outcome → HTTP map, allow-listed projections and
@@ -56,7 +57,7 @@ final class ResponsesTest extends RestTestCase {
 
     /** WordPress.org B1: the refusal points the administrator to the Plugins screen. */
     public function test_an_official_active_refusal_carries_the_plugins_screen_link_and_hint(): void {
-        $data = array('official_plugin' => 'upayments/UPayments.php', 'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', 'hint' => 'Deactivate UPayments on the Plugins screen, then select Continue.');
+        $data = array('official_plugin' => 'upayments/UPayments.php', 'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments%20Plugin', 'hint' => PluginsScreen::deactivate_message('switch'));
 
         $error = Responses::from_outcome(Outcome::fail(Outcome::BLOCKED, 'official_active', 'the official UPayments plugin is active', $data));
 
@@ -64,7 +65,7 @@ final class ResponsesTest extends RestTestCase {
     }
 
     public function test_a_completed_rollback_reports_an_inactive_official_plugin_with_the_plugins_screen_link(): void {
-        $data = array('status' => 'preflight_ok', 'official_inactive' => array('upayments/UPayments.php'), 'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments', 'hint' => 'To let UPayments process payments again, activate it on the Plugins screen.');
+        $data = array('status' => 'preflight_ok', 'official_inactive' => array('upayments/UPayments.php'), 'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments%20Plugin', 'hint' => 'The store is back on the UPayments gateway settings and SUPCheckout keeps taking payments. Activating the plugin named "UPayments" (by UPayments Company) is optional: an administrator can activate it on the Plugins screen if it should take payments instead. SUPCheckout then pauses, so do it only after the payments started before the rollback have completed.');
 
         $response = Responses::from_outcome(Outcome::ok('rolled back', $data + array('result' => array('raw' => true))));
 

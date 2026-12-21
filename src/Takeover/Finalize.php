@@ -65,7 +65,7 @@ defined('ABSPATH') || exit;
  * third-party values, other plugins' data, and everything the official plugin owns: its
  * options, transients, cron events, network options, tables, user meta and "Checkout
  * (Block)" page (WordPress.org readiness S1: reported in `official_data` and the other
- * `reported` entries; UPayments' own uninstall removes them). The takeover's own
+ * `reported` entries; SUPCheckout never deletes another plugin's data). The takeover's own
  * third-party backups exist only for Rollback and are removed.
  *
  * Result: {ok, removed, kept, reported, forced, error, steps, report}; `ok` only with no
@@ -349,7 +349,7 @@ final class Finalize {
      *
      * S1 (WordPress.org readiness): `official_data` names the official plugin's own options,
      * transients, cron events and (R3, multisite) network options that remain; Finalize never
-     * deletes them, UPayments' own uninstall does.
+     * deletes them: the merchant removes them with that plugin's own tools or leaves them.
      *
      * @return array{block_checkout_page: array{page_id:int, status:string}|null, official_tables: list<string>, official_user_meta: array<string, int>, shared_options: list<string>, official_data: array{options:list<string>, transients:list<string>, cron_hooks:list<string>, network_options:list<string>}, callback_route: string}
      */

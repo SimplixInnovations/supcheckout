@@ -417,7 +417,7 @@ if ($phase === 'rollback') {
         supcheckout_cert_assert(strpos($rollback->stdout, $step) !== false, 'the rollback reached ' . $step);
     }
     // WordPress.org B1: the rollback never activates the official plugin; it says how to.
-    supcheckout_cert_assert(strpos($rollback->stdout, 'official_reactivated') === false && strpos($rollback->stdout, 'To let UPayments process payments again, activate it on the Plugins screen.') !== false, 'the rollback leaves the official plugin inactive and says to activate it on the Plugins screen: ' . $rollback->stdout);
+    supcheckout_cert_assert(strpos($rollback->stdout, 'official_reactivated') === false && strpos($rollback->stdout, \Simplixi\SUPCheckout\Takeover\PluginsScreen::activate_message()) !== false, 'the rollback leaves the official plugin inactive and says to activate it on the Plugins screen: ' . $rollback->stdout);
     supcheckout_cert_assert(stripos($rollback->stdout . $rollback->stderr, 'Cannot redeclare') === false && stripos($rollback->stderr, 'Fatal error') === false, 'the real official plugin was never loaded into the booted rollback process');
     supcheckout_matrix_flush();
     supcheckout_cert_assert(!is_plugin_active(SUPCHECKOUT_MATRIX_OFFICIAL), 'the official plugin stays inactive after the rollback');
@@ -465,7 +465,7 @@ if ($phase === 'rerun') {
     // administrator deactivates it and `run` cuts over in the next steps; the switched store
     // is verified by rerun_verify, in a fresh process.
     $run = supcheckout_matrix_wp('supcheckout takeover run --yes --deactivate-official');
-    supcheckout_cert_assert($run->return_code === CliCommands::BLOCKED && strpos($run->stdout . $run->stderr, 'Deactivate UPayments on the Plugins screen') !== false, 'run again after the rollback stops before the cutover while the official plugin is active: ' . $run->stdout . $run->stderr);
+    supcheckout_cert_assert($run->return_code === CliCommands::BLOCKED && strpos($run->stdout . $run->stderr, 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen') !== false, 'run again after the rollback stops before the cutover while the official plugin is active: ' . $run->stdout . $run->stderr);
     supcheckout_matrix_flush();
     supcheckout_cert_assert(is_plugin_active(SUPCHECKOUT_MATRIX_OFFICIAL) && TakeoverState::get()['status'] === TakeoverState::VERIFIED, 'the official plugin stays active and the store verified');
     return;
@@ -840,7 +840,7 @@ if ($phase === 'large_copy') {
     // large_cutover at a web memory limit.
     $run = supcheckout_matrix_wp('supcheckout takeover run --yes');
     $elapsed = microtime(true) - $started;
-    supcheckout_cert_assert($run->return_code === CliCommands::BLOCKED && strpos($run->stdout . $run->stderr, 'the copy is verified but the store was not switched') !== false && strpos($run->stdout . $run->stderr, 'Deactivate UPayments on the Plugins screen') !== false, 'the large store copies and verifies, then waits for the administrator to deactivate the official plugin: ' . substr($run->stdout, -2000) . $run->stderr);
+    supcheckout_cert_assert($run->return_code === CliCommands::BLOCKED && strpos($run->stdout . $run->stderr, 'the copy is verified but the store was not switched') !== false && strpos($run->stdout . $run->stderr, 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen') !== false, 'the large store copies and verifies, then waits for the administrator to deactivate the official plugin: ' . substr($run->stdout, -2000) . $run->stderr);
     supcheckout_cert_note(sprintf('copy + verify of %d orders: %.1f s (budget %d s)', $manifest['orders_count'], $elapsed, $budget));
     supcheckout_cert_assert($elapsed <= $budget, 'the copy completes within the CI budget');
     supcheckout_matrix_save('large-copy.json', array('elapsed' => $elapsed));

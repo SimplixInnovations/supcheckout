@@ -8,6 +8,7 @@ use Simplixi\SUPCheckout\Takeover\Onboarding\Checks;
 use Simplixi\SUPCheckout\Takeover\Onboarding\DriverStep;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Operation;
 use Simplixi\SUPCheckout\Takeover\Onboarding\RateLimiter;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 use Simplixi\SUPCheckout\Tests\Takeover\Onboarding\StaleObjectCache;
 
@@ -98,12 +99,37 @@ final class OnboardingControllerTest extends RestTestCase {
         self::assertSame(array(409, 'supcheckout_official_still_active'), array($response->get_status(), self::error_code($response)));
         self::assertSame(array(
             'status' => 409, 'exit_code' => 7, 'reason' => 'official_still_active',
-            'hint' => 'Deactivate UPayments on the Plugins screen, then select Continue.',
-            'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments',
+            'hint' => PluginsScreen::deactivate_message('switch'),
+            'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments%20Plugin',
             'official_plugin' => 'upayments/UPayments.php',
         ), self::body($response)['data']);
         self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
         self::assertNull(Operation::current());
+    }
+
+    public function test_a_shop_manager_is_told_to_ask_an_administrator_to_deactivate_the_official_plugin(): void {
+        // Review L-1: a user without activate_plugins may start a switch but cannot deactivate
+        // a plugin; the hint is worded for the viewer.
+        self::state(TakeoverState::CUT_OVER, time() - 60);
+        $this->system->official = 'upayments/UPayments.php';
+        $GLOBALS['supcheckout_test_migration_admin']['denied_capabilities'] = array('activate_plugins');
+
+        $response = self::serve('POST', '/onboarding/switch', array('confirm' => true));
+
+        self::assertSame(409, $response->get_status());
+        self::assertSame(PluginsScreen::deactivate_message('switch', false), self::body($response)['data']['hint']);
+        self::assertStringStartsWith('Ask an administrator to deactivate the plugin named "UPayments"', self::body($response)['data']['hint']);
+    }
+
+    public function test_the_status_of_a_blocked_operation_words_the_hint_for_the_viewer(): void {
+        $op = Operation::start(Operation::KIND_ROLLBACK, array(), 1, time() - 120);
+        self::assertIsArray($op);
+        Operation::finish((string) $op['id'], Operation::BLOCKED, 'official_active', PluginsScreen::deactivate_message('rollback'), array(), time() - 60);
+
+        self::assertSame(PluginsScreen::deactivate_message('rollback'), self::body(self::serve('GET', '/onboarding/status'))['data']['operation']['hint'], 'an administrator');
+
+        $GLOBALS['supcheckout_test_migration_admin']['denied_capabilities'] = array('activate_plugins');
+        self::assertSame(PluginsScreen::deactivate_message('rollback', false), self::body(self::serve('GET', '/onboarding/status'))['data']['operation']['hint'], 'a Shop Manager');
     }
 
     public function test_a_failed_enqueue_leaves_no_running_operation_and_returns_503(): void {

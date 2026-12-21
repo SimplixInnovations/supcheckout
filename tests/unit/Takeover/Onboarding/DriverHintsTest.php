@@ -7,6 +7,7 @@ use Simplixi\SUPCheckout\Takeover\Onboarding\Checks;
 use Simplixi\SUPCheckout\Takeover\Onboarding\DriverHints;
 use Simplixi\SUPCheckout\Takeover\Onboarding\DriverStep;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Operation;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 
 /**
  * 0c final review: the driver's operator hints and its pure cooldown predicates, extracted
@@ -29,8 +30,12 @@ final class DriverHintsTest extends TestCase {
 
     /** WordPress.org B1: the official-plugin hint sends the administrator to the Plugins screen. */
     public function test_the_official_hint_is_the_plugins_screen_instruction(): void {
-        self::assertSame('Deactivate UPayments on the Plugins screen, then select Continue.', DriverHints::OFFICIAL);
-        self::assertSame(DriverHints::OFFICIAL, DriverHints::official(), 'the translated hint, untranslated in tests');
+        self::assertSame(PluginsScreen::deactivate_message('switch'), DriverHints::official(Operation::KIND_SWITCH));
+        self::assertSame(PluginsScreen::deactivate_message('rollback'), DriverHints::official(Operation::KIND_ROLLBACK));
+        self::assertSame(PluginsScreen::deactivate_message('abort'), DriverHints::official(Operation::KIND_ABORT));
+        self::assertSame(PluginsScreen::deactivate_message('finalize'), DriverHints::official(Operation::KIND_FINALIZE));
+        self::assertSame(PluginsScreen::deactivate_message('finalize'), DriverHints::official(Operation::KIND_FINALIZE_DRY_RUN));
+        self::assertStringEndsWith('Then run the switch again (wp supcheckout takeover run).', DriverHints::official(Operation::KIND_SWITCH));
     }
 
     public function test_the_stale_claims_hint_names_the_kind_to_start_again(): void {

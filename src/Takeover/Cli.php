@@ -171,8 +171,8 @@ final class Cli {
      * Finalize a cut-over store. IRREVERSIBLE: rollback is no longer possible afterwards.
      * Removes legacy UPayments names only where the SUPCheckout copy verifies equal (values
      * that differ are kept and reported, exit 8) and the legacy billing table once it
-     * matches the new one. The official plugin's own data is only reported: its own
-     * uninstall removes it. Never the legacy callback route,
+     * matches the new one. The official plugin's own data is only reported:
+     * SUPCheckout never deletes another plugin's data. Never the legacy callback route,
      * other plugins' data or the official "Checkout (Block)" page. Allowed 30 days after the
      * cutover. Rerunnable.
      *

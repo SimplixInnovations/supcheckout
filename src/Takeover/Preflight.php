@@ -854,7 +854,7 @@ final class Preflight {
             return null;
         }
         return self::finding(self::FACT, self::OFFICIAL_ONLY_NAMES,
-            __('Data written only by the official UPayments plugin was found. SUPCheckout never removes it, not even at Finalize; UPayments\' own uninstall removes it (delete the UPayments plugin on the Plugins screen).', 'supcheckout'),
+            __('Data written only by the official UPayments plugin was found. SUPCheckout never deletes another plugin\'s data, not even at Finalize: Finalize lists what remains so you can remove it with that plugin\'s own tools or leave it.', 'supcheckout'),
             $names);
     }
 

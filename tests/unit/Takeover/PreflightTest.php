@@ -730,7 +730,7 @@ final class PreflightTest extends TestCase {
             'network_options' => array(),
         ), $fact['data']);
         // S1 (WordPress.org readiness): Finalize never removes it either.
-        self::assertSame('Data written only by the official UPayments plugin was found. SUPCheckout never removes it, not even at Finalize; UPayments\' own uninstall removes it (delete the UPayments plugin on the Plugins screen).', $fact['message']);
+        self::assertSame('Data written only by the official UPayments plugin was found. SUPCheckout never deletes another plugin\'s data, not even at Finalize: Finalize lists what remains so you can remove it with that plugin\'s own tools or leave it.', $fact['message']);
         self::assertSame(array(), $db->executed_matching('SELECT meta_key FROM'), 'a single site has no sitemeta to read');
 
         $query = $db->executed_matching('option_name IN (')[0];

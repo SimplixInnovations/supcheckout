@@ -195,7 +195,7 @@ final class CliCommandsTest extends TestCase {
         self::assertSame(array('pay-1'), $orders[0]->persisted_values('_supcheckout_payment_id'));
         self::assertFalse(get_option(Keys::SETTINGS_OPTION, false), 'Cutover never ran');
         self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
-        self::assertStringContainsString('Deactivate UPayments on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $this->printed());
+        self::assertStringContainsString('Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $this->printed());
         self::assertStringNotContainsString('--deactivate-official', $this->printed());
         self::assertFalse(Quiesce::is_active($this->system->now), 'before Cutover takes the lease');
 
@@ -402,7 +402,7 @@ final class CliCommandsTest extends TestCase {
         self::assertSame(CliCommands::OFFICIAL_STILL_ACTIVE, $this->cli()->run(true));
 
         self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
-        self::assertStringContainsString('Deactivate UPayments on the Plugins screen', $this->printed());
+        self::assertStringContainsString('Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen', $this->printed());
         self::assertStringNotContainsString('--deactivate-official', $this->printed());
         self::assertStringNotContainsString('Success', $this->printed());
 
@@ -466,7 +466,7 @@ final class CliCommandsTest extends TestCase {
         self::assertSame(array('pay-1'), $orders[0]->persisted_values('UPayments_PaymentID'));
         self::assertFalse(get_option(Keys::SETTINGS_OPTION, false));
         self::assertStringContainsString('Success: rolled back', $this->printed());
-        self::assertStringContainsString('next: To let UPayments process payments again, activate it on the Plugins screen. (https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments)', $this->printed());
+        self::assertStringContainsString('next: The store is back on the UPayments gateway settings and SUPCheckout keeps taking payments. Activating the plugin named "UPayments" (by UPayments Company) is optional: an administrator can activate it on the Plugins screen if it should take payments instead. SUPCheckout then pauses, so do it only after the payments started before the rollback have completed. (https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments%20Plugin)', $this->printed());
         self::assertStringNotContainsString('official_reactivated', $this->printed());
     }
 
@@ -517,7 +517,7 @@ final class CliCommandsTest extends TestCase {
         self::assertSame(CliCommands::BLOCKED, $this->cli()->rollback(true));
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
         self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
-        self::assertStringContainsString('nothing was rolled back. Deactivate UPayments on the Plugins screen', $this->printed());
+        self::assertStringContainsString('nothing was rolled back. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen', $this->printed());
         self::assertStringNotContainsString('--deactivate-official', $this->printed());
 
         $this->system->official = null;
@@ -542,7 +542,7 @@ final class CliCommandsTest extends TestCase {
 
         self::assertSame(CliCommands::CONFLICTS, $this->cli()->rollback(true));
 
-        self::assertStringContainsString('next: To let UPayments process payments again, activate it on the Plugins screen.', $this->printed());
+        self::assertStringContainsString('next: The store is back on the UPayments gateway settings and SUPCheckout keeps taking payments. Activating the plugin named "UPayments" (by UPayments Company) is optional: an administrator can activate it on the Plugins screen if it should take payments instead. SUPCheckout then pauses, so do it only after the payments started before the rollback have completed.', $this->printed());
     }
 
     public function test_abort_moves_a_verified_store_back_to_preflight_ok(): void {

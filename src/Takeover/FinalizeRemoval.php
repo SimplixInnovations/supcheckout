@@ -34,8 +34,8 @@ defined('ABSPATH') || exit;
  *   it is fail-safe; settings reads after cutover take woocommerce_supcheckout_settings first);
  * - official: report-only (WordPress.org readiness S1). Finalize never deletes the official
  *   plugin's own data: its Keys::official_only() cron events, options, transients, tables,
- *   user meta and pages stay, and Finalize reports their names (official_data()); UPayments'
- *   own uninstall removes them. The phase is kept, as a no-op unit, so a removal progress
+ *   user meta and pages stay, and Finalize reports their names (official_data()); the merchant
+ *   removes them with that plugin's own tools or leaves them. The phase is kept, as a no-op unit, so a removal progress
  *   stored by an earlier build resumes;
  * - ephemeral: legacy rows by storage type (Keys::ephemeral_storage()): plain options by
  *   name, transients through delete_transient() plus orphaned timeout rows; GET_LOCK() names
@@ -250,7 +250,7 @@ final class FinalizeRemoval {
 
     /**
      * S1 + R3: the names of the official plugin's own data that remain, for Finalize's report.
-     * Nothing here is ever removed: UPayments' own uninstall removes it. Network options are
+     * Nothing here is ever removed (SUPCheckout never deletes another plugin's data). Network options are
      * the official update checker's state on multisite (sitemeta of the current network).
      * Names only, never a value.
      *

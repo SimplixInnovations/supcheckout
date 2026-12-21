@@ -139,7 +139,7 @@ case "$step" in
       printf '%s\n' "$out"
       echo "MATRIX: resumed run attempt $attempt exited $code"
       if [[ "$code" -eq 2 ]]; then
-        grep -q 'Deactivate UPayments on the Plugins screen' <<<"$out" || { echo 'The blocked run did not say how to continue' >&2; exit 76; }
+        grep -qF 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen' <<<"$out" || { echo 'The blocked run did not say how to continue' >&2; exit 76; }
         "$wp_cli" plugin is-active upayments --path="$wp_root" || { echo 'The blocked run changed the official plugin activation' >&2; exit 77; }
         exit 0
       fi

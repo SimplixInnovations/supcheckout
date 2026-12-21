@@ -162,8 +162,8 @@ final class OfficialActivationContractTest extends TestCase {
         self::assertSame(self::OFFICIAL, $this->system->official, 'still active: only the administrator deactivates it');
         self::assertSame(self::OFFICIAL, $outcome->data()['official_plugin']);
         self::assertSame(PluginsScreen::url('active'), $outcome->data()['plugins_url']);
-        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', $outcome->data()['plugins_url']);
-        self::assertSame('Deactivate UPayments on the Plugins screen, then select Continue.', $outcome->data()['hint']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments%20Plugin', $outcome->data()['plugins_url']);
+        self::assertSame(PluginsScreen::deactivate_message('switch'), $outcome->data()['hint']);
         self::assertStringContainsString('the store was not switched', $outcome->message());
         self::assertStringContainsString('Plugins screen', $outcome->message());
         self::assertStringNotContainsString('--deactivate-official', $outcome->message());

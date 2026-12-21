@@ -116,7 +116,7 @@ final class OnboardingTest extends TestCase {
         $this->system->official = 'upayments/UPayments.php';
         $outcome = $this->onboarding()->plan_run();
         self::assertSame(Outcome::OFFICIAL_STILL_ACTIVE, $outcome->code());
-        self::assertSame('cut over, but the official UPayments plugin (upayments/UPayments.php) is active again; SUPCheckout stays paused. Deactivate UPayments on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $outcome->message());
+        self::assertSame('cut over, but the official UPayments plugin (upayments/UPayments.php) is active again; SUPCheckout stays paused. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $outcome->message());
     }
 
     public function test_plan_run_on_cut_over_never_plans_a_deactivation_even_for_an_old_caller(): void {
@@ -238,7 +238,7 @@ final class OnboardingTest extends TestCase {
     public function test_require_official_inactive_for_a_switch_is_blocked_official_active(): void {
         $outcome = $this->onboarding()->require_official_inactive('switch');
         self::assertSame(array(Outcome::BLOCKED, 'official_active'), array($outcome->code(), $outcome->reason()));
-        self::assertSame('the official UPayments plugin (upayments/UPayments.php) is active; the copy is verified but the store was not switched. Deactivate UPayments on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $outcome->message());
+        self::assertSame('the official UPayments plugin (upayments/UPayments.php) is active; the copy is verified but the store was not switched. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $outcome->message());
         self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
         self::assertArrayNotHasKey(Rollback::OFFICIAL_RECORD, array_filter(TakeoverState::get()), 'nothing recorded');
     }

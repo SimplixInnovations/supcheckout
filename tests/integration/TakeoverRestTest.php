@@ -628,8 +628,8 @@ if ($phase === 'rest_paused') {
     // plugin is active, with the Plugins-screen hint and link. Nothing deactivates it.
     $blocked = supcheckout_takeover_rest_drive($switch_id);
     supcheckout_cert_assert($blocked['outcome'] === Operation::BLOCKED && $blocked['error'] === 'official_active', 'the switch stops blocked with official_active: ' . wp_json_encode($blocked));
-    supcheckout_cert_assert($blocked['hint'] === 'Deactivate UPayments on the Plugins screen, then select Continue.', 'the hint says to deactivate UPayments on the Plugins screen: ' . wp_json_encode($blocked['hint']));
-    supcheckout_cert_assert(isset($blocked['report']['plugins_url']) && strpos((string) $blocked['report']['plugins_url'], 'plugins.php?plugin_status=active&s=UPayments') !== false, 'the report links the filtered Plugins screen: ' . wp_json_encode($blocked['report']));
+    supcheckout_cert_assert($blocked['hint'] === \Simplixi\SUPCheckout\Takeover\PluginsScreen::deactivate_message('switch') && strpos((string) $blocked['hint'], 'Then run the switch again (wp supcheckout takeover run).') !== false, 'the hint names the official plugin and the switch to run again: ' . wp_json_encode($blocked['hint']));
+    supcheckout_cert_assert(isset($blocked['report']['plugins_url']) && strpos((string) $blocked['report']['plugins_url'], 'plugins.php?plugin_status=active&s=UPayments%20Plugin') !== false, 'the report links the filtered Plugins screen: ' . wp_json_encode($blocked['report']));
     foreach (array('preflight_passed', 'copy_verified') as $step) {
         supcheckout_cert_assert(in_array($step, $blocked['steps'], true), 'the blocked switch reached ' . $step . ': ' . wp_json_encode($blocked['steps']));
     }
@@ -749,7 +749,7 @@ if ($phase === 'rest_rollback') {
     supcheckout_cert_note('rollback warnings: ' . wp_json_encode($op['report']['warnings'] ?? null));
     // WordPress.org B1: the rollback never activates the official plugin; it says how to.
     supcheckout_cert_assert(!in_array('official_reactivated', $op['steps'], true) && !supcheckout_takeover_rest_official_active(), 'the rollback leaves the official plugin inactive: ' . wp_json_encode($op['steps']));
-    supcheckout_cert_assert($op['hint'] === 'To let UPayments process payments again, activate it on the Plugins screen.' && strpos((string) ($op['report']['plugins_url'] ?? ''), 'plugins.php?plugin_status=inactive&s=UPayments') !== false, 'the rollback hints to activate it on the filtered Plugins screen: ' . wp_json_encode(array($op['hint'], $op['report'])));
+    supcheckout_cert_assert($op['hint'] === \Simplixi\SUPCheckout\Takeover\PluginsScreen::activate_message() && strpos((string) ($op['report']['plugins_url'] ?? ''), 'plugins.php?plugin_status=inactive&s=UPayments%20Plugin') !== false, 'the rollback hints to activate it on the filtered Plugins screen: ' . wp_json_encode(array($op['hint'], $op['report'])));
     $activate = supcheckout_takeover_cert_admin_official('activate');
     supcheckout_cert_assert($activate->return_code === 0 && supcheckout_takeover_rest_official_active(), 'the administrator activates the official plugin stand-in again: ' . $activate->stdout . $activate->stderr);
     TakeoverState::refresh();

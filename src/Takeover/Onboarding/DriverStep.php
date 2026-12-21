@@ -427,7 +427,7 @@ final class DriverStep {
         } elseif ($reason === 'official_active') {
             $this->next('retire', 0, $report);
         } elseif ($cutover->code() === Outcome::OFFICIAL_STILL_ACTIVE) {
-            $this->end(Operation::BLOCKED, 'official_still_active', DriverHints::official(), $report);
+            $this->end(Operation::BLOCKED, 'official_still_active', DriverHints::official((string) $this->op['kind']), $report);
         } elseif ($cutover->code() === Outcome::STATE) {
             TakeoverState::refresh();
             $status = (string) TakeoverState::get()['status'];
@@ -488,7 +488,7 @@ final class DriverStep {
                 return;
             }
             if (!empty($plan->data()['requires_official_inactive'])) {
-                $official = $this->onboarding->require_official_inactive('rollback');
+                $official = $this->onboarding->require_official_inactive($mode);
                 if (!$official->is_ok()) {
                     $this->refused($official);
                     return;
@@ -562,7 +562,7 @@ final class DriverStep {
             $hint = isset($engine['report']['settings_diverged']) ? DriverHints::SETTINGS_KEPT : $inactive_hint;
             $this->end(Operation::DONE, null, $hint, $report + array('warnings' => array($conflict_as)));
         } elseif ($outcome->code() === Outcome::BLOCKED) {
-            $this->end(Operation::BLOCKED, $reason, DriverHints::official(), $report);
+            $this->end(Operation::BLOCKED, $reason, DriverHints::official((string) $this->op['kind']), $report);
         } elseif ($reason === 'stale_claims') {
             $this->end(Operation::FAILED, 'stale_claims', DriverHints::stale_claims((string) $this->op['kind']), $report);
         } else {
@@ -648,7 +648,7 @@ final class DriverStep {
     private function refused(Outcome $outcome) {
         $blocked = in_array($outcome->code(), array(Outcome::BLOCKED, Outcome::OFFICIAL_STILL_ACTIVE), true);
         $reason = $outcome->reason() === null ? 'error' : (string) $outcome->reason();
-        $hint = $blocked ? DriverHints::official() : ($reason === 'stale_claims' ? DriverHints::stale_claims((string) $this->op['kind']) : null);
+        $hint = $blocked ? DriverHints::official((string) $this->op['kind']) : ($reason === 'stale_claims' ? DriverHints::stale_claims((string) $this->op['kind']) : null);
         $this->end($blocked ? Operation::BLOCKED : Operation::FAILED, $reason, $hint, self::outcome_report($outcome));
     }
 

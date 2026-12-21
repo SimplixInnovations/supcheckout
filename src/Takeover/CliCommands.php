@@ -255,7 +255,7 @@ final class CliCommands {
             return $this->fail(self::ERROR, 'aborted; nothing changed');
         }
         if ($plan->data()['requires_official_inactive']) {
-            $official = $this->onboarding->require_official_inactive('rollback');
+            $official = $this->onboarding->require_official_inactive($mode);
             if (!$official->is_ok()) {
                 return $this->finish($official);
             }

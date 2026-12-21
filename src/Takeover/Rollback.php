@@ -668,9 +668,9 @@ final class Rollback {
      * Step 11 (WordPress.org B1): SUPCheckout never activates the official plugin. An active
      * one (the administrator activated it meanwhile) pauses SUPCheckout, so its own sweep is
      * stopped; an installed but inactive one is reported as `official_inactive`, and the
-     * caller tells the administrator to activate it on the Plugins screen if UPayments should
-     * process payments again. Until then SUPCheckout keeps serving the store on the UPayments
-     * identities.
+     * caller says that SUPCheckout keeps serving the store on the UPayments identities and
+     * that activating UPayments on the Plugins screen is optional and pauses SUPCheckout
+     * (PluginsScreen::activate_message()).
      *
      * @return void
      */

@@ -271,7 +271,7 @@ if ($phase === 'paused') {
     $refused = supcheckout_takeover_cert_wp('supcheckout takeover run --yes');
     supcheckout_cert_assert($refused->return_code === CliCommands::BLOCKED, 'run exits 2 while the official plugin is active: ' . $refused->stdout . $refused->stderr);
     supcheckout_cert_assert(strpos($refused->stdout, 'takeover copy: verified') !== false, 'the copy itself still ran and verified');
-    supcheckout_cert_assert(strpos($refused->stdout . $refused->stderr, 'Deactivate UPayments on the Plugins screen (or run `wp plugin deactivate ' . SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL . '`), then rerun') !== false, 'the refusal says to deactivate it on the Plugins screen and rerun: ' . $refused->stdout . $refused->stderr);
+    supcheckout_cert_assert(strpos($refused->stdout . $refused->stderr, 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate ' . SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL . '`), then rerun') !== false, 'the refusal says to deactivate it on the Plugins screen and rerun: ' . $refused->stdout . $refused->stderr);
     supcheckout_cert_assert(is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the refused run left the official plugin active');
     // The retired consent flag is accepted from an older script and ignored.
     $retired = supcheckout_takeover_cert_wp('supcheckout takeover run --yes --deactivate-official');
@@ -333,7 +333,7 @@ if ($phase === 'verify') {
     $paused = supcheckout_takeover_cert_wp('eval "echo defined(\'SUPCHECKOUT_VERSION\') ? \'booted\' : \'paused\';"');
     supcheckout_cert_assert($paused->return_code === 0 && trim($paused->stdout) === 'paused', 'the next fresh process pauses SUPCheckout: ' . $paused->stdout . $paused->stderr);
     $still = supcheckout_takeover_cert_wp('supcheckout takeover run --yes');
-    supcheckout_cert_assert($still->return_code === CliCommands::OFFICIAL_STILL_ACTIVE && strpos($still->stdout . $still->stderr, 'Deactivate UPayments on the Plugins screen') !== false, 'run on the cut-over store stops with official_still_active (exit 7) and the instruction: ' . $still->stdout . $still->stderr);
+    supcheckout_cert_assert($still->return_code === CliCommands::OFFICIAL_STILL_ACTIVE && strpos($still->stdout . $still->stderr, 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen') !== false, 'run on the cut-over store stops with official_still_active (exit 7) and the instruction: ' . $still->stdout . $still->stderr);
     $deactivate = supcheckout_takeover_cert_admin_official('deactivate');
     supcheckout_cert_assert($deactivate->return_code === 0 && !is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the administrator deactivates it again: ' . $deactivate->stdout . $deactivate->stderr);
     $booted = supcheckout_takeover_cert_wp('eval "echo defined(\'SUPCHECKOUT_VERSION\') ? \'booted\' : \'paused\';"');
@@ -369,7 +369,7 @@ if ($phase === 'rollback') {
         supcheckout_cert_assert(strpos($rollback->stdout, $step) !== false, 'the rollback reached ' . $step);
     }
     supcheckout_cert_assert(strpos($rollback->stdout, 'official_reactivated') === false, 'the rollback reactivates nothing');
-    supcheckout_cert_assert(strpos($rollback->stdout, 'To let UPayments process payments again, activate it on the Plugins screen.') !== false, 'the rollback says to activate the official plugin on the Plugins screen: ' . $rollback->stdout);
+    supcheckout_cert_assert(strpos($rollback->stdout, \Simplixi\SUPCheckout\Takeover\PluginsScreen::activate_message()) !== false, 'the rollback says to activate the official plugin on the Plugins screen: ' . $rollback->stdout);
     supcheckout_cert_assert(strpos($rollback->stdout, 'rolled_back') < strpos($rollback->stdout, 'copies_removed'), 'the transition happens before the copies are removed');
     supcheckout_cert_assert(strpos($rollback->stdout . $rollback->stderr, 'Cannot redeclare') === false, 'the rollback never loaded the official main file into the booted process');
     wp_cache_delete('alloptions', 'options');
@@ -559,8 +559,8 @@ if ($phase === 'finalize') {
     update_option('_transient_timeout_upayments_cron_lock', time() - 60, false);
     update_option('_transient_upayments_cron_lock', '1', false);
     // Official 3.1.2 and later: the update checker's slug is woocommerce-upayments (Finalize
-    // reports its option and cron event and keeps them: S1, UPayments' own uninstall removes
-    // them). Official 3.2: a phone-derived customer token in user meta (Finalize keeps it and
+    // reports its option and cron event and keeps them: S1, SUPCheckout never deletes another
+    // plugin's data). Official 3.2: a phone-derived customer token in user meta (Finalize keeps it and
     // reports the user count).
     update_option('external_updates-woocommerce-upayments', array('lastCheck' => time()), false);
     if (wp_next_scheduled('puc_cron_check_updates-woocommerce-upayments') === false) {
@@ -628,7 +628,7 @@ if ($phase === 'finalize') {
     supcheckout_cert_assert(strpos($finalize->stdout . $finalize->stderr, 'removal_unsettled') === false, 'the removal settled (no late writer kept recreating legacy names)');
     $steps = supcheckout_takeover_cert_steps($finalize->stdout, 'finalize');
     supcheckout_cert_assert(strpos($finalize->stdout, 'reported (never removed): data of the official UPayments plugin: ') !== false
-        && strpos($finalize->stdout, "UPayments' own uninstall removes it") !== false, 'S1: finalize prints the official data it keeps and who removes it: ' . $finalize->stdout);
+        && strpos($finalize->stdout, "SUPCheckout never deletes another plugin's data") !== false, 'S1: finalize prints the official data it keeps: ' . $finalize->stdout);
     foreach (array('quiesced', 'verified', 'finalized', 'caches_flushed', 'orders_removed', 'official_reported', 'legacy_swept', 'settling', 'rescanned', 'legacy_removed') as $step) {
         supcheckout_cert_assert(in_array($step, $steps, true), 'finalize reached ' . $step . ': ' . wp_json_encode($steps));
     }

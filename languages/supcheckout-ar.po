@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-21T14:21:29+00:00\n"
+"PO-Revision-Date: 2026-12-21T15:00:00+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -489,32 +489,32 @@ msgstr ""
 msgid "Google Pay"
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:169
+#: src/Gateway/OfficialPluginConflict.php:170
 msgid "UPayments is network-activated, which pauses SUPCheckout on every site of this network; only a network administrator can deactivate it, on the Network Admin Plugins screen."
 msgstr "إضافة UPayments مفعّلة على مستوى الشبكة، وهذا يوقف SUPCheckout مؤقتًا على كل مواقع هذه الشبكة؛ ولا يستطيع تعطيلها إلا مسؤول الشبكة، من شاشة الإضافات في إدارة الشبكة."
 
-#: src/Gateway/OfficialPluginConflict.php:174
-#: src/Gateway/OfficialPluginConflict.php:186
+#: src/Gateway/OfficialPluginConflict.php:175
+#: src/Gateway/OfficialPluginConflict.php:187
 msgid "SUPCheckout is paused."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:176
-msgid "The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the UPayments plugin to switch to SUPCheckout; your gateway settings stay in place."
-msgstr ""
+#: src/Gateway/OfficialPluginConflict.php:177
+msgid "The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the plugin named \"UPayments\" (by UPayments Company), not \"SUPCheckout for UPayments\", to switch to SUPCheckout; your gateway settings stay in place."
+msgstr "إضافة UPayments مفعّلة أيضًا، ولا يمكن تشغيل الإضافتين معًا. تواصل UPayments معالجة المدفوعات إلى أن تنتقل. عطّل الإضافة المسماة \"UPayments\" (من UPayments Company)، وليس \"SUPCheckout for UPayments\"، للانتقال إلى SUPCheckout؛ تبقى إعدادات بوابة الدفع كما هي."
 
-#: src/Gateway/OfficialPluginConflict.php:183
+#: src/Gateway/OfficialPluginConflict.php:184
 msgid "To go back to UPayments, deactivate it first and then roll back the switch in SUPCheckout."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:184
+#: src/Gateway/OfficialPluginConflict.php:185
 msgid "The switch is final, so the UPayments plugin cannot take this store back."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:188
-msgid "This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the UPayments plugin now to resume SUPCheckout."
-msgstr ""
+#: src/Gateway/OfficialPluginConflict.php:189
+msgid "This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the plugin named \"UPayments\" (by UPayments Company), not \"SUPCheckout for UPayments\", now to resume SUPCheckout."
+msgstr "انتقل هذا المتجر بالفعل إلى SUPCheckout، وإضافة UPayments مفعّلة مرة أخرى. لا يمكن إكمال المدفوعات التي بدأت بعد الانتقال ما دام SUPCheckout متوقفًا مؤقتًا، ولا تملك UPayments إعدادات البوابة التي تغيّرت بعد الانتقال. عطّل الإضافة المسماة \"UPayments\" (من UPayments Company)، وليس \"SUPCheckout for UPayments\"، الآن لاستئناف SUPCheckout."
 
-#: src/Gateway/OfficialPluginConflict.php:204
+#: src/Gateway/OfficialPluginConflict.php:205
 msgid "Go to the Plugins screen"
 msgstr "الانتقال إلى شاشة الإضافات"
 
@@ -1248,13 +1248,41 @@ msgstr ""
 msgid "No cache layer needs a manual step."
 msgstr ""
 
-#: src/Takeover/PluginsScreen.php:35
-msgid "Deactivate UPayments on the Plugins screen, then select Continue."
-msgstr "عطّل UPayments من شاشة الإضافات، ثم اختر «متابعة»."
+#: src/Takeover/PluginsScreen.php:62
+msgid "Deactivate the plugin named \"UPayments\" (by UPayments Company) on the Plugins screen, not \"SUPCheckout for UPayments\"."
+msgstr "عطّل الإضافة المسماة \"UPayments\" (من UPayments Company) من شاشة الإضافات، وليس \"SUPCheckout for UPayments\"."
 
-#: src/Takeover/PluginsScreen.php:40
-msgid "To let UPayments process payments again, activate it on the Plugins screen."
-msgstr "لكي تعود UPayments إلى معالجة المدفوعات، فعّلها من شاشة الإضافات."
+#: src/Takeover/PluginsScreen.php:63
+msgid "Ask an administrator to deactivate the plugin named \"UPayments\" (by UPayments Company) on the Plugins screen, not \"SUPCheckout for UPayments\"."
+msgstr "اطلب من مسؤول الموقع تعطيل الإضافة المسماة \"UPayments\" (من UPayments Company) من شاشة الإضافات، وليس \"SUPCheckout for UPayments\"."
+
+#. translators: %s: the WP-CLI command that runs the rollback.
+#: src/Takeover/PluginsScreen.php:67
+#, php-format
+msgid "Then run the rollback again (%s)."
+msgstr "ثم شغّل التراجع مرة أخرى (%s)."
+
+#. translators: %s: the WP-CLI command that runs the abort.
+#: src/Takeover/PluginsScreen.php:71
+#, php-format
+msgid "Then run the abort again (%s)."
+msgstr "ثم شغّل الإلغاء مرة أخرى (%s)."
+
+#. translators: %s: the WP-CLI command that runs Finalize.
+#: src/Takeover/PluginsScreen.php:75
+#, php-format
+msgid "Then run Finalize again (%s)."
+msgstr "ثم شغّل الإنهاء مرة أخرى (%s)."
+
+#. translators: %s: the WP-CLI command that runs the switch.
+#: src/Takeover/PluginsScreen.php:79
+#, php-format
+msgid "Then run the switch again (%s)."
+msgstr "ثم شغّل الانتقال مرة أخرى (%s)."
+
+#: src/Takeover/PluginsScreen.php:92
+msgid "The store is back on the UPayments gateway settings and SUPCheckout keeps taking payments. Activating the plugin named \"UPayments\" (by UPayments Company) is optional: an administrator can activate it on the Plugins screen if it should take payments instead. SUPCheckout then pauses, so do it only after the payments started before the rollback have completed."
+msgstr "عاد المتجر إلى إعدادات بوابة UPayments ويواصل SUPCheckout استلام المدفوعات. تفعيل الإضافة المسماة \"UPayments\" (من UPayments Company) اختياري: يمكن لمسؤول الموقع تفعيلها من شاشة الإضافات إذا أردت أن تستلم المدفوعات بدلًا منه. عندها يتوقف SUPCheckout مؤقتًا، لذا لا تفعل ذلك إلا بعد اكتمال المدفوعات التي بدأت قبل التراجع."
 
 #: src/Takeover/Preflight.php:275
 msgid "The official UPayments plugin is active. SUPCheckout stays paused until UPayments is deactivated on the Plugins screen; the switch stops before its last step until then."
@@ -1371,8 +1399,8 @@ msgid "A cache answered the payment callback test request. Exclude wc-api reques
 msgstr ""
 
 #: src/Takeover/Preflight.php:857
-msgid "Data written only by the official UPayments plugin was found. SUPCheckout never removes it, not even at Finalize; UPayments' own uninstall removes it (delete the UPayments plugin on the Plugins screen)."
-msgstr "عُثر على بيانات كتبتها إضافة UPayments الرسمية وحدها. لا يحذفها SUPCheckout أبدًا، ولا حتى عند الإنهاء؛ وتحذفها عملية إلغاء التثبيت الخاصة بـ UPayments (احذف إضافة UPayments من شاشة الإضافات)."
+msgid "Data written only by the official UPayments plugin was found. SUPCheckout never deletes another plugin's data, not even at Finalize: Finalize lists what remains so you can remove it with that plugin's own tools or leave it."
+msgstr "عُثر على بيانات كتبتها إضافة UPayments الرسمية وحدها. لا يحذف SUPCheckout أبدًا بيانات إضافة أخرى، ولا حتى عند الإنهاء: يعرض الإنهاء ما تبقى لتتمكن من حذفه بأدوات تلك الإضافة نفسها أو تركه."
 
 #: src/Takeover/Preflight.php:880
 msgid "User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept; SUPCheckout never reads or deletes it. The count covers every user of this WordPress installation (the whole network on multisite)."

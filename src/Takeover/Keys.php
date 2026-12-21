@@ -217,7 +217,7 @@ final class Keys {
      * Written only by the official plugin (or, for the table, by SUPCheckout's dead
      * Subscription\Manager listener, removed in 0b Task 7: nothing ever fired its hook).
      * Nothing copies them. Preflight and Finalize report them and never delete any of them
-     * (WordPress.org readiness S1): UPayments' own uninstall removes them. On multisite the
+     * (WordPress.org readiness S1: SUPCheckout never deletes another plugin's data). On multisite the
      * update checker's state is also read from sitemeta, report-only (R3).
      *
      * The update-checker names carry the official plugin's update-checker slug, which

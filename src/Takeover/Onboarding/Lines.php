@@ -85,7 +85,7 @@ final class Lines {
         }
         if ($parts !== array()) {
             // S1: Finalize never deletes the official plugin's own data.
-            $lines[] = 'reported (never removed): data of the official UPayments plugin: ' . implode(' ', $parts) . '; UPayments\' own uninstall removes it (delete the UPayments plugin on the Plugins screen)';
+            $lines[] = 'reported (never removed): data of the official UPayments plugin: ' . implode(' ', $parts) . '; SUPCheckout never deletes another plugin\'s data: remove it with that plugin\'s own tools or leave it';
         }
         if (isset($reported['callback_route'])) {
             $lines[] = 'kept forever: the legacy callback route ' . (string) $reported['callback_route'];

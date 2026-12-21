@@ -17,8 +17,6 @@ final class DriverHints {
     public const STATE = 'the takeover state changed meanwhile; check the status, then start again';
     public const BUSY = 'another takeover step holds the store; wait until it ends (at most 15 minutes), then start again';
     public const PREFLIGHT = 'fix the blocking preflight findings, then start again';
-    /** The untranslated official_active hint; the driver stores official(), its translation. */
-    public const OFFICIAL = 'Deactivate UPayments on the Plugins screen, then select Continue.';
     public const MISMATCH = 'review the mismatches; the store was not switched';
     /** A5-04: the gateway settings copy kept by a `settings_diverged` rollback (preflight or rollback). */
     public const SETTINGS_KEPT = Rollback::SETTINGS_DIVERGED_HINT;
@@ -27,12 +25,32 @@ final class DriverHints {
 
     /**
      * WordPress.org B1: SUPCheckout never deactivates the official plugin; the administrator
-     * does, on the Plugins screen, and then continues the operation.
+     * does, on the Plugins screen, and then runs the operation again. Stored in the
+     * administrator's wording; the REST view rewords it for a viewer without
+     * `activate_plugins` (OnboardingController::operation_view()).
      *
-     * @return string OFFICIAL, translated.
+     * @param string $kind Operation kind.
+     * @return string PluginsScreen::deactivate_message() for the step to run again.
      */
-    public static function official() {
-        return PluginsScreen::deactivate_message();
+    public static function official($kind) {
+        return PluginsScreen::deactivate_message(self::official_operation($kind));
+    }
+
+    /**
+     * @param string $kind Operation kind.
+     * @return string The PluginsScreen operation: finalize (and its dry run), rollback, abort, else switch.
+     */
+    public static function official_operation($kind) {
+        switch ($kind) {
+            case Operation::KIND_ROLLBACK:
+                return 'rollback';
+            case Operation::KIND_ABORT:
+                return 'abort';
+            case Operation::KIND_FINALIZE:
+            case Operation::KIND_FINALIZE_DRY_RUN:
+                return 'finalize';
+        }
+        return 'switch';
     }
 
     /**
