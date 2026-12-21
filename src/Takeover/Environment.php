@@ -230,7 +230,7 @@ final class Environment {
 
     /**
      * @param string $name One of prefix, options, posts, postmeta, usermeta, sitemeta, terms,
-     *                     term_taxonomy, actionscheduler_actions, orders, orders_meta,
+     *                     term_taxonomy, actionscheduler_actions, orders, orders_meta, payment_tokens,
      *                     icl_strings, icl_string_translations.
      *                     usermeta, sitemeta, terms and term_taxonomy are '' when the
      *                     database object does not name them.
@@ -238,6 +238,36 @@ final class Environment {
      */
     public function table($name) {
         return isset($this->tables[$name]) ? $this->tables[$name] : '';
+    }
+
+    /**
+     * Whether a table exists, by a portable `SHOW TABLES LIKE` probe (no information_schema),
+     * compared case-insensitively (lower_case_table_names). Null when the probe failed.
+     *
+     * @param string $name Full table name.
+     * @return bool|null
+     */
+    public function table_present($name) {
+        $name = (string) $name;
+        if ($name === '' || !$this->has_db()) {
+            return null;
+        }
+        $rows = $this->select('get_col', 'SHOW TABLES LIKE %s', array($this->esc_like($name)));
+        if (!is_array($rows) || $this->db_failed()) {
+            return null;
+        }
+        foreach ($rows as $row) {
+            if (is_string($row) && strtolower($row) === strtolower($name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return bool Whether the last statement set wpdb::$last_error. */
+    private function db_failed() {
+        $db = $this->fields['db'];
+        return is_object($db) && isset($db->last_error) && is_string($db->last_error) && $db->last_error !== '';
     }
 
     /** @return bool */
@@ -520,6 +550,8 @@ final class Environment {
             // Action Scheduler (ships with WooCommerce); may not exist.
             'actionscheduler_actions' => $prefix . 'actionscheduler_actions',
             'orders' => $prefix . 'wc_orders',
+            // WooCommerce saved payment tokens (FreshInstall, review L3); may not exist.
+            'payment_tokens' => $prefix . 'woocommerce_payment_tokens',
             'orders_meta' => $prefix . 'wc_orders_meta',
             // WPML String Translation; may not exist (Checks::multilingual() checks first).
             'icl_strings' => $prefix . 'icl_strings',

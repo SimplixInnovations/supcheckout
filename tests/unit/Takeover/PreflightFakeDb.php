@@ -27,6 +27,18 @@ final class PreflightFakeDb {
     /** @var string|null */
     public $term_taxonomy = 'wp_term_taxonomy';
 
+    /** A handler result that fails the statement: null result and a wpdb-style last_error. */
+    public const FAIL = "\0fail";
+
+    /** @var string wpdb::$last_error of the last statement. */
+    public $last_error = '';
+
+    /** @var list<bool> suppress_errors() arguments, in order. */
+    public $suppressed = array();
+
+    /** @var bool */
+    private $suppress = false;
+
     /** @var array<string, mixed> template substring => result (or callable(array $args): mixed) */
     public $handlers = array();
 
@@ -38,6 +50,13 @@ final class PreflightFakeDb {
      */
     public function __construct(array $handlers = array()) {
         $this->handlers = $handlers;
+    }
+
+    public function suppress_errors($suppress = true) {
+        $previous = $this->suppress;
+        $this->suppress = (bool) $suppress;
+        $this->suppressed[] = (bool) $suppress;
+        return $previous;
     }
 
     public function esc_like($text) {
@@ -77,9 +96,15 @@ final class PreflightFakeDb {
             $statement = array('query' => (string) $prepared, 'args' => array());
         }
         $this->executed[] = array('method' => $method, 'query' => $statement['query'], 'args' => $statement['args']);
+        $this->last_error = '';
         foreach ($this->handlers as $needle => $result) {
             if (strpos($statement['query'], (string) $needle) !== false) {
-                return is_callable($result) ? $result($statement['args']) : $result;
+                $result = (is_callable($result) && !is_string($result)) ? $result($statement['args']) : $result;
+                if ($result === self::FAIL) {
+                    $this->last_error = 'scripted failure';
+                    return null;
+                }
+                return $result;
             }
         }
         return null;

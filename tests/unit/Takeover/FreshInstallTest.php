@@ -23,6 +23,35 @@ final class FreshInstallTest extends TestCase {
     /** @var list<string> */
     private $dirs = array();
 
+    /** @var string An empty, readable plugins directory (review L2: '' is unknown). */
+    private static $plugins = '';
+
+    public static function setUpBeforeClass(): void {
+        self::$plugins = PreflightFixtures::plugins_dir(array());
+    }
+
+    public static function tearDownAfterClass(): void {
+        PreflightFixtures::remove_dir(self::$plugins);
+    }
+
+    /**
+     * SHOW TABLES LIKE handler: the named tables exist (compared after unescaping LIKE).
+     *
+     * @param list<string> $names
+     * @return callable(array<int, mixed>): list<string>
+     */
+    private static function tables(array $names): callable {
+        return static function (array $args) use ($names) {
+            $wanted = str_replace(array('\\_', '\\%'), array('_', '%'), (string) $args[0]);
+            foreach ($names as $name) {
+                if (strtolower($name) === strtolower($wanted)) {
+                    return array($name);
+                }
+            }
+            return array();
+        };
+    }
+
     protected function setUp(): void {
         \supcheckout_test_reset_wp_options();
         TakeoverState::flush_cache();
@@ -43,7 +72,7 @@ final class FreshInstallTest extends TestCase {
      */
     private static function db(array $handlers = array()): PreflightFakeDb {
         return new PreflightFakeDb($handlers + array(
-            'information_schema.TABLES' => '||',
+            'SHOW TABLES LIKE' => array(),
             'AS legacy_' => '0',
         ));
     }
@@ -52,7 +81,7 @@ final class FreshInstallTest extends TestCase {
      * @param array<string, mixed> $overrides Environment fields; 'option_values' feeds options.
      */
     private static function env(array $overrides = array()): Environment {
-        return PreflightFixtures::env($overrides + array('option_values' => array(), 'db' => self::db()));
+        return PreflightFixtures::env($overrides + array('option_values' => array(), 'db' => self::db(), 'plugins_dir' => self::$plugins));
     }
 
     /** @return array<string, mixed> */
@@ -106,15 +135,25 @@ final class FreshInstallTest extends TestCase {
             })))),
             'legacy post meta' => array(array('db' => self::db(array('AS legacy_postmeta' => '1')))),
             'legacy HPOS order meta' => array(array('db' => self::db(array(
-                'information_schema.TABLES' => '|wp_wc_orders_meta|',
+                'SHOW TABLES LIKE' => self::tables(array('wp_wc_orders_meta')),
                 'AS legacy_orders_meta' => '1',
             )))),
             'legacy user meta' => array(array('db' => self::db(array('AS legacy_usermeta' => '1')))),
-            'legacy billing table' => array(array('db' => self::db(array('information_schema.TABLES' => '|wp_upayments_billing_attempts|')))),
-            'official subscriptions table' => array(array('db' => self::db(array('information_schema.TABLES' => '|wp_upay_subscriptions|')))),
+            'legacy billing table' => array(array('db' => self::db(array('SHOW TABLES LIKE' => self::tables(array('wp_upayments_billing_attempts')))))),
+            'official subscriptions table' => array(array('db' => self::db(array('SHOW TABLES LIKE' => self::tables(array('wp_upay_subscriptions')))))),
+            // Review L3: an old gateway's saved tokens or orders without any other trace.
+            'saved upayments token' => array(array('db' => self::db(array(
+                'SHOW TABLES LIKE' => self::tables(array('wp_woocommerce_payment_tokens')),
+                'AS legacy_tokens' => '1',
+            )))),
+            'HPOS order paid with upayments' => array(array('db' => self::db(array(
+                'SHOW TABLES LIKE' => self::tables(array('wp_wc_orders')),
+                'AS legacy_orders' => '1',
+            )))),
+            'post-stored order paid with upayments' => array(array('db' => self::db(array('AS legacy_order_payment_method' => '1')))),
             'legacy subscription product type term' => array(array('db' => self::db(array('AS legacy_terms' => '1')))),
             'legacy Action Scheduler hook' => array(array('db' => self::db(array(
-                'information_schema.TABLES' => '|wp_actionscheduler_actions|',
+                'SHOW TABLES LIKE' => self::tables(array('wp_actionscheduler_actions')),
                 'AS legacy_actions' => '1',
             )))),
             'legacy WP-Cron hook' => array(array('option_values' => array('cron' => array(
@@ -177,7 +216,8 @@ final class FreshInstallTest extends TestCase {
             'post meta' => array('AS legacy_postmeta'),
             'user meta' => array('AS legacy_usermeta'),
             'terms' => array('AS legacy_terms'),
-            'table list' => array('information_schema.TABLES'),
+            'table probe' => array('SHOW TABLES LIKE'),
+            'payment method' => array('AS legacy_order_payment_method'),
         );
     }
 
@@ -186,7 +226,7 @@ final class FreshInstallTest extends TestCase {
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('failing_queries')]
     public function test_a_query_that_cannot_answer_records_nothing_and_keeps_the_legacy_names(string $failing): void {
-        self::assertSame(FreshInstall::UNKNOWN, FreshInstall::classify(self::env(array('db' => self::db(array($failing => null))))));
+        self::assertSame(FreshInstall::UNKNOWN, FreshInstall::classify(self::env(array('db' => self::db(array($failing => PreflightFakeDb::FAIL))))));
 
         self::assertArrayNotHasKey(self::OPTION, $GLOBALS['supcheckout_test_options'], 'nothing recorded: the next boot classifies again');
         self::assertSame('upayments', Keys::gateway_id());
@@ -251,18 +291,23 @@ final class FreshInstallTest extends TestCase {
 
         self::assertNotSame(array(), $db->executed);
         foreach ($db->executed as $statement) {
-            self::assertMatchesRegularExpression('/^\s*SELECT\s/', $statement['query']);
+            self::assertMatchesRegularExpression('/^\s*(SELECT|SHOW TABLES LIKE)\s/', $statement['query']);
+            self::assertStringNotContainsString('information_schema', $statement['query'], 'review M2: portable probes only');
         }
     }
 
     public function test_the_footprint_names_its_findings(): void {
-        $found = FreshInstall::legacy_footprint(self::env(array('db' => self::db(array(
+        $db = self::db(array(
             'AS legacy_options' => '1',
             'AS legacy_postmeta' => '1',
-            'information_schema.TABLES' => '|wp_upayments_billing_attempts|',
-        )))));
+            'SHOW TABLES LIKE' => self::tables(array('wp_upayments_billing_attempts')),
+        ));
+        $found = FreshInstall::legacy_footprint(self::env(array('db' => $db)));
 
-        self::assertSame(array('options', 'tables', 'post_meta'), $found);
+        // Review L7: the first finding is enough; nothing after it runs.
+        self::assertSame(array('options'), $found);
+        self::assertSame(array(), $db->executed_matching('AS legacy_postmeta'));
+        self::assertSame(array(), $db->executed_matching('SHOW TABLES LIKE'));
         self::assertSame(array(), FreshInstall::legacy_footprint(self::env()));
         self::assertNull(FreshInstall::legacy_footprint(self::env(array('db' => self::db(array('AS legacy_postmeta' => 'x'))))));
     }
@@ -285,6 +330,68 @@ final class FreshInstallTest extends TestCase {
         foreach (array('woocommerce_upayments_settings', 'woocommerce_your_gateway_id_settings', 'upayments_token_identity_secret_v2', 'upay_billing_cycle_schema_version', 'your_gateway_version') as $expected) {
             self::assertContains($expected, $options[0]['args']);
         }
+    }
+
+    public function test_table_names_compare_case_insensitively(): void {
+        // Review L1: with lower_case_table_names the server reports lower-case names.
+        $db = self::db(array('SHOW TABLES LIKE' => self::tables(array('wp_upayments_billing_attempts'))));
+        $db->prefix = 'WP_';
+        self::assertSame(FreshInstall::LEGACY, FreshInstall::classify(self::env(array('db' => $db))));
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function unreadable_plugins(): array {
+        return array('unnamed' => array(''), 'missing' => array('/no/such/plugins/dir'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unreadable_plugins')]
+    public function test_an_unreadable_plugins_directory_is_unknown(string $dir): void {
+        // Review L2: "cannot look" is never "no official plugin".
+        self::assertSame(FreshInstall::UNKNOWN, FreshInstall::classify(self::env(array('plugins_dir' => $dir))));
+        self::assertArrayNotHasKey(self::OPTION, $GLOBALS['supcheckout_test_options']);
+    }
+
+    public function test_an_unknown_result_is_retried_only_after_a_short_wait(): void {
+        // Review M2: a probe that keeps failing must not rescan on every request.
+        $calls = 0;
+        $db = self::db(array('AS legacy_terms' => PreflightFakeDb::FAIL));
+        $factory = static function () use (&$calls, &$db) {
+            $calls++;
+            return self::env(array('db' => $db));
+        };
+        $now = time();
+
+        self::assertSame(FreshInstall::UNKNOWN, FreshInstall::boot($factory));
+        self::assertSame(1, $calls);
+        $retry = (int) $GLOBALS['supcheckout_test_options'][FreshInstall::RETRY_OPTION];
+        self::assertGreaterThanOrEqual($now + FreshInstall::RETRY_AFTER, $retry);
+        self::assertLessThanOrEqual(time() + FreshInstall::RETRY_AFTER, $retry);
+        self::assertSame(15 * 60, FreshInstall::RETRY_AFTER);
+        self::assertArrayNotHasKey(self::OPTION, $GLOBALS['supcheckout_test_options'], 'the marker is never a decision');
+
+        self::assertSame(FreshInstall::UNKNOWN, FreshInstall::boot($factory));
+        self::assertSame(1, $calls, 'no scan inside the wait');
+
+        $GLOBALS['supcheckout_test_options'][FreshInstall::RETRY_OPTION] = time() - 1;
+        $db = self::db();
+        self::assertSame(FreshInstall::FRESH, FreshInstall::boot($factory));
+        self::assertSame(2, $calls);
+        self::assertArrayNotHasKey(FreshInstall::RETRY_OPTION, $GLOBALS['supcheckout_test_options'], 'a decision clears the marker');
+    }
+
+    public function test_boot_suppresses_database_errors_and_restores_the_setting(): void {
+        // Review L6: a failing probe never prints during activation.
+        $db = self::db(array('AS legacy_terms' => PreflightFakeDb::FAIL));
+        $saved = $GLOBALS['wpdb'] ?? null;
+        $GLOBALS['wpdb'] = $db;
+        try {
+            FreshInstall::boot(static function () use ($db) {
+                return self::env(array('db' => $db));
+            });
+        } finally {
+            $GLOBALS['wpdb'] = $saved;
+        }
+        self::assertSame(array(true, false), $db->suppressed, 'suppressed for the scan, then the previous setting restored');
     }
 
     public function test_rollback_and_abort_have_nothing_to_do_on_a_fresh_store(): void {

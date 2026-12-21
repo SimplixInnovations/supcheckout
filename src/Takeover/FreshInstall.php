@@ -17,26 +17,32 @@ defined('ABSPATH') || exit;
  *   `supcheckout_*` options, cron hooks, table and meta) and writes go to the new names
  *   only. The `wc_upayments` listener stays registered as it always does;
  * - any footprint: the `idle` record the store always read as, so nothing changes;
- * - a check that cannot answer (no database, a failed query, an unnamed table): nothing
- *   is recorded, the store keeps today's legacy names, and the next boot tries again.
+ * - a check that cannot answer (no database, a failed query, an unnamed table, an
+ *   unreadable plugins directory): nothing is recorded and the store keeps today's legacy
+ *   names. Only a short retry-after marker (RETRY_OPTION, never a decision) is written, so
+ *   the scan runs again at most every RETRY_AFTER seconds.
  *
- * Footprint (fail-closed toward legacy; a generic match keeps the legacy names):
+ * Footprint (fail-closed toward legacy; a generic match keeps the legacy names). The
+ * checks run in this order and stop at the first finding:
  * - a plugin directory whose main file is UPayments.php (OfficialFootprint::plugins());
  * - an option: a settings source, a Keys::options() legacy name, an official-only
  *   option or transient, an official update-checker name, or a row of a legacy ephemeral
  *   option/transient family (Keys::ephemeral_storage());
- * - a legacy or official WP-Cron hook, or a legacy Action Scheduler action;
+ * - a legacy or official WP-Cron hook;
  * - the legacy billing table or the official subscriptions table;
  * - post, HPOS order or user meta under `_upay_`, `UPayments_`, `_simplixpay_upayments_`
  *   or `simplixpay_upayments_`, or any legacy name of a Keys meta map;
  * - the legacy subscription product-type term;
- * - on multisite, the official update checker's network option.
+ * - a legacy Action Scheduler action;
+ * - on multisite, the official update checker's network option;
+ * - a saved payment token, or an order (HPOS table or post meta), of the `upayments` gateway.
  *
- * Read-only: every query goes through Environment (plain SELECT only) and counts at
- * most one row per family, so an unanswered query (null) is never mistaken for "none".
- * Per site: options, posts and orders are the site's own tables; user meta is
- * network-wide, so a legacy user meta anywhere on the network keeps this site legacy.
- * Network activation classifies each site lazily, on its own first boot.
+ * Read-only: every query goes through Environment (a plain SELECT, or SHOW TABLES LIKE for
+ * a table's presence) and counts at most one row per family, so an unanswered query (null)
+ * is never mistaken for "none". Database errors are suppressed while the scan runs and the
+ * previous setting is restored. Per site: options, posts and orders are the site's own
+ * tables; user meta is network-wide, so a legacy user meta anywhere on the network keeps
+ * this site legacy. Network activation classifies each site lazily, on its own first boot.
  */
 final class FreshInstall {
     public const FRESH = 'fresh';
@@ -48,24 +54,75 @@ final class FreshInstall {
     /** Another worker recorded the site's first state first; its record stands. */
     public const LOST_RACE = 'lost_race';
 
+    /** Non-autoloaded retry-after timestamp written after an UNKNOWN result; never a decision. */
+    public const RETRY_OPTION = 'supcheckout_fresh_install_retry_at';
+    /** Seconds before an UNKNOWN classification is tried again. */
+    public const RETRY_AFTER = 900;
+
     /** Legacy meta families (WordPress.org readiness B3), matched as prefixes. */
     private const META_PREFIXES = array('_upay_', 'UPayments_', '_simplixpay_upayments_', 'simplixpay_upayments_');
 
     /**
      * Plugin::boot(): classify the current site when it has no record yet. The common
-     * path is one cached get_option() read; no Environment is built.
+     * path is one cached get_option() read (two while a retry is pending); no Environment
+     * is built.
      *
+     * @param callable|null $environment Builds the Environment (tests); default WordPress.
      * @return string One of the class constants.
      */
-    public static function boot() {
+    public static function boot($environment = null) {
         try {
             if (TakeoverState::is_recorded()) {
                 return self::RECORDED;
             }
-            return self::classify(Environment::from_wordpress());
+            if ((int) get_option(self::RETRY_OPTION, 0) > time()) {
+                return self::UNKNOWN;
+            }
+            $result = self::quietly(static function () use ($environment) {
+                return self::classify($environment === null ? Environment::from_wordpress() : $environment());
+            });
         } catch (\Throwable $e) {
             unset($e);
-            return self::UNKNOWN;
+            $result = self::UNKNOWN;
+        }
+        self::remember($result);
+        return $result;
+    }
+
+    /**
+     * No database error is printed while the scan runs at plugin include.
+     *
+     * @param callable(): string $scan The classification.
+     * @return string
+     */
+    private static function quietly(callable $scan) {
+        global $wpdb;
+        $can = is_object($wpdb) && method_exists($wpdb, 'suppress_errors');
+        $previous = $can ? $wpdb->suppress_errors(true) : false;
+        try {
+            return $scan();
+        } finally {
+            if ($can) {
+                $wpdb->suppress_errors((bool) $previous);
+            }
+        }
+    }
+
+    /**
+     * After UNKNOWN only a retry-after marker is stored; a decision clears it.
+     *
+     * @param string $result One of the class constants.
+     * @return void
+     */
+    private static function remember($result) {
+        try {
+            if ($result === self::UNKNOWN) {
+                update_option(self::RETRY_OPTION, time() + self::RETRY_AFTER, false);
+            } elseif (get_option(self::RETRY_OPTION, false) !== false) {
+                delete_option(self::RETRY_OPTION);
+            }
+        } catch (\Throwable $e) {
+            unset($e);
         }
     }
 
@@ -89,41 +146,132 @@ final class FreshInstall {
     }
 
     /**
-     * Which legacy families this site holds.
+     * The first legacy family this site holds; the scan stops there.
      *
      * @param Environment $env Environment.
-     * @return list<string>|null The families found (empty: none), or null when a check
+     * @return list<string>|null The family found (empty: none), or null when a check
      *                           could not answer and none was found.
      */
     public static function legacy_footprint(Environment $env) {
         if (!$env->has_db()) {
             return null;
         }
-        $tables = self::present_tables($env);
-        $checks = array(
-            'plugins' => OfficialFootprint::plugins($env) !== array(),
-            'options' => self::options($env),
-            'cron' => self::cron($env),
-            'tables' => $tables === null ? null : self::legacy_table_present($env, $tables),
-            'post_meta' => self::meta($env, $env->table('postmeta'), 'legacy_postmeta'),
-            'orders_meta' => $tables === null ? null
-                : (in_array($env->table('orders_meta'), $tables, true) ? self::meta($env, $env->table('orders_meta'), 'legacy_orders_meta') : false),
-            'user_meta' => self::meta($env, $env->table('usermeta'), 'legacy_usermeta'),
-            'terms' => self::terms($env),
-            'actions' => $tables === null ? null
-                : (in_array($env->table('actionscheduler_actions'), $tables, true) ? self::actions($env) : false),
-            'network' => $env->table('sitemeta') === '' ? false : self::network($env),
-        );
-        $found = array();
         $unknown = false;
-        foreach ($checks as $family => $present) {
+        foreach (self::checks($env) as $family => $check) {
+            $present = $check();
             if ($present === null) {
                 $unknown = true;
             } elseif ($present) {
-                $found[] = $family;
+                return array($family);
             }
         }
-        return ($found === array() && $unknown) ? null : $found;
+        return $unknown ? null : array();
+    }
+
+    /**
+     * The footprint checks in scan order, evaluated lazily.
+     *
+     * @param Environment $env Environment.
+     * @return array<string, callable(): (bool|null)>
+     */
+    private static function checks(Environment $env) {
+        return array(
+            'plugins' => static function () use ($env) {
+                return self::plugins($env);
+            },
+            'options' => static function () use ($env) {
+                return self::options($env);
+            },
+            'cron' => static function () use ($env) {
+                return self::cron($env);
+            },
+            'tables' => static function () use ($env) {
+                return self::legacy_table_present($env);
+            },
+            'post_meta' => static function () use ($env) {
+                return self::meta($env, $env->table('postmeta'), 'legacy_postmeta');
+            },
+            'orders_meta' => static function () use ($env) {
+                return self::if_table($env, 'orders_meta', static function () use ($env) {
+                    return self::meta($env, $env->table('orders_meta'), 'legacy_orders_meta');
+                });
+            },
+            'user_meta' => static function () use ($env) {
+                return self::meta($env, $env->table('usermeta'), 'legacy_usermeta');
+            },
+            'terms' => static function () use ($env) {
+                return self::terms($env);
+            },
+            'actions' => static function () use ($env) {
+                return self::if_table($env, 'actionscheduler_actions', static function () use ($env) {
+                    return self::actions($env);
+                });
+            },
+            'network' => static function () use ($env) {
+                return $env->table('sitemeta') === '' ? false : self::network($env);
+            },
+            'tokens' => static function () use ($env) {
+                return self::if_table($env, 'payment_tokens', static function () use ($env) {
+                    return self::exists($env, 'legacy_tokens', $env->table('payment_tokens'), 'gateway_id', array(Keys::GATEWAY_LEGACY), array());
+                });
+            },
+            'orders' => static function () use ($env) {
+                return self::orders($env);
+            },
+        );
+    }
+
+    /**
+     * An official plugin directory. An unnamed or unreadable plugins directory, or a
+     * failed listing, is "cannot look" (null), never "none".
+     *
+     * @param Environment $env Environment.
+     * @return bool|null
+     */
+    private static function plugins(Environment $env) {
+        $root = rtrim(str_replace('\\', '/', $env->plugins_dir()), '/');
+        if ($root === '' || !is_dir($root) || !is_readable($root) || glob($root . '/*', GLOB_ONLYDIR) === false) {
+            return null;
+        }
+        return OfficialFootprint::plugins($env) !== array();
+    }
+
+    /**
+     * Runs $check only when the named table exists.
+     *
+     * @param Environment             $env   Environment.
+     * @param string                  $table An Environment::table() name.
+     * @param callable(): (bool|null) $check The check.
+     * @return bool|null
+     */
+    private static function if_table(Environment $env, $table, callable $check) {
+        $present = $env->table_present($env->table($table));
+        return $present === true ? $check() : $present;
+    }
+
+    /**
+     * An order paid with the legacy gateway: in the HPOS orders table when it exists, and
+     * in post meta (`_payment_method`), so a store whose other traces were removed still
+     * stays legacy. Each is a LIMIT 1 probe.
+     *
+     * @param Environment $env Environment.
+     * @return bool|null
+     */
+    private static function orders(Environment $env) {
+        $hpos = self::if_table($env, 'orders', static function () use ($env) {
+            return self::exists($env, 'legacy_orders', $env->table('orders'), 'payment_method', array(Keys::GATEWAY_LEGACY), array());
+        });
+        if ($hpos === true) {
+            return true;
+        }
+        $posts = self::count_positive($env->select_var(
+            'SELECT COUNT(*) FROM (SELECT 1 FROM %i WHERE meta_key = %s AND meta_value = %s LIMIT 1) AS legacy_order_payment_method',
+            array($env->table('postmeta'), '_payment_method', Keys::GATEWAY_LEGACY)
+        ));
+        if ($posts === true) {
+            return true;
+        }
+        return ($hpos === null || $posts === null) ? null : false;
     }
 
     /**
@@ -176,48 +324,22 @@ final class FreshInstall {
     }
 
     /**
-     * Which of the tables FreshInstall cares about exist. One query that always returns a
-     * row on success ('|a|b|', or '||' for none), so a failure is null, not "none".
+     * The legacy billing table or the official subscriptions table, one portable
+     * SHOW TABLES LIKE probe each (Environment::table_present(), case-insensitive).
      *
      * @param Environment $env Environment.
-     * @return list<string>|null
+     * @return bool|null
      */
-    private static function present_tables(Environment $env) {
-        $names = array();
-        foreach (array_keys(Keys::tables()) as $legacy) {
-            $names[] = $env->table('prefix') . $legacy;
-        }
-        foreach (Keys::official_only()['tables'] as $official) {
-            $names[] = $env->table('prefix') . $official;
-        }
-        $names[] = $env->table('orders_meta');
-        $names[] = $env->table('actionscheduler_actions');
-        $list = $env->select_var(
-            "SELECT CONCAT('|', COALESCE(GROUP_CONCAT(TABLE_NAME SEPARATOR '|'), ''), '|') AS present"
-                . ' FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('
-                . implode(', ', array_fill(0, count($names), '%s')) . ')',
-            $names
-        );
-        if (!is_string($list) || strlen($list) < 2 || $list[0] !== '|' || substr($list, -1) !== '|') {
-            return null;
-        }
-        return array_values(array_filter(explode('|', $list), static function ($name) {
-            return $name !== '';
-        }));
-    }
-
-    /**
-     * @param Environment  $env    Environment.
-     * @param list<string> $tables present_tables().
-     * @return bool
-     */
-    private static function legacy_table_present(Environment $env, array $tables) {
+    private static function legacy_table_present(Environment $env) {
+        $unknown = false;
         foreach (array_merge(array_keys(Keys::tables()), Keys::official_only()['tables']) as $name) {
-            if (in_array($env->table('prefix') . $name, $tables, true)) {
+            $present = $env->table_present($env->table('prefix') . $name);
+            if ($present === true) {
                 return true;
             }
+            $unknown = $unknown || $present === null;
         }
-        return false;
+        return $unknown ? null : false;
     }
 
     /**
