@@ -425,7 +425,7 @@ final class PersonalData {
         return array(
             'group_id' => self::GROUP_ID,
             'group_label' => __('UPayments (SUPCheckout)', 'supcheckout'),
-            'group_description' => __('UPayments tokens SUPCheckout keeps for saved cards and subscriptions, shown masked.', 'supcheckout'),
+            'group_description' => __('UPayments customer and card tokens for saved cards and subscriptions, on the shopper\'s orders and profile, whether SUPCheckout or the UPayments plugin saved them. Shown masked.', 'supcheckout'),
             'item_id' => $item_id,
             'data' => $data,
         );

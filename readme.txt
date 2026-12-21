@@ -62,7 +62,7 @@ Not at the moment. SUPCheckout sends no automatic renewal charge; collect renewa
 
 = I used the UPayments plugin before. What happens to my orders and saved cards? =
 
-They keep working. SUPCheckout pauses itself while the UPayments plugin is active, and tells you to deactivate UPayments on the Plugins screen. It never activates or deactivates another plugin and never deletes another plugin's data. The switch (`wp supcheckout takeover`) copies your UPayments settings and payment data to SUPCheckout's own names and keeps the originals, and the old UPayments callback address keeps working. A new store without UPayments data uses SUPCheckout's own names from the start.
+They keep working. SUPCheckout pauses itself while the UPayments plugin is active, and tells you to deactivate UPayments on the Plugins screen. It never activates or deactivates another plugin, and never deletes the UPayments plugin's own settings, tables or pages; Finalize removes only the legacy copies SUPCheckout shares with it once they verify equal, and WordPress's Erase Personal Data tool erases the UPayments tokens on the shopper's orders on request. The switch (`wp supcheckout takeover`) copies your UPayments settings and payment data to SUPCheckout's own names and keeps the originals, and the old UPayments callback address keeps working. A new store without UPayments data uses SUPCheckout's own names from the start.
 
 = What happens to my data when I delete the plugin? =
 

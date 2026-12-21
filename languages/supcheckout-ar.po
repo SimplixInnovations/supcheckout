@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-21T18:23:09+00:00\n"
+"PO-Revision-Date: 2026-12-21T19:33:23+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -543,77 +543,77 @@ msgstr ""
 msgid "You do not have permission to run SUPCheckout migration tools."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:111
+#: src/Migration/MigrationAdmin.php:119
 msgid "SUPCheckout for UPayments — Historical Identity Migration"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:112
+#: src/Migration/MigrationAdmin.php:120
 msgid "Run a bounded identity-nonmutating preflight first. Dry-run records only redacted operations-result checkpoints; execute mode creates only verified legacy provenance. Neither path contacts UPayments."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:113
+#: src/Migration/MigrationAdmin.php:121
 msgid "Credentials are read from the existing UPayments gateway settings and are never displayed or submitted by this form."
 msgstr ""
 
 #. translators: %s: internal fail-closed migration rejection reason code.
-#: src/Migration/MigrationAdmin.php:117
+#: src/Migration/MigrationAdmin.php:125
 #, php-format
 msgid "Migration request rejected: %s"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:123
+#: src/Migration/MigrationAdmin.php:131
 msgid "Result"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:131
+#: src/Migration/MigrationAdmin.php:139
 msgid "User IDs"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:133
+#: src/Migration/MigrationAdmin.php:141
 msgid "Comma or whitespace separated positive customer IDs. Maximum 500 IDs per submitted list."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:134
+#: src/Migration/MigrationAdmin.php:142
 msgid "Explicit offset"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:136
+#: src/Migration/MigrationAdmin.php:144
 msgid "Use an explicit offset to deliberately re-evaluate a known position. Leave at 0 when using durable resume."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:137
+#: src/Migration/MigrationAdmin.php:145
 msgid "Durable resume"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:138
+#: src/Migration/MigrationAdmin.php:146
 msgid "Resume from the first user without a matching durable operations-result checkpoint."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:139
+#: src/Migration/MigrationAdmin.php:147
 msgid "Resume is credential/mode/list scoped and cannot be combined with a nonzero explicit offset."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:140
+#: src/Migration/MigrationAdmin.php:148
 msgid "Batch limit"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:142
+#: src/Migration/MigrationAdmin.php:150
 msgid "Mode"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:143
+#: src/Migration/MigrationAdmin.php:151
 msgid "Dry-run preflight + result checkpoint"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:144
+#: src/Migration/MigrationAdmin.php:152
 msgid "Execute verified migrations"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:145
+#: src/Migration/MigrationAdmin.php:153
 msgid "I explicitly confirm execute mode. This is required only when Execute is selected."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:148
+#: src/Migration/MigrationAdmin.php:156
 msgid "Run migration batch"
 msgstr ""
 
@@ -887,57 +887,70 @@ msgstr "نؤكد عملية الدفع مع UPayments. ستصلك رسالة ت�
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr "لم تكتمل عملية الدفع. يرجى المحاولة مرة أخرى أو اختيار طريقة دفع أخرى."
 
-#: src/Privacy/PersonalData.php:54
-#: src/Privacy/PersonalData.php:67
+#: src/Privacy/PersonalData.php:58
+#: src/Privacy/PersonalData.php:71
 msgid "UPayments payment tokens (SUPCheckout)"
 msgstr "رموز الدفع في UPayments (SUPCheckout)"
 
-#: src/Privacy/PersonalData.php:104
-#: src/Privacy/PersonalData.php:122
+#: src/Privacy/PersonalData.php:125
+#: src/Privacy/PersonalData.php:132
+#: src/Privacy/PersonalData.php:150
 msgid "UPayments customer token"
 msgstr "رمز العميل في UPayments"
 
-#: src/Privacy/PersonalData.php:105
+#: src/Privacy/PersonalData.php:126
 msgid "Saved on (UTC)"
 msgstr "تاريخ الحفظ (بالتوقيت العالمي UTC)"
 
-#: src/Privacy/PersonalData.php:120
+#: src/Privacy/PersonalData.php:133
+msgid "Saved by"
+msgstr "حفظه"
+
+#: src/Privacy/PersonalData.php:133
+msgid "The UPayments plugin. SUPCheckout only reads it; an administrator or the UPayments plugin removes it."
+msgstr "إضافة UPayments. يقرؤه SUPCheckout فقط؛ ويحذفه المسؤول أو إضافة UPayments."
+
+#: src/Privacy/PersonalData.php:148
 msgid "Order"
 msgstr "الطلب"
 
-#: src/Privacy/PersonalData.php:125
+#: src/Privacy/PersonalData.php:153
 msgid "UPayments card token"
 msgstr "رمز البطاقة في UPayments"
 
-#: src/Privacy/PersonalData.php:186
+#: src/Privacy/PersonalData.php:176
+msgid "Kept the UPayments customer token the UPayments plugin saved in the user profile: it is that plugin's data, so SUPCheckout does not erase it. An administrator or the UPayments plugin removes it."
+msgstr "تم الإبقاء على رمز عميل UPayments الذي حفظته إضافة UPayments في ملف المستخدم: إنه من بيانات تلك الإضافة، لذا لا يمحوه SUPCheckout. يحذفه المسؤول أو إضافة UPayments."
+
+#: src/Privacy/PersonalData.php:218
 msgid "Kept the UPayments customer token in the user profile: SUPCheckout could not confirm that no active subscription needs it. Run the erase again, or cancel the subscriptions first."
 msgstr "أُبقي على رمز العميل في UPayments في ملف المستخدم: تعذّر على SUPCheckout التأكد من أن أي اشتراك نشط لا يحتاج إليه. شغّل المسح مرة أخرى، أو ألغِ الاشتراكات أولًا."
 
 #. translators: %s: order number of the subscription.
-#: src/Privacy/PersonalData.php:193
+#: src/Privacy/PersonalData.php:225
 #, php-format
 msgid "Kept the UPayments customer token in the user profile: the active subscription in order #%s needs it to renew."
 msgstr "أُبقي على رمز العميل في UPayments في ملف المستخدم: يحتاج إليه الاشتراك النشط في الطلب رقم %s ليتجدد."
 
 #. translators: %s: order number.
-#: src/Privacy/PersonalData.php:218
+#: src/Privacy/PersonalData.php:250
 #, php-format
 msgid "Kept the UPayments card and customer tokens of order #%s: its subscription is active and needs them to renew."
 msgstr "أُبقي على رمزي البطاقة والعميل في UPayments للطلب رقم %s: اشتراكه نشط ويحتاج إليهما ليتجدد."
 
 #. translators: %s: order number.
-#: src/Privacy/PersonalData.php:234
+#: src/Privacy/PersonalData.php:266
 #, php-format
 msgid "Kept the UPayments payment references of order #%s: they are the payment record of the order."
 msgstr "أُبقي على مراجع الدفع في UPayments للطلب رقم %s: فهي سجل الدفع الخاص بالطلب."
 
-#: src/Privacy/PersonalData.php:375
+#: src/Privacy/PersonalData.php:427
 msgid "UPayments (SUPCheckout)"
 msgstr "UPayments (SUPCheckout)"
 
-#: src/Privacy/PersonalData.php:376
-msgid "UPayments tokens SUPCheckout keeps for saved cards and subscriptions, shown masked."
-msgstr "رموز UPayments التي يحتفظ بها SUPCheckout للبطاقات المحفوظة والاشتراكات، معروضةً بشكل مُقنَّع."
+#: src/Privacy/PersonalData.php:428
+msgid "UPayments customer and card tokens for saved cards and subscriptions, on the shopper's orders and profile, whether SUPCheckout or the UPayments plugin saved them. Shown masked."
+msgstr "رموز عميل وبطاقات UPayments للبطاقات المحفوظة والاشتراكات، في طلبات المتسوق وملفه، سواء حفظها SUPCheckout أو إضافة UPayments. معروضةً بشكل مُقنَّع."
 
 #: src/Provider/SigningDiagnostics.php:195
 msgid "UPayments payments are blocked."
