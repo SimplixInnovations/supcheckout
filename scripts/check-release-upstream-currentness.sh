@@ -3,7 +3,9 @@
 #
 # Compares pinned certification versions against expected current upstream
 # patches. NOT used in normal PR CI (upstream HTML/API can be unstable).
-# Use at RC qualification or manual workflow only.
+# Use at RC qualification or manual workflow only. The live check, including
+# the NEW_UPSTREAM_LINE fail-closed for a newer stable WordPress or
+# WooCommerce line, is check-release-upstream-currentness.py.
 #
 # Usage:
 #   scripts/check-release-upstream-currentness.sh \

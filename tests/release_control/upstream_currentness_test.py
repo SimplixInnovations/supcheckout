@@ -114,6 +114,64 @@ def main() -> int:
     rc, out = run(WP_BASE, wc_prerelease_only, wc_cert="10.8.2,11.4.1,11.5.0")
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "prerelease ignored / missing stable → UNKNOWN never PASS")
 
+    # A newer stable minor line than the highest certified one fails closed:
+    # the standing rule must be re-applied before a release is called current.
+    wp_new_line = {"offers": [{"version": "7.3"}, {"version": "7.3"}] + WP_BASE["offers"]}
+    rc, out = run(wp_new_line, WC_BASE)
+    check(
+        rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "NEW_UPSTREAM_LINE wp 7.3" in out,
+        "new stable WP minor line above the certified lines → STALE with NEW_UPSTREAM_LINE wp",
+    )
+
+    wp_new_line_patch = {"offers": [{"version": "7.3.1"}] + WP_BASE["offers"]}
+    rc, out = run(wp_new_line_patch, WC_BASE)
+    check(rc == 2 and "NEW_UPSTREAM_LINE wp 7.3" in out, "new WP line first seen at a patch → NEW_UPSTREAM_LINE wp")
+
+    wp_new_major = {"offers": [{"version": "8.0"}] + WP_BASE["offers"]}
+    rc, out = run(wp_new_major, WC_BASE)
+    check(rc == 2 and "NEW_UPSTREAM_LINE wp 8.0" in out, "new WP major line → NEW_UPSTREAM_LINE wp")
+
+    wc_new_line = WC_BASE + [{"tag_name": "11.5.0"}]
+    rc, out = run(WP_BASE, wc_new_line)
+    check(
+        rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "NEW_UPSTREAM_LINE wc 11.5" in out,
+        "new stable WC minor line above the certified lines → STALE with NEW_UPSTREAM_LINE wc",
+    )
+
+    wc_new_major = WC_BASE + [{"tag_name": "12.0.0"}]
+    rc, out = run(WP_BASE, wc_new_major)
+    check(rc == 2 and "NEW_UPSTREAM_LINE wc 12.0" in out, "new WC major line → NEW_UPSTREAM_LINE wc")
+
+    both = WC_BASE + [{"tag_name": "11.5.0"}, {"tag_name": "11.4.2"}]
+    rc, out = run(wp_new_line, both)
+    check(
+        rc == 2 and "NEW_UPSTREAM_LINE wp 7.3" in out and "NEW_UPSTREAM_LINE wc 11.5" in out and "11.4.2" in out,
+        "new lines and a new patch are all reported together",
+    )
+
+    # Prereleases and drafts of a new line are not a stable line.
+    wc_line_prerelease = WC_BASE + [
+        {"tag_name": "11.5.0", "prerelease": True},
+        {"tag_name": "11.5.1", "draft": True},
+        {"tag_name": "11.5.0-rc.1"},
+        {"tag_name": "nightly", "prerelease": True},
+    ]
+    rc, out = run(WP_BASE, wc_line_prerelease)
+    check(rc == 0 and "CURRENT" in out and "NEW_UPSTREAM_LINE" not in out, "prerelease/draft of a new WC line → CURRENT")
+
+    wp_line_prerelease = {"offers": [{"version": "7.3-RC1"}, {"version": "7.3-beta2"}] + WP_BASE["offers"]}
+    rc, out = run(wp_line_prerelease, WC_BASE)
+    check(rc == 0 and "CURRENT" in out and "NEW_UPSTREAM_LINE" not in out, "WP release candidate of a new line → CURRENT")
+
+    # Older, uncertified lines below the highest certified line are not new lines.
+    wp_old_lines = {"offers": WP_BASE["offers"] + [{"version": "6.8.13"}, {"version": "6.7.12"}]}
+    rc, out = run(wp_old_lines, WC_BASE + [{"tag_name": "10.9.5"}, {"tag_name": "10.7.1"}])
+    check(rc == 0 and "CURRENT" in out and "NEW_UPSTREAM_LINE" not in out, "older uncertified lines → CURRENT")
+
+    # Unknown upstream still wins over a new line (exit 3, never 2 or 0).
+    rc, out = run(wp_new_line, [{"tag_name": "11.5.0-beta.1"}])
+    check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "new WP line with no stable WC for a certified line → UNKNOWN")
+
     rc, out = run("not-json", WC_BASE)
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "malformed upstream → ERROR never PASS")
 

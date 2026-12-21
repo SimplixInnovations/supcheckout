@@ -794,9 +794,14 @@ final class CurrentProjectStateRegressionTest extends TestCase {
 
         // The fail-closed currentness gate keeps every outcome; only the pins moved.
         $tool = self::read_repository_file('scripts/check-release-upstream-currentness.py');
-        foreach (array('STALE_UPSTREAM_CERTIFICATION', 'UNKNOWN_UPSTREAM', 'PRERELEASE') as $outcome) {
+        foreach (array('STALE_UPSTREAM_CERTIFICATION', 'UNKNOWN_UPSTREAM', 'PRERELEASE', 'NEW_UPSTREAM_LINE') as $outcome) {
             self::assertStringContainsString($outcome, $tool);
         }
+        // Maintenance 2026-12 tightening: a newer stable upstream line also fails closed.
+        self::assertStringContainsString(
+            'when upstream ships a stable WordPress or WooCommerce minor line newer than the highest certified line (`NEW_UPSTREAM_LINE wp 7.3` / `NEW_UPSTREAM_LINE wc 11.5`)',
+            self::read_repository_file('docs/project/RELEASE-ENGINEERING.md')
+        );
     }
 
     public function test_tested_up_to_is_declared_in_the_readme_only(): void {

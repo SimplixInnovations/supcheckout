@@ -2,8 +2,11 @@
 """Release upstream currentness — query authoritative release metadata.
 
 Compares certified WordPress/WooCommerce pins against the highest stable
-patch in each supported minor. Fail closed when upstream truth cannot be
-established (network/malformed). Never used in ordinary PR CI.
+patch in each supported minor, and fails closed when upstream has a stable
+minor line newer than the highest certified line (printed as
+`NEW_UPSTREAM_LINE wp 7.3` / `NEW_UPSTREAM_LINE wc 11.5`). Fail closed when
+upstream truth cannot be established (network/malformed). Never used in
+ordinary PR CI.
 
 Usage:
   python3 scripts/check-release-upstream-currentness.py \
@@ -11,7 +14,8 @@ Usage:
     --wc-certified 10.8.2,11.2.3,11.3.2,11.4.1 \
     [--offline-wp-file fixtures.json] [--offline-wc-file fixtures.json]
 
-Exit 0 CURRENT / 2 STALE_UPSTREAM_CERTIFICATION / 3 UNKNOWN_UPSTREAM / 64 usage
+Exit 0 CURRENT / 2 STALE_UPSTREAM_CERTIFICATION (a newer patch of a certified
+line, or a newer stable line) / 3 UNKNOWN_UPSTREAM / 64 usage
 """
 from __future__ import annotations
 
@@ -101,6 +105,26 @@ def highest_stable_for_minor(versions: list[str], minor: tuple[int, int]) -> str
     return best
 
 
+def newer_stable_lines(versions: list[str], certified_lines: list[tuple[int, int]]) -> list[str]:
+    """Stable upstream minor lines above the highest certified line, ascending.
+
+    Prerelease-marked or unparsable versions never count as a stable line;
+    lines below the highest certified line are not new lines.
+    """
+    highest = max(certified_lines)
+    lines = set()
+    for v in versions:
+        if PRERELEASE.search(v):
+            continue
+        try:
+            key = parse_version(v)
+        except ValueError:
+            continue
+        if (key[0], key[1]) > highest:
+            lines.add((key[0], key[1]))
+    return [f"{major}.{minor}" for major, minor in sorted(lines)]
+
+
 def compare(certified: dict[str, str], current: dict[str, str]) -> tuple[str, list[str]]:
     diffs = []
     for branch, cert_v in certified.items():
@@ -179,6 +203,8 @@ def main(argv: list[str]) -> int:
     status_wp, diffs_wp = compare(wp_cert_map, wp_current)
     status_wc, diffs_wc = compare(wc_cert_map, wc_current)
     diffs = diffs_wp + diffs_wc
+    diffs += [f"NEW_UPSTREAM_LINE wp {line}" for line in newer_stable_lines(wp_versions, wp_branches)]
+    diffs += [f"NEW_UPSTREAM_LINE wc {line}" for line in newer_stable_lines(wc_versions, wc_branches)]
     if "UNKNOWN_UPSTREAM" in (status_wp, status_wc):
         print("UNKNOWN_UPSTREAM")
         for d in diffs:
