@@ -125,6 +125,7 @@ New CSS uses `.supcheckout` component scoping and `--supcheckout-*` custom prope
 Amendment (spec §4.1, owner decision 2026-10-16): the admin app's design tokens use `--sup-*` and its component classes use `sup-*`, all scoped under `.supcheckout-admin` (or `body.supcheckout-admin-page`). The source is `assets/admin/src/tokens/*.tokens.json`, rendered to `tokens.generated.css`. Checkout and every other plugin stylesheet keep `.supcheckout` and `--supcheckout-*`, and checkout never uses `--sup-*` tokens or `.supcheckout-admin`.
 A JS global is allowed only when necessary and must use `supCheckout`; localized configuration uses `supCheckoutConfig`.
 New REST routes use `supcheckout/v1`.
+The WordPress privacy exporter and eraser are registered under the ID `supcheckout`; the exported group is `supcheckout-upayments`.
 
 ## Physical bootstrap decision
 
