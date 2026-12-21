@@ -3,6 +3,8 @@
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
 use Simplixi\SUPCheckout\Admin\GatewaySettings;
+use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Preflight;
@@ -113,7 +115,67 @@ final class Checks {
         if (isset($unverified['data']['reason']) && $unverified['data']['reason'] === 'cooldown') {
             return self::check('credential', self::WARN, 'cooldown', $unverified['message'], $unverified['data']);
         }
+        if (isset($unverified['data']['reason']) && $unverified['data']['reason'] === 'secret_missing') {
+            // Not judged: nothing is sent without a signature; hmac_secret fails instead.
+            return self::check('credential', self::SKIPPED, 'secret_missing', $unverified['message'], $unverified['data']);
+        }
         return self::check('credential', self::FAIL, Preflight::CREDENTIAL_UNVERIFIED, $unverified['message'], $unverified['data']);
+    }
+
+    /**
+     * UPayments request signing: whether a Secret Key (HMAC) signs every request. Fails
+     * when none resolves (live mode, or test mode with a key other than the documented
+     * public sandbox key), since nothing is then sent, and when this run's credential
+     * probe was refused for its signature; passes on a saved secret or on the public
+     * sandbox default otherwise. The data names the source, never the secret.
+     *
+     * @param list<array{severity:string, code:string, message:string, data:array<string,mixed>}> $findings Credential findings.
+     * @param array<string, mixed>                                                                $settings Gateway settings.
+     * @return array{id:string, result:string, code:string|null, message:string, data:array<string,mixed>}
+     */
+    public static function hmac_secret(array $findings, array $settings) {
+        $missing = self::finding($findings, Preflight::HMAC_SECRET_MISSING);
+        if ($missing !== null) {
+            return self::check('hmac_secret', self::FAIL, Preflight::HMAC_SECRET_MISSING, $missing['message'], $missing['data']);
+        }
+        $source = SigningSecret::source_for_settings($settings);
+        $test_mode = isset($settings['test_mode']) && $settings['test_mode'] === 'yes';
+        $unverified = self::finding($findings, Preflight::CREDENTIAL_UNVERIFIED);
+        if ($unverified !== null && isset($unverified['data']['reason']) && $unverified['data']['reason'] === SigningDiagnostics::REASON_SIGNATURE_REJECTED) {
+            // This run's probe was signed with that secret and UPayments refused the signature.
+            return self::check('hmac_secret', self::FAIL, SigningDiagnostics::REASON_SIGNATURE_REJECTED, $unverified['message'], array(
+                'test_mode' => $test_mode,
+                'source' => $source,
+                'reason' => SigningDiagnostics::REASON_SIGNATURE_REJECTED,
+            ));
+        }
+        $message = $source === SigningSecret::PUBLIC_SANDBOX
+            ? __('Requests are signed with the public UPayments sandbox Secret Key (HMAC) that belongs to the public sandbox API key.', 'supcheckout')
+            : __('A Secret Key (HMAC) is saved, so every UPayments request is signed.', 'supcheckout');
+        return self::check('hmac_secret', self::PASS, null, $message, array('test_mode' => $test_mode, 'source' => $source));
+    }
+
+    /**
+     * UPayments accepts a signature for 60 seconds. The skew is the difference between
+     * the local clock and the Date header of the provider response the credential probe
+     * received in this run (SigningDiagnostics::observe()); no probe answer, no verdict.
+     *
+     * @param int|null $skew Local time minus provider time, in seconds.
+     * @return array{id:string, result:string, code:string|null, message:string, data:array<string,mixed>}
+     */
+    public static function clock_skew($skew) {
+        if (!is_int($skew)) {
+            return self::check('clock_skew', self::SKIPPED, 'clock_unchecked',
+                __('The server clock was not compared with UPayments because no UPayments answer arrived.', 'supcheckout'));
+        }
+        $data = array('skew_seconds' => $skew, 'limit_seconds' => SigningDiagnostics::CLOCK_SKEW_WARN_SECONDS);
+        if (abs($skew) > SigningDiagnostics::CLOCK_SKEW_WARN_SECONDS) {
+            return self::check('clock_skew', self::WARN, 'clock_skew',
+                /* translators: %d: seconds between the server clock and the UPayments clock. */
+                sprintf(__('The server clock differs from UPayments by %d seconds. UPayments rejects a request signature older than 60 seconds; synchronise the server clock (NTP).', 'supcheckout'), abs($skew)),
+                $data);
+        }
+        return self::check('clock_skew', self::PASS, null, __('The server clock agrees with UPayments.', 'supcheckout'), $data);
     }
 
     /**

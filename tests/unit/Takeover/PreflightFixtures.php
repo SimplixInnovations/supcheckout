@@ -61,6 +61,8 @@ final class PreflightFixtures {
                 'woocommerce_upayments_settings' => array(
                     'enabled' => 'yes',
                     'api_key' => 'test-api-key-123',
+                    // UPayments request signing: a healthy store has its Secret Key (HMAC).
+                    'hmac_signature_key' => 'test-hmac-secret-123',
                     'test_mode' => 'yes',
                     'enable_multimerchant' => 'no',
                 ),

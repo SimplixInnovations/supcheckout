@@ -52,6 +52,7 @@ namespace {
     }
     require_once $root . '/src/Takeover/TakeoverState.php';
     require_once $root . '/src/Takeover/Keys.php';
+    require_once $root . '/src/Provider/SigningSecret.php';
     require_once $root . '/src/Admin/GatewaySettings.php';
     require_once $blocks_file;
 
@@ -68,8 +69,17 @@ namespace {
     $probe = new Q18BlocksAvailabilityProbe('');
     $probe->set_gateway_for_test(new \stdClass());
 
-    $probe->set_settings_for_test(array('enabled' => 'yes', 'api_key' => 'cert-key'));
+    $probe->set_settings_for_test(array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac'));
     q18_assert($probe->is_active() === true, 'configured enabled gateway on supported currency exposes Blocks method');
+
+    // UPayments request signing (HMAC Round 1, L-8): live mode without a resolvable
+    // Secret Key (HMAC) never offers the method; test mode with a published sandbox key does.
+    $probe->set_settings_for_test(array('enabled' => 'yes', 'api_key' => 'cert-key'));
+    q18_assert($probe->is_active() === false, 'live mode without a Secret Key (HMAC) suppresses Blocks method');
+    $probe->set_settings_for_test(array('enabled' => 'yes', 'api_key' => 'cert-key', 'test_mode' => 'no', 'hmac_signature_key' => '  '));
+    q18_assert($probe->is_active() === false, 'live mode with a blank Secret Key (HMAC) suppresses Blocks method');
+    $probe->set_settings_for_test(array('enabled' => 'yes', 'api_key' => 'NWty8gdjt79cf756hdtyu6u8jht5ns6gfhgy8hdjL', 'test_mode' => 'yes'));
+    q18_assert($probe->is_active() === true, 'test mode with the published sandbox key exposes Blocks method');
 
     $probe->set_gateway_for_test(null);
     q18_assert($probe->is_active() === false, 'configured gateway without runtime object fails closed');
@@ -100,7 +110,7 @@ namespace {
     $probe->set_settings_for_test(array('enabled' => 'YES', 'api_key' => 'cert-key'));
     q18_assert($probe->is_active() === false, 'noncanonical enabled token fails closed');
 
-    $probe->set_settings_for_test(array('enabled' => 'yes', 'api_key' => 'cert-key'));
+    $probe->set_settings_for_test(array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac'));
     $GLOBALS['q18_currency'] = 'JPY';
     q18_assert($probe->is_active() === false, 'unsupported store currency suppresses Blocks method');
     $GLOBALS['q18_currency'] = 'USD';

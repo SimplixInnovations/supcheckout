@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Payment;
 
 use Simplixi\SUPCheckout\Admin\GatewaySettings;
 use Simplixi\SUPCheckout\Provider\MultiMerchantContract;
+use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Subscription\Helpers\Utils;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -97,6 +98,24 @@ class CheckoutOrchestrator {
         if (!is_object($order) || !method_exists($order, 'add_order_note')) {
             return;
         }
+        if (is_array($transport) && isset($transport['signing_error'])) {
+            // The transport refused to send an unsignable request: UPayments never saw it.
+            // The note carries the fixed reason code, never a request value.
+            if ($transport['signing_error'] === SigningDiagnostics::REASON_SECRET_MISSING) {
+                $order->add_order_note(sprintf(
+                    /* translators: %s: fixed reason code (secret_missing). */
+                    __('The payment request was not sent (reason code: %s): UPayments requires every request to be signed and no Secret Key (HMAC) is saved for this mode. Enter it in the gateway settings. The customer was asked to try again.', 'supcheckout'),
+                    SigningDiagnostics::REASON_SECRET_MISSING
+                ));
+                return;
+            }
+            $order->add_order_note(sprintf(
+                /* translators: %s: fixed reason code (unsignable_request). */
+                __('The payment request was not sent (reason code: %s): its address is not a UPayments API address that can be signed. The customer was asked to try again.', 'supcheckout'),
+                SigningDiagnostics::REASON_UNSIGNABLE_REQUEST
+            ));
+            return;
+        }
         $http_status = is_array($transport) && isset($transport['http_status']) ? (int) $transport['http_status'] : 0;
         // transport_ok means 2xx only; a 4xx/5xx still carries the provider's status
         // and body, so the provider was reached whenever cURL succeeded.
@@ -108,6 +127,14 @@ class CheckoutOrchestrator {
             return;
         }
         $detail = ProviderErrorSummary::detail(isset($transport['body']) ? $transport['body'] : '');
+        if (is_array($transport) && !empty($transport['signature_rejected'])) {
+            $detail = ($detail !== '' ? $detail . ' ' : '')
+                . sprintf(
+                    /* translators: %s: fixed reason code (signature_rejected). */
+                    __('(reason code: %s; check the Secret Key (HMAC) and the server clock)', 'supcheckout'),
+                    SigningDiagnostics::REASON_SIGNATURE_REJECTED
+                );
+        }
         $order->add_order_note(sprintf(
             /* translators: 1: HTTP status code, 2: sanitized provider reason. */
             __('UPayments rejected the payment request (HTTP %1$d): %2$s', 'supcheckout'),

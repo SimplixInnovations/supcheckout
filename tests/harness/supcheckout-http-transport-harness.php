@@ -71,6 +71,7 @@ if ($fail !== 0) {
 
 $gateway = new SUPCheckout_Production_Transport_Testable();
 $gateway->apiKey = 'test-secret';
+$gateway->hmacSecret = 'harness-hmac-secret';
 
 $transport_calls = array();
 $transport_response = array('response' => array('code' => 201), 'body' => '{"status":true}');
@@ -90,6 +91,15 @@ if (isset($transport_calls[0])) {
     sut_assert(isset($args['headers']['Content-Type']) && $args['headers']['Content-Type'] === 'application/json', 'Content-Type header is preserved');
     sut_assert(isset($args['headers']['Authorization']) && $args['headers']['Authorization'] === 'Bearer test-secret', 'Bearer authorization is preserved');
     sut_assert(isset($args['body']) && $args['body'] === '{"amount":1}', 'POST body bytes are preserved');
+    // UPayments request signing (HMAC): X-Timestamp plus X-Signature over
+    // timestamp . METHOD . path-after-/api/v1/ . the exact body bytes sent.
+    $timestamp = isset($args['headers']['X-Timestamp']) ? $args['headers']['X-Timestamp'] : '';
+    sut_assert(is_string($timestamp) && preg_match('/^[0-9]+$/', $timestamp) === 1 && abs((int) $timestamp - time()) <= 5, 'POST carries a fresh Unix-seconds X-Timestamp');
+    sut_assert(
+        isset($args['headers']['X-Signature'], $args['body'])
+            && $args['headers']['X-Signature'] === base64_encode(hash_hmac('sha256', $timestamp . 'POST' . 'charge' . $args['body'], 'harness-hmac-secret', true)),
+        'POST X-Signature signs exactly the body bytes that are sent'
+    );
 }
 sut_assert(is_array($result) && $result['transport_ok'] === true, '201 response is transport-ok');
 sut_assert(isset($result['http_status']) && $result['http_status'] === 201, 'HTTP status is preserved');
@@ -102,6 +112,13 @@ $result = $gateway->call_transport('check-payment-button-status', 'GET');
 sut_assert(count($transport_calls) === 1, 'GET dispatches exactly one WordPress HTTP request');
 sut_assert(isset($transport_calls[0]['args']['method']) && $transport_calls[0]['args']['method'] === 'GET', 'GET method is explicit');
 sut_assert(!isset($transport_calls[0]['args']['body']), 'GET request sends no body');
+$get_timestamp = isset($transport_calls[0]['args']['headers']['X-Timestamp']) ? (string) $transport_calls[0]['args']['headers']['X-Timestamp'] : '';
+sut_assert(
+    $get_timestamp !== ''
+        && isset($transport_calls[0]['args']['headers']['X-Signature'])
+        && $transport_calls[0]['args']['headers']['X-Signature'] === base64_encode(hash_hmac('sha256', $get_timestamp . 'GET' . 'check-payment-button-status', 'harness-hmac-secret', true)),
+    'GET X-Signature signs an empty body'
+);
 sut_assert($result['transport_ok'] === true && $result['http_status'] === 200, 'GET 200 succeeds');
 
 $transport_calls = array();
@@ -182,6 +199,7 @@ sut_assert(isset($transport_calls[0]) && (int) $transport_calls[0]['args']['time
 // only inside a display read. The place-order and Charge paths call it outside one.
 $availability_gateway = new SUPCheckout_Production_Transport_Testable();
 $availability_gateway->apiKey = 'availability-secret';
+$availability_gateway->hmacSecret = 'harness-hmac-secret';
 $availability_service = new \Simplixi\SUPCheckout\Provider\PaymentMethodAvailability(false, 'availability-secret', static function () {
     return null;
 });
@@ -245,6 +263,72 @@ sut_assert(
     'an availability failure keeps the legacy failure shape on render and authoritative reads'
 );
 sut_assert($state['notices'] === array(), 'an availability failure queues no WooCommerce notice from the getter');
+
+// ---- UPayments request signing: fail closed, public sandbox default, signature refusal ----
+class SUPCheckout_Production_Transport_Live_Testable extends SUPCheckout_Production_Transport_Testable {
+    public function getAPIUrl($route = '') {
+        return \Simplixi\SUPCheckout\Provider\EndpointResolver::LIVE_BASE . ltrim((string) $route, '/');
+    }
+}
+$live = new SUPCheckout_Production_Transport_Live_Testable();
+$live->apiKey = 'live-merchant-key';
+$live->hmacSecret = '';
+$transport_calls = array();
+$transport_response = array('response' => array('code' => 201), 'body' => '{"status":true}');
+$result = $live->call_transport('charge', 'POST', '{"amount":1}');
+sut_assert(count($transport_calls) === 0, 'live mode with no Secret Key (HMAC) sends no request');
+sut_assert(
+    $result['transport_ok'] === false && $result['http_status'] === 0 && $result['body'] === null,
+    'an unsignable request fails closed without a provider answer'
+);
+sut_assert(isset($result['signing_error']) && $result['signing_error'] === 'secret_missing', 'an unsignable request names its cause for the caller');
+
+$live->apiKey = \Simplixi\SUPCheckout\Provider\SigningSecret::PUBLIC_SANDBOX_API_KEYS[0];
+$transport_calls = array();
+$live->call_transport('check-payment-button-status', 'GET');
+sut_assert(count($transport_calls) === 0, 'the public sandbox secret is never used toward production');
+
+$sandbox = new SUPCheckout_Production_Transport_Testable();
+$sandbox->apiKey = \Simplixi\SUPCheckout\Provider\SigningSecret::PUBLIC_SANDBOX_API_KEYS[0];
+$sandbox->hmacSecret = '';
+$transport_calls = array();
+$sandbox->call_transport('check-payment-button-status', 'GET');
+$sandbox_ts = isset($transport_calls[0]['args']['headers']['X-Timestamp']) ? (string) $transport_calls[0]['args']['headers']['X-Timestamp'] : '';
+sut_assert(
+    count($transport_calls) === 1
+        && $transport_calls[0]['args']['headers']['X-Signature'] === base64_encode(hash_hmac('sha256', $sandbox_ts . 'GET' . 'check-payment-button-status', \Simplixi\SUPCheckout\Provider\SigningSecret::PUBLIC_SANDBOX_SECRET, true)),
+    'sandbox with the public sandbox key and no secret signs with the public sandbox secret'
+);
+
+$sandbox->apiKey = 'merchant-sandbox-key';
+$transport_calls = array();
+$sandbox->call_transport('check-payment-button-status', 'GET');
+sut_assert(count($transport_calls) === 0, 'sandbox with any other key and no secret sends no request');
+
+$state =& upay_test_state();
+unset($state['options'][\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION]);
+$transport_calls = array();
+$transport_response = array('response' => array('code' => 401), 'body' => '{"status":false,"message":"INVALID_SIGNATURE"}');
+$result = $gateway->call_transport('charge', 'POST', '{"amount":1}');
+sut_assert(count($transport_calls) === 1, '401 INVALID_SIGNATURE is never retried by the transport');
+sut_assert($result['transport_ok'] === false && $result['http_status'] === 401, '401 INVALID_SIGNATURE is a failed request');
+sut_assert(isset($result['signature_rejected']) && $result['signature_rejected'] === true, '401 INVALID_SIGNATURE is classified explicitly');
+sut_assert(
+    isset($state['options'][\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION]['at']),
+    '401 INVALID_SIGNATURE records the admin diagnosis'
+);
+// Round 4: the exact body the sandbox returned for an invalid signature on 2026-12-21.
+unset($state['options'][\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION]);
+$transport_calls = array();
+$transport_response = array('response' => array('code' => 401), 'body' => '{"error":"Invalid signature"}');
+$result = $gateway->call_transport('charge', 'POST', '{"amount":1}');
+sut_assert(count($transport_calls) === 1, 'the observed sandbox 401 "Invalid signature" is never retried');
+sut_assert(isset($result['signature_rejected']) && $result['signature_rejected'] === true, 'the observed sandbox 401 "Invalid signature" is classified explicitly');
+sut_assert(
+    isset($state['options'][\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION]['at']),
+    'the observed sandbox 401 "Invalid signature" records the admin diagnosis'
+);
+$transport_response = array('response' => array('code' => 201), 'body' => '{"status":true}');
 
 echo "\nSUPCheckout Production HTTP Transport: {$pass} PASS / {$fail} FAIL\n";
 echo 'HARNESS-COMPLETE: ' . basename(__FILE__) . "\n";

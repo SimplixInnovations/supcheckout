@@ -33,6 +33,30 @@
     },
     {
         "kind": "action",
+        "hook": "add_option_woocommerce_supcheckout_settings",
+        "priority": 10,
+        "accepted_args": 0,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
+        "hook": "add_option_woocommerce_upayments_settings",
+        "priority": 10,
+        "accepted_args": 0,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
+        "hook": "add_option_woocommerce_your_gateway_id_settings",
+        "priority": 10,
+        "accepted_args": 0,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
         "hook": "added_post_meta",
         "priority": 10,
         "accepted_args": 4,
@@ -70,6 +94,14 @@
         "accepted_args": 1,
         "registered_in": "load",
         "contexts": "admin"
+    },
+    {
+        "kind": "action",
+        "hook": "admin_notices",
+        "priority": 10,
+        "accepted_args": 1,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
     },
     {
         "kind": "action",
@@ -198,6 +230,30 @@
         "accepted_args": 1,
         "registered_in": "woocommerce_init",
         "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "action",
+        "hook": "update_option_woocommerce_supcheckout_settings",
+        "priority": 10,
+        "accepted_args": 0,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
+        "hook": "update_option_woocommerce_upayments_settings",
+        "priority": 10,
+        "accepted_args": 0,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
+        "hook": "update_option_woocommerce_your_gateway_id_settings",
+        "priority": 10,
+        "accepted_args": 0,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
     },
     {
         "kind": "action",
@@ -694,6 +750,12 @@
     {
         "kind": "gateway_form_field",
         "gateway": "upayments",
+        "key": "hmac_signature_key",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "gateway_form_field",
+        "gateway": "upayments",
         "key": "iban_number",
         "contexts": "admin cli frontend"
     },
@@ -779,6 +841,22 @@
         "hook": "<dynamic:$hook>",
         "priority": 10,
         "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
+        "hook": "<dynamic:'add_option_'.$option>",
+        "priority": 10,
+        "accepted_args": 0,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
+        "hook": "<dynamic:'update_option_'.$option>",
+        "priority": 10,
+        "accepted_args": 0,
         "contexts": "static"
     },
     {
@@ -897,6 +975,14 @@
         "kind": "hook_reference",
         "type": "action",
         "hook": "admin_menu",
+        "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
+        "hook": "admin_notices",
         "priority": 10,
         "accepted_args": 1,
         "contexts": "static"

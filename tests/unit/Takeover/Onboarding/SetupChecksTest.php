@@ -5,6 +5,8 @@ namespace Simplixi\SUPCheckout\Tests\Takeover\Onboarding;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Bounded;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -31,7 +33,7 @@ final class SetupChecksTest extends TestCase {
      */
     private static function env(array $options = array(), array $extra = array(), array $settings = array()): Environment {
         return PreflightFixtures::env($extra + array('option_values' => $options + array(
-            Keys::SETTINGS_OPTION => $settings + array('enabled' => 'yes', 'api_key' => 'k', 'test_mode' => 'yes'),
+            Keys::SETTINGS_OPTION => $settings + array('enabled' => 'yes', 'api_key' => 'k', 'hmac_signature_key' => 'hmac-k', 'test_mode' => 'yes'),
         )));
     }
 
@@ -73,12 +75,87 @@ final class SetupChecksTest extends TestCase {
     public function test_setup_checks_list_their_checks_in_order(): void {
         $report = self::run_checks(self::env());
 
-        self::assertSame(array('credential', 'account_mode', 'currency', 'currency_decimals', 'callback_reachable', 'cache_exclusion', 'cache_layers', 'multilingual', 'test_payment'), array_column($report['checks'], 'id'));
+        self::assertSame(array('hmac_secret', 'credential', 'clock_skew', 'account_mode', 'currency', 'currency_decimals', 'callback_reachable', 'cache_exclusion', 'cache_layers', 'multilingual', 'test_payment'), array_column($report['checks'], 'id'));
         self::assertTrue($report['ok']);
         self::assertSame(PreflightFixtures::NOW, $report['ran_at']);
         foreach ($report['checks'] as $check) {
             self::assertSame(array('id', 'result', 'code', 'message', 'data'), array_keys($check));
         }
+    }
+
+    /** UPayments request signing: the Secret Key (HMAC) every request is signed with. */
+    public function test_hmac_secret_fails_in_live_mode_when_no_secret_is_saved_and_nothing_is_probed(): void {
+        $calls = 0;
+        $env = self::env(array(), array('availability' => static function () use (&$calls) {
+            $calls++;
+            return PreflightFixtures::canonical_success();
+        }), array('hmac_signature_key' => '', 'test_mode' => 'no'));
+
+        $report = self::run_checks($env);
+        $hmac = self::check($report, 'hmac_secret');
+        $credential = self::check($report, 'credential');
+
+        self::assertSame(array('fail', 'hmac_secret_missing', array('test_mode' => false)), array($hmac['result'], $hmac['code'], $hmac['data']));
+        self::assertStringContainsString('Merchant API Detail', $hmac['message']);
+        self::assertSame(array('skipped', 'secret_missing'), array($credential['result'], $credential['code']));
+        self::assertSame('skipped', self::check($report, 'clock_skew')['result']);
+        self::assertFalse($report['ok']);
+        self::assertSame(0, $calls, 'no provider request without a secret');
+    }
+
+    public function test_hmac_secret_passes_with_a_saved_secret_or_the_public_sandbox_default(): void {
+        $saved = self::check(self::run_checks(self::env(array(), array(), array('hmac_signature_key' => 'merchant-hmac-secret', 'test_mode' => 'no'))), 'hmac_secret');
+        self::assertSame(array('pass', null, array('test_mode' => false, 'source' => 'configured')), array($saved['result'], $saved['code'], $saved['data']));
+
+        $report = self::run_checks(self::env(array(), array(), array('hmac_signature_key' => '', 'api_key' => SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], 'test_mode' => 'yes')));
+        $public = self::check($report, 'hmac_secret');
+        self::assertSame(array('pass', null, array('test_mode' => true, 'source' => 'public_sandbox')), array($public['result'], $public['code'], $public['data']));
+        self::assertTrue($report['ok']);
+        $encoded = (string) json_encode($report);
+        self::assertStringNotContainsString('merchant-hmac-secret', (string) json_encode(self::run_checks(self::env(array(), array(), array('hmac_signature_key' => 'merchant-hmac-secret')))));
+        self::assertStringNotContainsString(SigningSecret::PUBLIC_SANDBOX_SECRET, $encoded);
+    }
+
+    /** Round 1 L-2: a saved secret the probe proved wrong never passes. */
+    public function test_hmac_secret_fails_when_the_same_run_probe_was_refused_for_its_signature(): void {
+        $env = self::env(array(), array('availability' => static function () {
+            return array('result' => 'failure', 'http_status' => 401, 'provider_unavailable' => false, 'signature_rejected' => true);
+        }), array('hmac_signature_key' => 'wrong-merchant-hmac-secret', 'test_mode' => 'no'));
+
+        $report = self::run_checks($env);
+        $hmac = self::check($report, 'hmac_secret');
+
+        self::assertSame(array('fail', 'signature_rejected'), array($hmac['result'], $hmac['code']));
+        self::assertSame(array('test_mode' => false, 'source' => 'configured', 'reason' => 'signature_rejected'), $hmac['data']);
+        self::assertStringContainsString('check the Secret Key (HMAC) and the server clock', $hmac['message']);
+        self::assertSame('fail', self::check($report, 'credential')['result']);
+        self::assertFalse($report['ok']);
+        self::assertStringNotContainsString('wrong-merchant-hmac-secret', (string) json_encode($report));
+    }
+
+    public function test_clock_skew_compares_the_provider_date_with_the_local_clock(): void {
+        $probe = static function (int $offset) {
+            return static function () use ($offset) {
+                // What Gateway::execute_upayments_request() does with the probe's response.
+                SigningDiagnostics::observe(201, '{}', gmdate('D, d M Y H:i:s', time() - $offset) . ' GMT');
+                return PreflightFixtures::canonical_success();
+            };
+        };
+
+        $close = self::check(self::run_checks(self::env(array(), array('availability' => $probe(4)))), 'clock_skew');
+        self::assertSame('pass', $close['result']);
+        self::assertEqualsWithDelta(4, $close['data']['skew_seconds'], 2);
+
+        $far = self::check(self::run_checks(self::env(array(), array('availability' => $probe(-95)))), 'clock_skew');
+        self::assertSame(array('warn', 'clock_skew'), array($far['result'], $far['code']));
+        self::assertEqualsWithDelta(-95, $far['data']['skew_seconds'], 2);
+        self::assertStringContainsString('server clock', $far['message']);
+
+        // No provider answer in this run: an earlier skew is never reported.
+        $none = self::check(self::run_checks(self::env(array(), array('availability' => static function () {
+            return PreflightFixtures::canonical_success();
+        }))), 'clock_skew');
+        self::assertSame(array('skipped', 'clock_unchecked'), array($none['result'], $none['code']));
     }
 
     public function test_the_test_payment_is_deferred(): void {

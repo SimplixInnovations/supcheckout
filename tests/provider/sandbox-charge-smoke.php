@@ -3,12 +3,18 @@
  * Bounded UPayments public-sandbox Charge initialization certification.
  *
  * This script performs exactly one non-whitelabel Charge initialization with
- * UPayments' documented public sandbox token. It does not complete a payment,
- * follow the returned payment link, poll status, issue a refund, save a card,
- * or dispatch a recurring charge.
+ * UPayments' documented public sandbox API key, signed (HMAC) with the documented
+ * public sandbox Secret Key through SUPCheckout's own RequestSigner. It does not
+ * complete a payment, follow the returned payment link, poll status, issue a
+ * refund, save a card, or dispatch a recurring charge.
  */
 
 declare(strict_types=1);
+
+// The SUPCheckout source files guard on ABSPATH; this CLI script loads only pure classes.
+if (!defined('ABSPATH')) {
+    define('ABSPATH', __DIR__ . '/');
+}
 
 if (!function_exists('wp_parse_url')) {
     function wp_parse_url($url, $component = -1) {
@@ -20,10 +26,14 @@ if (!function_exists('wp_parse_url')) {
 $root = dirname(__DIR__, 2);
 
 require_once $root . '/src/Provider/EndpointResolver.php';
+require_once $root . '/src/Provider/RequestSigner.php';
+require_once $root . '/src/Provider/SigningSecret.php';
 require_once $root . '/src/Payment/CheckoutPayload.php';
 
 use Simplixi\SUPCheckout\Payment\CheckoutPayload;
 use Simplixi\SUPCheckout\Provider\EndpointResolver;
+use Simplixi\SUPCheckout\Provider\RequestSigner;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 
 function supcheckout_provider_assert(bool $condition, string $message): void {
     if ($condition) {
@@ -41,8 +51,17 @@ function supcheckout_provider_env(string $name): string {
 
 $token = supcheckout_provider_env('SUPCHECKOUT_UPAYMENTS_SANDBOX_TOKEN');
 supcheckout_provider_assert(
-    hash_equals('jtest123', $token),
-    'only the documented public non-whitelabel sandbox token is accepted'
+    hash_equals(SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], $token),
+    'only the documented public non-whitelabel sandbox API key is accepted'
+);
+$hmac_secret = supcheckout_provider_env('SUPCHECKOUT_UPAYMENTS_SANDBOX_HMAC_SECRET');
+supcheckout_provider_assert(
+    hash_equals(SigningSecret::PUBLIC_SANDBOX_SECRET, $hmac_secret),
+    'only the documented public sandbox Secret Key (HMAC) is accepted'
+);
+supcheckout_provider_assert(
+    SigningSecret::resolve('', $token, true) === $hmac_secret,
+    'the plugin resolves the same public sandbox secret for this key in test mode'
 );
 
 $run_id = preg_replace('/[^0-9]/', '', supcheckout_provider_env('GITHUB_RUN_ID'));
@@ -108,6 +127,20 @@ $payload = array(
 $json = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
 supcheckout_provider_assert(is_string($json) && $json !== '', 'sandbox request JSON encodes successfully');
 
+// Signed exactly as the plugin signs: the body below is the exact string sent.
+$signature = RequestSigner::headers($url, 'POST', $json, $hmac_secret);
+supcheckout_provider_assert(
+    is_array($signature) && isset($signature[RequestSigner::HEADER_TIMESTAMP], $signature[RequestSigner::HEADER_SIGNATURE]),
+    'request is signed with X-Timestamp and X-Signature'
+);
+supcheckout_provider_assert(
+    hash_equals(
+        base64_encode(hash_hmac('sha256', $signature[RequestSigner::HEADER_TIMESTAMP] . 'POST' . 'charge' . $json, $hmac_secret, true)),
+        $signature[RequestSigner::HEADER_SIGNATURE]
+    ),
+    'signature covers timestamp, POST, the charge path and the exact body'
+);
+
 $ch = curl_init();
 supcheckout_provider_assert($ch !== false, 'cURL handle initializes');
 
@@ -129,6 +162,8 @@ curl_setopt_array(
             'Accept: application/json',
             'Content-Type: application/json',
             'Authorization: Bearer ' . $token,
+            RequestSigner::HEADER_TIMESTAMP . ': ' . $signature[RequestSigner::HEADER_TIMESTAMP],
+            RequestSigner::HEADER_SIGNATURE . ': ' . $signature[RequestSigner::HEADER_SIGNATURE],
         ),
     )
 );
@@ -140,6 +175,10 @@ $ch = null;
 
 supcheckout_provider_assert($curl_errno === 0, 'sandbox Charge transport completes without cURL error');
 supcheckout_provider_assert(is_string($body) && $body !== '', 'sandbox Charge returns a response body');
+supcheckout_provider_assert(
+    !RequestSigner::is_signature_rejection($http_status, $body),
+    'sandbox accepts the request signature (no 401 INVALID_SIGNATURE)'
+);
 supcheckout_provider_assert($http_status === 201, 'sandbox Charge returns exact HTTP 201');
 
 $decoded = json_decode($body, true);
@@ -182,4 +221,4 @@ supcheckout_provider_assert(
     'provider payment link stays on the bounded UPayments sandbox host allowlist'
 );
 
-echo "CERT: UPayments public-sandbox Charge initialization verified; no payment completion attempted.\n";
+echo "CERT: UPayments public-sandbox signed Charge initialization verified; no payment completion attempted.\n";

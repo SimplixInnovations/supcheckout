@@ -17,6 +17,9 @@
     <file>src/Payment/ReconciliationSweep.php</file>
     <file>src/Provider/EndpointResolver.php</file>
     <file>src/Provider/PaymentMethodAvailability.php</file>
+    <file>src/Provider/RequestSigner.php</file>
+    <file>src/Provider/SigningDiagnostics.php</file>
+    <file>src/Provider/SigningSecret.php</file>
     <file>src/Admin/GatewaySettings.php</file>
     <file>src/Admin/AdminAssets.php</file>
     <file>src/Gateway/Availability.php</file>

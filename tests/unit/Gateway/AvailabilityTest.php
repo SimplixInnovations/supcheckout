@@ -92,7 +92,7 @@ namespace Simplixi\SUPCheckout\Tests\Gateway {
             $GLOBALS['supcheckout_test_gateway_availability_context']['doing_ajax'] = true;
             \update_option(
                 'woocommerce_upayments_settings',
-                array('enabled' => 'yes', 'api_key' => 'cert-key')
+                array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac')
             );
 
             $cod = (object) array('id' => 'cod');
@@ -108,6 +108,18 @@ namespace Simplixi\SUPCheckout\Tests\Gateway {
             self::assertSame(0, $GLOBALS['supcheckout_test_gateway_availability_context']['wc_calls']);
         }
 
+        /** Round 1 L-8: live mode with no Secret Key (HMAC) removes only our gateway. */
+        public function test_live_mode_without_a_secret_removes_only_our_gateway(): void {
+            $GLOBALS['supcheckout_test_gateway_availability_context']['is_admin'] = true;
+            $GLOBALS['supcheckout_test_gateway_availability_context']['doing_ajax'] = true;
+            \update_option('woocommerce_upayments_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'test_mode' => 'no'));
+
+            $cod = (object) array('id' => 'cod');
+            $result = Availability::filter(array('cod' => $cod, 'upayments' => (object) array('id' => 'upayments')));
+
+            self::assertSame(array('cod' => $cod), $result);
+        }
+
         /**
          * 0b Task 7: a WooCommerce session started before cutover may hold
          * chosen_payment_method=upayments for up to 48 h; on checkout it is re-pointed to
@@ -119,7 +131,7 @@ namespace Simplixi\SUPCheckout\Tests\Gateway {
             $session = self::session('upayments');
             $GLOBALS['supcheckout_test_gateway_availability_context']['is_checkout'] = true;
             $GLOBALS['supcheckout_test_gateway_availability_context']['wc'] = (object) array('session' => $session);
-            \update_option('woocommerce_supcheckout_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'make_default_gateway' => 'yes'));
+            \update_option('woocommerce_supcheckout_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac', 'make_default_gateway' => 'yes'));
             $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode(array('status' => 'cut_over', 'cut_over_at' => time() - 3600, 'cursor' => 0, 'totals' => array()));
             TakeoverState::flush_cache();
 
@@ -141,7 +153,7 @@ namespace Simplixi\SUPCheckout\Tests\Gateway {
             $session = self::session('upayments');
             $GLOBALS['supcheckout_test_gateway_availability_context']['is_checkout'] = true;
             $GLOBALS['supcheckout_test_gateway_availability_context']['wc'] = (object) array('session' => $session);
-            \update_option('woocommerce_supcheckout_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'make_default_gateway' => 'yes'));
+            \update_option('woocommerce_supcheckout_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac', 'make_default_gateway' => 'yes'));
             $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode(array('status' => 'cut_over', 'cut_over_at' => time() - \Simplixi\SUPCheckout\Takeover\StaleGatewayChoice::GRACE_SECONDS - 1, 'cursor' => 0, 'totals' => array()));
             TakeoverState::flush_cache();
 
@@ -160,7 +172,7 @@ namespace Simplixi\SUPCheckout\Tests\Gateway {
             $session = self::session('supcheckout');
             $GLOBALS['supcheckout_test_gateway_availability_context']['is_checkout'] = true;
             $GLOBALS['supcheckout_test_gateway_availability_context']['wc'] = (object) array('session' => $session);
-            \update_option('woocommerce_upayments_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'make_default_gateway' => 'yes'));
+            \update_option('woocommerce_upayments_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac', 'make_default_gateway' => 'yes'));
             $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode(array('status' => 'preflight_ok', 'cut_over_at' => time() - 7200, 'rolled_back_at' => time() - 3600, 'cursor' => 0, 'totals' => array()));
             TakeoverState::flush_cache();
 
@@ -183,7 +195,7 @@ namespace Simplixi\SUPCheckout\Tests\Gateway {
             $session = self::session('upayments');
             $GLOBALS['supcheckout_test_gateway_availability_context']['is_checkout'] = true;
             $GLOBALS['supcheckout_test_gateway_availability_context']['wc'] = (object) array('session' => $session);
-            \update_option('woocommerce_upayments_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'make_default_gateway' => 'yes'));
+            \update_option('woocommerce_upayments_settings', array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac', 'make_default_gateway' => 'yes'));
             TakeoverState::flush_cache();
 
             Availability::filter(array('upayments' => (object) array('id' => 'upayments')));

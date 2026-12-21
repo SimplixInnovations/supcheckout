@@ -29,10 +29,23 @@ defined('ABSPATH') || exit;
 
 const SUPCHECKOUT_MATRIX_MANIFEST = 'supcheckout_matrix_manifest';
 const SUPCHECKOUT_MATRIX_API_KEY = 'matrix-certification-key-not-a-secret';
+const SUPCHECKOUT_MATRIX_HMAC_SECRET = 'matrix-certification-hmac-not-a-secret';
 const SUPCHECKOUT_MATRIX_CUSTOMER_TOKEN = '96512345678';
 const SUPCHECKOUT_MATRIX_CARD_TOKEN = 'matrix-card-token-1';
 /** Seeded orders carrying the legacy keys: more than two copy batches of 50. */
 const SUPCHECKOUT_MATRIX_ORDER_TARGET = 120;
+
+/**
+ * The official settings plus the Secret Key (HMAC) the merchant enters in the gateway
+ * settings before switching: UPayments rejects unsigned requests, so Preflight blocks a
+ * store without one. The official plugin ignores the extra key.
+ *
+ * @param string $version Official plugin version.
+ * @return array<string, string>
+ */
+function supcheckout_matrix_merchant_settings($version) {
+    return supcheckout_matrix_official_settings($version) + array('hmac_signature_key' => SUPCHECKOUT_MATRIX_HMAC_SECRET);
+}
 
 /**
  * Gateway settings as the given official ref defines them (inventory §1).
@@ -188,7 +201,7 @@ function supcheckout_matrix_seed_wcml() {
  */
 function supcheckout_matrix_seed_official($version, $wcml) {
     update_option('woocommerce_currency', 'KWD');
-    update_option('woocommerce_upayments_settings', supcheckout_matrix_official_settings($version));
+    update_option('woocommerce_upayments_settings', supcheckout_matrix_merchant_settings($version));
     update_option('woocommerce_gateway_order', array('bacs' => 0, 'upayments' => 1, 'cod' => 2));
     update_option('woocommerce_default_gateway', 'upayments');
 
@@ -299,7 +312,7 @@ function supcheckout_matrix_seed_official($version, $wcml) {
  */
 function supcheckout_matrix_seed_large($count) {
     update_option('woocommerce_currency', 'KWD');
-    update_option('woocommerce_upayments_settings', supcheckout_matrix_official_settings('3.1.1'));
+    update_option('woocommerce_upayments_settings', supcheckout_matrix_merchant_settings('3.1.1'));
     wp_defer_term_counting(true);
     wp_suspend_cache_addition(true);
     for ($i = 1; $i <= $count; $i++) {

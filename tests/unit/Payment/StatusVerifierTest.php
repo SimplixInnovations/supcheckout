@@ -10,6 +10,7 @@ use Simplixi\SUPCheckout\Payment\StatusVerifier;
 
 final class StatusVerifierGateway {
     public $apiKey = 'test-api-key-secret';
+    public $hmacSecret = 'test-hmac-secret';
     public $test_mode = true;
     public $scheme = 'https';
     public $userinfo = '';
@@ -91,6 +92,65 @@ final class StatusVerifierTest extends TestCase {
         self::assertSame(array(), $GLOBALS['supcheckout_test_options']);
     }
 
+    /**
+     * Round 1 L-5: a callback's track ID is unauthenticated. Dot segments survive
+     * rawurlencode(), and HTTP clients collapse them ("get-payment-status/.." is sent as
+     * "/api/v1/"), so the path signed would differ from the path sent and the answer would
+     * be a 401 INVALID_SIGNATURE that raises the admin notice. Anything outside the
+     * provider's track ID characters is refused before any URL, request, rate slot or
+     * diagnosis.
+     *
+     * @return array<string, array{0:string}>
+     */
+    public static function path_changing_track_ids(): array {
+        return array(
+            'dot' => array('.'),
+            'dot dot' => array('..'),
+            'traversal to another route' => array('../charge'),
+            'inner traversal' => array('a/../b'),
+            'slash' => array('track/abc'),
+            'encoded slash' => array('a%2F..'),
+            'backslash' => array('a\\..'),
+            'dot inside' => array('track.abc'),
+            'query' => array('track?x=1'),
+            'fragment' => array('track#x'),
+            'tilde' => array('~track'),
+            'leading hyphen' => array('-track'),
+            'too long' => array(str_repeat('a', 256)),
+        );
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('path_changing_track_ids')]
+    public function test_a_track_id_that_could_change_the_signed_path_is_refused_before_any_request(string $track_id): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $this->respond_with_transaction($this->transaction($order));
+        $GLOBALS['supcheckout_test_http_response'] = array(
+            'response' => array('code' => 401),
+            'body'     => '{"status":false,"message":"INVALID_SIGNATURE"}',
+        );
+
+        $result = StatusVerifier::verify($gateway, $order, $track_id);
+
+        $this->assert_unauthenticated_failure('invalid_track_id', $result);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls'], 'no request');
+        self::assertSame(array(), $GLOBALS['supcheckout_test_options'], 'no rate slot and no signature diagnosis');
+    }
+
+    public function test_the_documented_track_id_shape_and_the_existing_identifiers_are_still_verified(): void {
+        foreach (array('019ae3cc7da914644b7efd5638cdc83fv2', '01a2745aa38a88a034ff31bb30639a1bv2', 'track-abc', 'TRACK_42', str_repeat('a', 255)) as $track_id) {
+            \supcheckout_test_reset_wp_http();
+            \supcheckout_test_reset_wp_options();
+            $gateway = new StatusVerifierGateway();
+            $order = new StatusVerifierOrder(42, 'merchant-42');
+            $this->persist_order_total(42, '10.000');
+            $this->respond_with_transaction($this->transaction($order));
+
+            self::assertNotSame('invalid_track_id', StatusVerifier::verify($gateway, $order, $track_id)['reason'], $track_id);
+            self::assertCount(1, $GLOBALS['supcheckout_test_http_calls'], $track_id);
+        }
+    }
+
     public function test_disallowed_destination_is_rejected_before_bearer_or_rate_slot(): void {
         $order = new StatusVerifierOrder(42, 'merchant-42');
         $invalid_destinations = array(
@@ -132,6 +192,80 @@ final class StatusVerifierTest extends TestCase {
         self::assertSame('application/json', $call['args']['headers']['Accept']);
         self::assertSame('Bearer test-api-key-secret', $call['args']['headers']['Authorization']);
         self::assertStringNotContainsString('test-api-key-secret', implode('|', array_keys($GLOBALS['supcheckout_test_options'])));
+        // UPayments request signing (HMAC): a GET signs the path after /api/v1/ and an empty body.
+        self::assertSame('application/json', $call['args']['headers']['Content-Type']);
+        $timestamp = $call['args']['headers']['X-Timestamp'];
+        self::assertMatchesRegularExpression('/^[0-9]+$/', $timestamp);
+        self::assertLessThanOrEqual(5, abs((int) $timestamp - time()));
+        self::assertSame(
+            base64_encode(hash_hmac('sha256', $timestamp . 'GET' . 'get-payment-status/track-abc', 'test-hmac-secret', true)),
+            $call['args']['headers']['X-Signature']
+        );
+        self::assertArrayNotHasKey('body', $call['args']);
+        self::assertStringNotContainsString('test-hmac-secret', serialize($GLOBALS['supcheckout_test_options']));
+    }
+
+    public function test_live_mode_without_a_secret_makes_no_status_call_and_takes_no_rate_slot(): void {
+        $gateway = new StatusVerifierGateway();
+        $gateway->test_mode = false;
+        $gateway->host = 'apiv2api.upayments.com';
+        $gateway->hmacSecret = '';
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $this->respond_with_transaction($this->transaction($order));
+
+        $result = StatusVerifier::verify($gateway, $order, 'track-abc');
+
+        $this->assert_unauthenticated_failure('signing_secret_missing', $result);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_options'], 'no rate slot and no diagnosis write');
+    }
+
+    public function test_a_gateway_without_the_secret_property_fails_closed(): void {
+        $gateway = new class {
+            public $apiKey = 'test-api-key-secret';
+            public function getAPIUrl($route = '') {
+                return 'https://apiv2api.upayments.com/api/v1/' . $route;
+            }
+            public function getCurrencyCode($currency) {
+                return $currency;
+            }
+        };
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+
+        self::assertSame('signing_secret_missing', StatusVerifier::verify($gateway, $order, 'track-abc')['reason']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls']);
+    }
+
+    public function test_sandbox_with_the_public_key_and_no_secret_signs_with_the_public_sandbox_secret(): void {
+        $gateway = new StatusVerifierGateway();
+        $gateway->apiKey = \Simplixi\SUPCheckout\Provider\SigningSecret::PUBLIC_SANDBOX_API_KEYS[0];
+        $gateway->hmacSecret = '';
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $this->respond_with_transaction($this->transaction($order));
+
+        self::assertTrue(StatusVerifier::verify($gateway, $order, 'track-abc')['bound']);
+        $headers = $GLOBALS['supcheckout_test_http_calls'][0]['args']['headers'];
+        self::assertSame(
+            base64_encode(hash_hmac('sha256', $headers['X-Timestamp'] . 'GET' . 'get-payment-status/track-abc', \Simplixi\SUPCheckout\Provider\SigningSecret::PUBLIC_SANDBOX_SECRET, true)),
+            $headers['X-Signature']
+        );
+    }
+
+    public function test_a_signature_refusal_is_classified_unauthenticated_and_not_retried(): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $GLOBALS['supcheckout_test_http_response'] = array(
+            'response' => array('code' => 401),
+            'body'     => '{"status":false,"message":"INVALID_SIGNATURE"}',
+        );
+
+        $result = StatusVerifier::verify($gateway, $order, 'track-abc');
+
+        $this->assert_unauthenticated_failure('signature_rejected', $result);
+        self::assertSame(ProviderResult::INDETERMINATE, $result['classification']);
+        self::assertNull($result['transaction']);
+        self::assertCount(1, $GLOBALS['supcheckout_test_http_calls']);
+        self::assertIsArray(\get_option(\Simplixi\SUPCheckout\Provider\SigningDiagnostics::REJECTED_OPTION));
     }
 
     public function test_live_status_host_uses_the_same_exact_authenticated_contract(): void {

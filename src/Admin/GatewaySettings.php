@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Admin;
 
 use Simplixi\SUPCheckout\Provider\MultiMerchantContract;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
 use Simplixi\SUPCheckout\Subscription\Presentation as SubscriptionPresentation;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -33,6 +34,13 @@ final class GatewaySettings {
         'QAR' => 2,
         'AED' => 2,
     );
+
+    /**
+     * Settings whose stored value is never shown or returned (A2-01): the UPayments API key
+     * and the Secret Key (HMAC) used to sign every request. Each is rendered empty, kept on
+     * a blank submission and blanked in the WooCommerce REST read.
+     */
+    public const WRITE_ONLY_FIELDS = array('api_key', 'hmac_signature_key');
 
     /**
      * Return the canonical checkout currency allowlist for server/client parity.
@@ -110,6 +118,15 @@ final class GatewaySettings {
                 'title' => __('Api Key', 'supcheckout'),
                 'type' => 'password',
                 'description' => __('Copy/paste values from UPayments dashboard', 'supcheckout'),
+                'default' => '',
+                'desc_tip' => true,
+            ),
+            // UPayments request signing: every provider request carries an HMAC-SHA256
+            // signature made with this secret. Write-only, exactly like api_key.
+            'hmac_signature_key' => array(
+                'title' => __('Secret Key (HMAC)', 'supcheckout'),
+                'type' => 'password',
+                'description' => __('Copy it from the UPayments dashboard → Payment Gateway Details → Merchant API Detail. UPayments rejects requests that are not signed with it.', 'supcheckout'),
                 'default' => '',
                 'desc_tip' => true,
             ),
@@ -208,7 +225,8 @@ final class GatewaySettings {
      * Decide whether persisted gateway configuration is eligible to appear at checkout.
      *
      * This is a local configuration boundary only; provider-method availability is
-     * resolved separately and may still fail closed.
+     * resolved separately and may still fail closed. In live mode it also requires a
+     * Secret Key (HMAC), since an unsigned request is never sent.
      *
      * @param mixed  $settings Persisted WooCommerce gateway option.
      * @param mixed  $currency Current WooCommerce currency code.
@@ -226,6 +244,14 @@ final class GatewaySettings {
 
         $api_key = array_key_exists('api_key', $settings) ? $settings['api_key'] : '';
         if (!is_string($api_key) || trim($api_key) === '') {
+            return false;
+        }
+
+        // Live mode with no Secret Key (HMAC): every request would be refused before it
+        // is sent, so customers are never offered a method that cannot work. The admin
+        // notice names the missing secret. Test mode is left to the notice.
+        $test_mode = isset($settings['test_mode']) && $settings['test_mode'] === 'yes';
+        if (!$test_mode && SigningSecret::source_for_settings($settings) === SigningSecret::MISSING) {
             return false;
         }
 
@@ -304,13 +330,16 @@ final class GatewaySettings {
      * The supported actions on a stored key are "replace the key" (submit a new one) or
      * "disable the gateway". There is no control to clear a stored key yet.
      *
+     * The same applies to every WRITE_ONLY_FIELDS setting, named by $setting.
+     *
      * @param array  $post_data  WooCommerce gateway post data.
      * @param string $gateway_id The current gateway id.
      * @param mixed  $stored     The stored key.
+     * @param string $setting    The write-only setting: api_key or hmac_signature_key.
      * @return array
      */
-    public static function keep_saved_api_key(array $post_data, $gateway_id, $stored) {
-        $field = 'woocommerce_' . $gateway_id . '_api_key';
+    public static function keep_saved_api_key(array $post_data, $gateway_id, $stored, $setting = 'api_key') {
+        $field = 'woocommerce_' . $gateway_id . '_' . $setting;
         $submitted = array_key_exists($field, $post_data) ? $post_data[$field] : null;
         if (self::has_api_key($submitted) || !self::has_api_key($stored) || ($submitted !== null && !is_string($submitted))) {
             return $post_data;
@@ -320,8 +349,22 @@ final class GatewaySettings {
     }
 
     /**
+     * The Secret Key (HMAC) as it is stored: surrounding whitespace (a pasted newline)
+     * is never part of a dashboard secret. Other settings are returned unchanged.
+     *
+     * @param array<string, mixed> $settings Settings about to be stored.
+     * @return array<string, mixed>
+     */
+    public static function trim_signing_secret(array $settings) {
+        if (isset($settings[SigningSecret::SETTING]) && is_string($settings[SigningSecret::SETTING])) {
+            $settings[SigningSecret::SETTING] = SigningSecret::normalize($settings[SigningSecret::SETTING]);
+        }
+        return $settings;
+    }
+
+    /**
      * `woocommerce_rest_prepare_payment_gateway`: the WooCommerce REST read of this gateway
-     * never returns the stored key (A2-01).
+     * never returns the stored key or the Secret Key (HMAC) (A2-01).
      *
      * @param mixed $response The REST response.
      * @param mixed $gateway  The gateway being read.
@@ -334,30 +377,43 @@ final class GatewaySettings {
             return $response;
         }
         $data = $response->get_data();
-        if (is_array($data) && isset($data['settings']['api_key']) && is_array($data['settings']['api_key'])) {
-            $data['settings']['api_key']['value'] = '';
+        $masked = false;
+        foreach (self::WRITE_ONLY_FIELDS as $setting) {
+            if (is_array($data) && isset($data['settings'][$setting]) && is_array($data['settings'][$setting])) {
+                $data['settings'][$setting]['value'] = '';
+                $masked = true;
+            }
+        }
+        if ($masked) {
             $response->set_data($data);
         }
         return $response;
     }
 
     /**
-     * `woocommerce_gateway_{id}_settings_values` (the WooCommerce REST write): a key sent
-     * back blank, as the masked read returns it, keeps the stored key.
+     * `woocommerce_gateway_{id}_settings_values` (the WooCommerce REST write): a key or
+     * Secret Key (HMAC) sent back blank, as the masked read returns it, keeps the stored one.
      *
      * @param mixed $settings Settings about to be stored.
      * @param mixed $gateway  The gateway.
      * @return mixed
      */
     public static function keep_saved_api_key_on_rest_save($settings, $gateway) {
-        if (!is_array($settings) || self::has_api_key(isset($settings['api_key']) ? $settings['api_key'] : null)
-            || !is_object($gateway) || !method_exists($gateway, 'get_option_key')
-        ) {
+        if (!is_array($settings) || !is_object($gateway) || !method_exists($gateway, 'get_option_key')) {
             return $settings;
         }
-        $stored = get_option($gateway->get_option_key(), array());
-        if (is_array($stored) && isset($stored['api_key']) && self::has_api_key($stored['api_key'])) {
-            $settings['api_key'] = $stored['api_key'];
+        $settings = self::trim_signing_secret($settings);
+        $stored = null;
+        foreach (self::WRITE_ONLY_FIELDS as $setting) {
+            if (self::has_api_key(isset($settings[$setting]) ? $settings[$setting] : null)) {
+                continue;
+            }
+            if ($stored === null) {
+                $stored = get_option($gateway->get_option_key(), array());
+            }
+            if (is_array($stored) && isset($stored[$setting]) && self::has_api_key($stored[$setting])) {
+                $settings[$setting] = $stored[$setting];
+            }
         }
         return $settings;
     }

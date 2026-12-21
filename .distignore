@@ -41,3 +41,4 @@
 /.stylelintrc.json
 /jest.config.js
 /.gitleaksignore
+/.gitleaks.toml

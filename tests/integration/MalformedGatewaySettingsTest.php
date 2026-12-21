@@ -353,6 +353,8 @@ supcheckout_cert_store_option_raw(
     array(
         'enabled'              => 'yes',
         'api_key'              => 'certification-valid-array',
+        // Live mode also needs a Secret Key (HMAC) to be offered (UPayments request signing).
+        'hmac_signature_key'   => 'certification-valid-array-hmac',
         'enable_autodeduction' => 'yes',
         'make_default_gateway' => 'yes',
     )

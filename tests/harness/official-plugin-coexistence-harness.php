@@ -109,8 +109,12 @@ coexistence_assert(strpos($alone['out'], 'PAUSED_RENEWAL_NOTICES:1') !== false, 
 // on admin_notices and network_admin_notices) is a booted SUPCheckout's own and is counted
 // on its own, never as a conflict notice; a paused SUPCheckout registers none of it.
 coexistence_assert(strpos($alone['out'], 'REACTIVATION_GUARD_HOOKS:6') !== false, 'SUPCheckout alone registers the official-reactivation guard once');
+// UPayments request signing: the signing notice (missing Secret Key (HMAC) or a rejected
+// signature) is a booted SUPCheckout's own store notice, counted on its own.
+coexistence_assert(strpos($alone['out'], 'SIGNING_NOTICES:1') !== false, 'SUPCheckout alone registers the request-signing notice once');
 foreach (array('stale', 'unrelated', 'shim') as $booted_scenario) {
     $booted = coexistence_run($root, $booted_scenario, $official_stub);
+    coexistence_assert(strpos($booted['out'], 'SIGNING_NOTICES:1') !== false, "booted ({$booted_scenario}): the request-signing notice is registered once");
     coexistence_assert(strpos($booted['out'], 'PAUSED_RENEWAL_NOTICES:1') !== false, "booted ({$booted_scenario}): the paused-renewal notice is registered once");
     coexistence_assert(strpos($booted['out'], 'REACTIVATION_GUARD_HOOKS:6') !== false, "booted ({$booted_scenario}): the official-reactivation guard is registered once");
 }
@@ -183,6 +187,7 @@ foreach (array(
     coexistence_assert(strpos($result['out'], 'OFFICIAL_LOADED') !== false, "paused ({$scenario}): the official plugin's global surface loads");
     coexistence_assert(strpos($result['out'], 'SUPCHECKOUT_VERSION:undefined') !== false && strpos($result['out'], 'NOTICES:1') !== false, "paused ({$scenario}): SUPCheckout stays paused with one conflict notice");
     coexistence_assert(strpos($result['out'], 'PAUSED_RENEWAL_NOTICES:0') !== false, "paused ({$scenario}): no paused-renewal notice is registered");
+    coexistence_assert(strpos($result['out'], 'SIGNING_NOTICES:0') !== false, "paused ({$scenario}): no request-signing notice is registered");
     coexistence_assert(strpos($result['out'], 'REACTIVATION_GUARD_HOOKS:0') !== false, "paused ({$scenario}): no official-reactivation guard is registered");
     coexistence_assert(strpos($result['out'], 'CLASSES:official=yes,ours=yes') !== false, "paused ({$scenario}): official UPayments\\Subscription and SUPCheckout Simplixi\\SUPCheckout\\Subscription classes resolve in one process");
     coexistence_assert(strpos($result['out'], 'UP_PLUGIN_URL:official') !== false && strpos($result['out'], 'UP_PLUGIN_PATH:official') !== false, "paused ({$scenario}): the official plugin's path constants are its own");
@@ -522,6 +527,7 @@ function coexistence_child($root, $scenario, $official_stub) {
 
     $notices = 0;
     $paused_renewal_notices = 0;
+    $signing_notices = 0;
     $reactivation_guard_hooks = 0;
     foreach (array_merge($GLOBALS['coexistence']['actions'], $GLOBALS['coexistence']['filters']) as $registration) {
         if (is_array($registration[1]) && $registration[1][0] === 'Simplixi\\SUPCheckout\\Takeover\\ReactivationGuard') {
@@ -537,7 +543,11 @@ function coexistence_child($root, $scenario, $official_stub) {
             $paused_renewal_notices++;
         }
         $reactivation_notice = is_array($action[1]) && $action[1] === array('Simplixi\\SUPCheckout\\Takeover\\ReactivationGuard', 'render_notice');
-        if ($action[0] === 'admin_notices' && !$paused_renewal_notice && !$reactivation_notice) {
+        $signing_notice = is_array($action[1]) && $action[1] === array('Simplixi\\SUPCheckout\\Provider\\SigningDiagnostics', 'render_notice');
+        if ($action[0] === 'admin_notices' && $signing_notice) {
+            $signing_notices++;
+        }
+        if ($action[0] === 'admin_notices' && !$paused_renewal_notice && !$reactivation_notice && !$signing_notice) {
             $notices++;
             if (strpos($scenario, 'notice_') === 0) {
                 call_user_func($action[1]);
@@ -546,6 +556,7 @@ function coexistence_child($root, $scenario, $official_stub) {
     }
     echo "\nNOTICES:{$notices}\n";
     echo "PAUSED_RENEWAL_NOTICES:{$paused_renewal_notices}\n";
+    echo "SIGNING_NOTICES:{$signing_notices}\n";
     echo "REACTIVATION_GUARD_HOOKS:{$reactivation_guard_hooks}\n";
     echo 'DECLARED:' . ($declared ? 'yes' : 'no') . "\n";
     echo 'GATEWAY_HOOKS:' . json_encode($gateway_hooks) . "\n";

@@ -63,6 +63,9 @@ parameters:
         - src/Provider/EndpointResolver.php
         - src/Provider/MultiMerchantContract.php
         - src/Provider/PaymentMethodAvailability.php
+        - src/Provider/RequestSigner.php
+        - src/Provider/SigningDiagnostics.php
+        - src/Provider/SigningSecret.php
         - src/Release/Identity.php
         - src/Rest/OnboardingController.php
         - src/Rest/RequestGuard.php

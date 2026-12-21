@@ -40,15 +40,20 @@ final class PaymentMethodAvailability {
     /** @var callable */
     private $transport;
 
+    /** @var string SigningSecret::fingerprint() of the secret requests are signed with, or 'none'. */
+    private $signing_fingerprint;
+
     /**
-     * @param mixed    $test_mode Truthy selects the sandbox cache/lock scope.
-     * @param string   $api_key Current gateway API credential.
-     * @param callable $transport Zero-argument hardened provider transport.
+     * @param mixed    $test_mode      Truthy selects the sandbox cache/lock scope.
+     * @param string   $api_key        Current gateway API credential.
+     * @param callable $transport      Zero-argument hardened provider transport.
+     * @param mixed    $signing_secret The saved Secret Key (HMAC); only its keyed fingerprint is kept.
      */
-    public function __construct($test_mode, $api_key, callable $transport) {
+    public function __construct($test_mode, $api_key, callable $transport, $signing_secret = null) {
         $this->test_mode = (bool) $test_mode;
         $this->api_key = $api_key;
         $this->transport = $transport;
+        $this->signing_fingerprint = SigningSecret::fingerprint(SigningSecret::resolve($signing_secret, $api_key, $this->test_mode));
     }
 
     /** @return string The legacy rate-gate option name. */
@@ -67,16 +72,33 @@ final class PaymentMethodAvailability {
         return Keys::ephemeral_names($this->rate_gate_option_name());
     }
 
-    /** @return string Credential/mode scope shared by the fresh cache and the last-known-good value. */
+    /** @return string Credential/mode scope of the last-known-good value. */
     private function fingerprint() {
         $mode = $this->test_mode ? 'test' : 'live';
         $fingerprint = hash_hmac('sha256', $mode . '|' . $this->api_key, wp_salt('auth'));
         return substr($fingerprint, 0, 16);
     }
 
+    /**
+     * Scope of the fresh cache: a cached success also proves the signing secret, so a
+     * changed Secret Key (HMAC) is checked again. Without a resolvable secret the
+     * credential/mode formula is unchanged; with one, the input adds only the secret's
+     * keyed fingerprint, never the secret.
+     *
+     * @return string
+     */
+    private function cache_fingerprint() {
+        if ($this->signing_fingerprint === 'none') {
+            return $this->fingerprint();
+        }
+        $mode = $this->test_mode ? 'test' : 'live';
+        $fingerprint = hash_hmac('sha256', $mode . '|' . $this->api_key . '|' . $this->signing_fingerprint, wp_salt('auth'));
+        return substr($fingerprint, 0, 16);
+    }
+
     /** @return string The legacy fresh-cache transient name. */
     private function transient_name() {
-        return 'upay_pm_v3_' . $this->fingerprint();
+        return 'upay_pm_v3_' . $this->cache_fingerprint();
     }
 
     /** @return list<string> Fresh-cache transient names in use, read in order and written together. */
@@ -479,8 +501,9 @@ final class PaymentMethodAvailability {
      * - otherwise exactly one provider call, normalized like fetch(). It is not
      *   recorded in the gate, so a checkout refresh within the same minute may still
      *   call once more: the only cost of not writing. A failed call returns
-     *   array('result' => 'failure', 'http_status' => int, 'provider_unavailable' => bool)
-     *   so Preflight can tell an outage from a refusal; never the body or headers.
+     *   array('result' => 'failure', 'http_status' => int, 'provider_unavailable' => bool,
+     *   'signature_rejected' => bool) so Preflight can tell an outage from a refusal, and a
+     *   signature refusal from a key refusal; never the body or headers.
      *
      * @return array|null Normalized provider data (result 'success'), a failure or
      *                    cooldown result, or null when the credential is empty.
@@ -515,6 +538,9 @@ final class PaymentMethodAvailability {
             'result' => 'failure',
             'http_status' => is_array($transport) && isset($transport['http_status']) ? (int) $transport['http_status'] : 0,
             'provider_unavailable' => self::is_provider_unavailable($transport),
+            // A 401 INVALID_SIGNATURE (wrong Secret Key (HMAC) or server clock), as the
+            // gateway transport classified it.
+            'signature_rejected' => is_array($transport) && isset($transport['signature_rejected']) && $transport['signature_rejected'] === true,
         );
     }
 

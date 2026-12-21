@@ -117,7 +117,7 @@
 - **Trigger timing:** submission, not speculative client-only acceptance.
 - **Error summary/inline policy:** WooCommerce/WordPress notices plus explicit migration rejection notice.
 - **Server error mapping:** payment ambiguity fails closed; migration exposes only safe internal reason codes.
-- **Sensitive-value handling:** API keys/tokens are never displayed in migration UI or toast/log content.
+- **Sensitive-value handling:** API keys/tokens are never displayed in migration UI or toast/log content. The gateway API Key and Secret Key (HMAC) fields are write-only: rendered empty with a "saved" statement, kept on a blank submission, blanked in the WooCommerce REST read, and never logged or reported.
 - **Form behavior:** admin migration declares `novalidate` and relies on canonical server validation; duplicate financial submission is prevented by existing lifecycle/locking rules.
 
 ## Permission and clipboard

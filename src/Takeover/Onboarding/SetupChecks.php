@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
+use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Preflight;
 
@@ -11,7 +12,8 @@ defined('ABSPATH') || exit;
  * New-merchant setup checks (spec section 5.5, Sub-project 0c Task 5).
  *
  * Read-only, like Preflight, whose seams it reuses: one availability probe for the
- * credential and account mode, one callback probe (at most two loopback GETs) for the
+ * credential, account mode and the server clock (the probe response's Date header), none
+ * when no Secret Key (HMAC) signs it, one callback probe (at most two loopback GETs) for the
  * callback and both cache checks. Settings come from Keys::SETTINGS_OPTION and the API key
  * is never part of a check. The multilingual check only reports WooCommerce Multilingual
  * gateway settings and writes nothing. The optional sandbox test payment is designed in
@@ -39,12 +41,18 @@ final class SetupChecks {
      * @return array{ok:bool, ran_at:int, checks:list<array{id:string, result:string, code:string|null, message:string, data:array<string,mixed>}>}
      */
     public function run() {
-        $credential = Preflight::credential_findings($this->env, Checks::settings($this->env));
+        $settings = Checks::settings($this->env);
+        // The clock check reads only the skew of this run's credential probe.
+        SigningDiagnostics::reset();
+        $credential = Preflight::credential_findings($this->env, $settings);
+        $skew = SigningDiagnostics::last_clock_skew();
         $probe = Preflight::callback_probe($this->env);
         $callback = Preflight::callback_findings($probe);
 
         return Checks::report(array(
+            Checks::hmac_secret($credential, $settings),
             Checks::credential($credential),
+            Checks::clock_skew($skew),
             Checks::account_mode($credential),
             Checks::currency($this->env),
             Checks::currency_decimals($this->env),

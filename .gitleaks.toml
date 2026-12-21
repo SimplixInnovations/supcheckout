@@ -1,0 +1,22 @@
+# gitleaks configuration: the default rules, plus an allowlist of exact public values.
+#
+# Every entry is one complete published value, anchored, never a pattern or a path, so any
+# other finding still fails the R6 gitleaks history+tree scan. UPayments publishes these for
+# its public sandbox (https://developers.upayments.com/reference/hmac-authentication and the
+# Test Environment page): the two public sandbox API keys and the public sandbox Secret Key
+# (HMAC) that signs their requests. SUPCheckout ships them as the sandbox signing default.
+# Historical one-off findings stay fingerprinted in .gitleaksignore.
+
+title = "SUPCheckout gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "UPayments public sandbox credentials (published by UPayments, sandbox only)"
+regexTarget = "secret"
+regexes = [
+  '''^sk_test_01a0a4b450b4c4738b586d7f33134d44$''',
+  '''^NWty8gdjt79cf756hdtyu6u8jht5ns6gfhgy8hdjL$''',
+  '''^Wty6udt79cf75fba327ff718jht5ns6gfgst7hsy6T$''',
+]

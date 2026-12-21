@@ -73,9 +73,26 @@ Live source base characterized:
 
 ## Frozen provider/lifecycle contract
 
+### Request signing (HMAC)
+
+UPayments requires every API request to be signed ([HMAC Authentication](https://developers.upayments.com/reference/hmac-authentication)): production rejects unsigned requests from 2026-12-31 (Kuwait time) and rejects invalid signatures already. Every SUPCheckout egress (Charge, check-payment-button-status, retrieve-customer-cards, create-customer-unique-token, get-payment-status, auto-deduct) is signed by one signer, `Provider\RequestSigner`:
+
+- headers `Authorization: Bearer <API key>`, `X-Timestamp` (Unix seconds) and `X-Signature` = Base64(raw HMAC-SHA256(timestamp + UPPER(method) + path + body, Secret Key));
+- the path is everything after `/api/v1/` in the exact request URL; a URL without `/api/v1/` is never sent;
+- the body is serialized once and the signed string is the exact string sent; GET signs an empty body;
+- the Secret Key (HMAC) is the write-only gateway setting `hmac_signature_key` (never rendered, returned by REST, logged, exported or reported; surrounding whitespace is trimmed when it is saved and read, and a value that is blank after trimming counts as missing); test mode with a documented public sandbox API key and no saved secret uses the documented public sandbox secret;
+- live mode with no secret → the method is not offered at checkout (Classic `is_available()`, the available-gateways filter and Blocks/Store API share `GatewaySettings::is_runtime_eligible()`), and the admin sees a notice;
+- no secret resolves → no request is sent: Charge fails with a generic checkout error and an order note with the reason code `secret_missing` (or `unsignable_request` for a URL without `/api/v1/`), status verification returns `signing_secret_missing` (unauthenticated, no rate slot taken, not retried), auto-deduct is released before dispatch, and the log line carries the same reason code;
+- the track ID in the status path must be ASCII letters and digits, optionally with `-` and `_` (UPayments documents 32 hex characters followed by `v2`); anything else, such as `.`, `..`, `/` or `%`, could change the path the HTTP client sends away from the signed path, so it is refused as `invalid_track_id` before any URL, request, rate slot or notice;
+- `401` signature refusal (the whole value of a decoded error-code field, or the whole body, trimmed and compared case-insensitively, is the documented `INVALID_SIGNATURE` or the observed `Invalid signature`; a body that only mentions either inside a sentence, another field or an echoed request is not a signature refusal) → `signature_rejected`: never retried (Charge, create-token, auto-deduct), status follows the existing non-retryable 401 path, no order is marked paid or failed from it, the order note carries the reason code `signature_rejected`, and an admin notice asks to check the Secret Key and the server clock (signatures are valid for 60 seconds). Any write of the gateway settings option (settings screen, WooCommerce REST API, WP-CLI) clears that notice;
+- sandbox evidence (2026-12-21, public sandbox credentials, signed Charge initialization): an invalid signature → HTTP `401` with the body exactly `{"error":"Invalid signature"}` (not the documented `INVALID_SIGNATURE`); a valid signature → `201`; an unsigned request → `201` before the 2026-12-31 enforcement date;
+- a cached payment-method answer is scoped to the Secret Key (HMAC) through a keyed, non-reversible fingerprint, so a changed secret is checked with UPayments again before Preflight or the setup checks report it as working.
+
+Signing changes authentication only. Payment authority is unchanged: an authenticated, bound Get Payment Status response remains the only financial truth.
+
 ### Charge
 
-- POST `/api/v1/charge` with Bearer authentication.
+- POST `/api/v1/charge` with Bearer authentication and HMAC request signing.
 - `notificationUrl` is mandatory.
 - Charge success requires HTTP `201`, boolean `status === true`, structurally valid response data and a valid external redirect URL under the existing H12 contract.
 - Successful Charge initialization is **not** proof that funds were captured.
@@ -98,7 +115,7 @@ The new lifecycle controller:
 
 Financial truth is established only through this chain:
 
-1. Bearer-authenticated Get Payment Status response;
+1. Bearer-authenticated, HMAC-signed Get Payment Status response;
 2. exact HTTPS UPayments status-host/path allowlist;
 3. HTTP `201` and strict top-level success/schema validation;
 4. strict transaction binding to the WooCommerce order;

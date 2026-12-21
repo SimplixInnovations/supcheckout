@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
+use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Preflight;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -16,7 +17,9 @@ defined('ABSPATH') || exit;
  * alike (owner decision, 2026-10-18): it never charges, never retries or sends a second
  * request, and respects the provider rate gate, so a cooldown is a warning (code
  * `cooldown`) and not a failure. A provider outage is reported as provider_unavailable,
- * like Preflight. The callback check is Preflight's loopback probe, at most two GETs.
+ * like Preflight. No probe is sent when no Secret Key (HMAC) signs it (hmac_secret fails);
+ * the probe response's Date header is compared with the server clock (clock_skew). The
+ * callback check is Preflight's loopback probe, at most two GETs.
  *
  * The gateway state and the takeover status come from the caller (Task 6 binds them to
  * WooCommerce's gateway registry and TakeoverState), so this class has no WooCommerce
@@ -47,14 +50,20 @@ final class SelfTest {
      */
     public function run() {
         $callback = Preflight::callback_findings(Preflight::callback_probe($this->env));
-        $credential = Preflight::credential_findings($this->env, Checks::settings($this->env));
+        $settings = Checks::settings($this->env);
+        // The clock check reads only the skew of this run's credential probe.
+        SigningDiagnostics::reset();
+        $credential = Preflight::credential_findings($this->env, $settings);
+        $skew = SigningDiagnostics::last_clock_skew();
         $gateway = $this->gateway();
 
         return Checks::report(array(
             $this->takeover_state(),
             Checks::callback_reachable($callback),
             Checks::cache_exclusion($callback),
+            Checks::hmac_secret($credential, $settings),
             Checks::credential($credential),
+            Checks::clock_skew($skew),
             $this->flag('gateway_registered', $gateway['registered'], 'gateway_not_registered',
                 __('The SUPCheckout gateway is registered with WooCommerce.', 'supcheckout'),
                 __('The SUPCheckout gateway is not registered with WooCommerce, so customers cannot pick it at checkout.', 'supcheckout')),

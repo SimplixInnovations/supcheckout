@@ -29,7 +29,7 @@ final class SelfTestTest extends TestCase {
      */
     private static function env(array $settings, array $extra = array()): Environment {
         return PreflightFixtures::env($extra + array('option_values' => array(
-            Keys::SETTINGS_OPTION => $settings + array('enabled' => 'yes', 'api_key' => 'k', 'test_mode' => 'no'),
+            Keys::SETTINGS_OPTION => $settings + array('enabled' => 'yes', 'api_key' => 'k', 'hmac_signature_key' => 'hmac-k', 'test_mode' => 'no'),
         )));
     }
 
@@ -115,6 +115,20 @@ final class SelfTestTest extends TestCase {
         self::assertSame(array('fail', 'missing', 0), array($check['result'], $check['data']['reason'], $calls));
     }
 
+    /** UPayments request signing: after the switch, live mode without a secret fails before any request. */
+    public function test_a_missing_secret_fails_the_self_test_without_any_probe(): void {
+        $calls = 0;
+        $env = self::env(array('hmac_signature_key' => ''), array('availability' => self::availability($calls, PreflightFixtures::canonical_success())));
+
+        $report = self::run_self_test($env);
+
+        self::assertSame(array('fail', 'hmac_secret_missing'), array(self::check($report, 'hmac_secret')['result'], self::check($report, 'hmac_secret')['code']));
+        self::assertSame(array('skipped', 'secret_missing'), array(self::check($report, 'credential')['result'], self::check($report, 'credential')['code']));
+        self::assertSame('skipped', self::check($report, 'clock_skew')['result']);
+        self::assertSame(0, $calls);
+        self::assertFalse($report['ok']);
+    }
+
     public function test_self_test_defers_the_event_journal(): void {
         $check = self::check(self::run_self_test(self::env(array())), 'event_journal');
 
@@ -124,7 +138,7 @@ final class SelfTestTest extends TestCase {
     public function test_self_test_lists_its_checks_in_order(): void {
         $report = self::run_self_test(self::env(array()));
 
-        self::assertSame(array('takeover_state', 'callback_reachable', 'cache_exclusion', 'credential', 'gateway_registered', 'gateway_enabled', 'currency_supported', 'multilingual', 'event_journal'), array_column($report['checks'], 'id'));
+        self::assertSame(array('takeover_state', 'callback_reachable', 'cache_exclusion', 'hmac_secret', 'credential', 'clock_skew', 'gateway_registered', 'gateway_enabled', 'currency_supported', 'multilingual', 'event_journal'), array_column($report['checks'], 'id'));
         self::assertTrue($report['ok']);
         self::assertSame(PreflightFixtures::NOW, $report['ran_at']);
         foreach ($report['checks'] as $check) {

@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Tests\Admin;
 
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Admin\GatewaySettings;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 
 final class GatewaySettingsTest extends TestCase {
     protected function setUp(): void {
@@ -19,6 +20,7 @@ final class GatewaySettingsTest extends TestCase {
             'title',
             'description',
             'api_key',
+            'hmac_signature_key',
             'debug',
             'test_mode',
             'is_order_complete',
@@ -85,12 +87,13 @@ final class GatewaySettingsTest extends TestCase {
     }
 
     public function test_runtime_eligibility_requires_exact_enabled_credentials_and_supported_currency(): void {
+        // Live mode (test_mode absent reads as its default 'no') also needs a Secret Key (HMAC).
         self::assertTrue(GatewaySettings::is_runtime_eligible(
-            array('enabled' => 'yes', 'api_key' => 'cert-key'),
+            array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac'),
             'USD'
         ));
         self::assertTrue(GatewaySettings::is_runtime_eligible(
-            array('api_key' => 'cert-key'),
+            array('api_key' => 'cert-key', 'hmac_signature_key' => 'cert-hmac'),
             'KWD'
         ));
         self::assertFalse(GatewaySettings::is_runtime_eligible(array(), 'USD'));
@@ -100,6 +103,28 @@ final class GatewaySettingsTest extends TestCase {
         self::assertFalse(GatewaySettings::is_runtime_eligible(array('enabled' => true, 'api_key' => 'cert-key'), 'USD'));
         self::assertFalse(GatewaySettings::is_runtime_eligible((object) array('enabled' => 'yes', 'api_key' => 'cert-key'), 'USD'));
         self::assertFalse(GatewaySettings::is_runtime_eligible(array('enabled' => 'yes', 'api_key' => 'cert-key'), 'JPY'));
+    }
+
+    /**
+     * Round 1 L-8: in live mode with no resolvable Secret Key (HMAC) every request is
+     * refused before it is sent, so the method is never offered (Classic, Blocks and the
+     * available-gateways filter share this boundary). Test mode is unchanged.
+     */
+    public function test_live_mode_without_a_resolvable_secret_is_not_offered_at_checkout(): void {
+        foreach (array(
+            'no secret' => array('enabled' => 'yes', 'api_key' => 'cert-key'),
+            'blank secret' => array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => " \n "),
+            'explicit live' => array('enabled' => 'yes', 'api_key' => 'cert-key', 'test_mode' => 'no', 'hmac_signature_key' => ''),
+            'public sandbox key in live mode' => array('enabled' => 'yes', 'api_key' => SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], 'test_mode' => 'no'),
+            'non-string secret' => array('enabled' => 'yes', 'api_key' => 'cert-key', 'hmac_signature_key' => array('x')),
+        ) as $label => $settings) {
+            self::assertFalse(GatewaySettings::is_runtime_eligible($settings, 'KWD'), $label);
+        }
+
+        self::assertTrue(GatewaySettings::is_runtime_eligible(array('enabled' => 'yes', 'api_key' => 'cert-key', 'test_mode' => 'no', 'hmac_signature_key' => 'cert-hmac'), 'KWD'), 'live with a saved secret');
+        self::assertTrue(GatewaySettings::is_runtime_eligible(array('enabled' => 'yes', 'api_key' => SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], 'test_mode' => 'yes'), 'KWD'), 'test mode with a published key');
+        self::assertTrue(GatewaySettings::is_runtime_eligible(array('enabled' => 'yes', 'api_key' => SigningSecret::PUBLIC_SANDBOX_API_KEYS[1], 'test_mode' => 'yes'), 'KWD'), 'test mode with the published whitelabel key');
+        self::assertTrue(GatewaySettings::is_runtime_eligible(array('enabled' => 'yes', 'api_key' => 'merchant-sandbox-key', 'test_mode' => 'yes'), 'KWD'), 'test mode is not hidden by this rule; the admin notice explains a missing secret');
     }
 
     public function test_dependency_normalization_forces_save_card_only_for_enabled_subscriptions(): void {

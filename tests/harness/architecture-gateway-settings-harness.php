@@ -118,6 +118,7 @@ $expected_keys = array(
     'title',
     'description',
     'api_key',
+    'hmac_signature_key',
     'debug',
     'test_mode',
     'is_order_complete',
@@ -136,7 +137,7 @@ $expected_keys = array(
     'enable_subscriptions',
 );
 a3_assert_same($expected_keys, array_keys($fields), 'gateway field keys and order are preserved exactly');
-a3_assert_same(21, count($fields), 'gateway schema contains exactly the inherited 21 fields');
+a3_assert_same(22, count($fields), 'gateway schema contains exactly the inherited 21 fields plus the Secret Key (HMAC)');
 a3_assert_same($expected_fields, $fields, 'complete nested gateway field schema matches frozen characterization');
 a3_assert_same('yes', $fields['enabled']['default'], 'gateway remains enabled by default');
 a3_assert_same('no', $fields['make_default_gateway']['default'], 'default-gateway opt-in remains disabled');

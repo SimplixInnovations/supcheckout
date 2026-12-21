@@ -76,6 +76,16 @@ set_gateway_state() {
     "$wp_cli" eval-file "$state_fixture" --path="$wp_root" >/dev/null
 }
 
+# Live mode with no Secret Key (HMAC): every UPayments request would be refused before
+# it is sent, so the gateway must not be offered in any request context.
+set_gateway_state_without_secret() {
+  SUPCHECKOUT_CERT_CURRENCY="$1" \
+  SUPCHECKOUT_CERT_ENABLED="$2" \
+  SUPCHECKOUT_CERT_API_KEY="$3" \
+  SUPCHECKOUT_CERT_HMAC_SECRET='' \
+    "$wp_cli" eval-file "$state_fixture" --path="$wp_root" >/dev/null
+}
+
 mkdir -p "$wp_root/wp-content/mu-plugins"
 cp "$probe_source" "$probe_dest"
 # TEST-ONLY: AS async/cron isolation is retained as a potential-contributor
@@ -265,6 +275,9 @@ run_context_matrix 'missing API key configuration' 0
 
 set_gateway_state JPY yes certification-key
 run_context_matrix 'unsupported JPY currency' 0
+
+set_gateway_state_without_secret KWD yes certification-key
+run_context_matrix 'live configuration without a Secret Key (HMAC)' 0
 
 # Leave the disposable runtime in its canonical eligible state for all later
 # compatibility tests in the same matrix cell.

@@ -107,8 +107,8 @@ SUPCHECKOUT_PRODUCTION_HOST=myorganicworld.net SUPCHECKOUT_SANITIZE=apply SUPCHE
 Run the dry run again. Every count must be `0`.
 
 What it does:
-- **Removes:** customer names, emails, phones, addresses, IPs and notes from every order (including checkout drafts and trashed orders), users and the customer lookup; customer login names and passwords (production passwords stop working on staging); the text of order notes and reviews, plus action/webhook log comments; FunnelKit contacts, abandoned carts and engagement data; email logs, form entries, sessions and stored payment tokens; UPayments customer/card tokens; the copied UPayments API key, IBAN and multi-merchant accounts; the token identity secret. It also forces test mode.
-- **Stops:** per-order UPayments jobs (all arguments), all pending scheduled actions and WooCommerce webhooks, and deletes WooCommerce REST API keys. It leaves the hourly `upay_process_subscriptions` and `upay_hourly_cron_job` events alone: UPayments plugins re-create them on every page load, and they cannot charge anyone once the key and tokens are gone and WP-Cron is disabled.
+- **Removes:** customer names, emails, phones, addresses, IPs and notes from every order (including checkout drafts and trashed orders), users and the customer lookup; customer login names and passwords (production passwords stop working on staging); the text of order notes and reviews, plus action/webhook log comments; FunnelKit contacts, abandoned carts and engagement data; email logs, form entries, sessions and stored payment tokens; UPayments customer/card tokens; the copied UPayments API key, Secret Key (HMAC), IBAN and multi-merchant accounts; the token identity secret. It also turns multi-merchant off and forces test mode. It does this in every gateway settings option the copy holds: `woocommerce_upayments_settings` (the official plugin's, and SUPCheckout's before the switch), `woocommerce_supcheckout_settings` (a store that has been switched, including a finalized one) and the legacy `woocommerce_your_gateway_id_settings`. The report shows one `gateway_secret_settings:<option>` line per option that exists, after the `gateway_secret_settings` total.
+- **Stops:** per-order UPayments jobs (all arguments), all pending scheduled actions and WooCommerce webhooks, and deletes WooCommerce REST API keys. It leaves the hourly `upay_process_subscriptions` and `upay_hourly_cron_job` events alone: UPayments plugins re-create them on every page load, and they cannot charge anyone once the API key, the Secret Key (HMAC) and the tokens are gone and WP-Cron is disabled.
 - **Keeps:** administrator and shop-manager accounts, order numbers, totals, currencies, statuses, payment methods, UPayments order metadata, products, settings, WPML and the FunnelKit funnels.
 
 Third-party service credentials held in other plugins' settings stay in the copy. The guard stops those plugins or blocks their traffic. Delete them too if your policy requires it.
@@ -117,7 +117,7 @@ Third-party service credentials held in other plugins' settings stay in the copy
 
 Record in an evidence file, `docs/project/evidence/STAGING-REHEARSAL-<YYYY-MM-DD>.md`:
 
-1. The UPayments plugin version (3.1.1) and its gateway settings screen: titles, descriptions, design toggles. Screenshot the screen, with the key field empty.
+1. The UPayments plugin version (3.1.1) and its gateway settings screen: titles, descriptions, design toggles. Screenshot the screen, with the key fields empty.
 2. Three historical UPayments orders, paid, failed and pending if available: order number, status, and the UPayments rows shown in the admin order panel and on the customer's order view.
 3. The checkout in English and in Arabic, in KWD and in one other currency: which UPayments methods appear, with their labels.
 
@@ -128,10 +128,10 @@ Record in an evidence file, `docs/project/evidence/STAGING-REHEARSAL-<YYYY-MM-DD
    - If the copy already runs an older SUPCheckout build activated as `supcheckout/UPayments.php`, update it in place by zip upload ("Replace current with uploaded") or `wp plugin install <zip> --force`, without deactivating. Do not use the classic non-JavaScript "Update now" link (`update.php?action=upgrade-plugin`): it leaves the plugin deactivated.
    - After the upload, check that the Plugins screen shows **SUPCheckout for UPayments** active, and that `wp plugin list --status=active --field=file` lists `supcheckout/supcheckout.php` and no `supcheckout/UPayments.php`. Record both in the evidence file.
 3. Check the upgrade against the Step 5 baseline:
-   - gateway settings carried over (key still empty, test mode on);
+   - gateway settings carried over (API key and Secret Key (HMAC) still empty, test mode on);
    - the same three historical orders show the same status and UPayments details;
    - Arabic labels: method titles translated through WPML String Translation may need re-translating under the `supcheckout` text domain. Record what changed.
-4. In the gateway settings, enter the public sandbox key from the UPayments Test Mode documentation (`jtest123`), with test mode on.
+4. In the gateway settings, turn test mode on and enter the published non-whitelabel sandbox API key from the UPayments [Test Mode documentation](https://developers.upayments.com/reference/test-environment-details) (`NWty8gdjt79cf756hdtyu6u8jht5ns6gfhgy8hdjL`). Leave the Secret Key (HMAC) field empty: for that published key SUPCheckout signs every request with the published sandbox Secret Key (HMAC) automatically. The older `jtest123` key no longer works with SUPCheckout, because UPayments publishes no Secret Key (HMAC) for it and an unsigned request is never sent.
 5. On the FunnelKit checkout, check each item and record the result:
    - **Payment methods:** they render and select correctly in KWD, and in USD/SAR through the WCML switcher, desktop and 390 px mobile, English and Arabic.
    - **Amount format:** the decimal separator `,` shows correctly, and the amount sent matches the order total exactly.

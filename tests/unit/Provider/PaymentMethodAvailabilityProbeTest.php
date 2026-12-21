@@ -37,6 +37,36 @@ final class PaymentMethodAvailabilityProbeTest extends TestCase {
         $this->assertNothingWritten();
     }
 
+    /**
+     * Round 1 L-3: a cached success proves the credential as it was signed. A changed
+     * Secret Key (HMAC) must be probed again, and the cache key carries only a keyed,
+     * non-reversible fingerprint of the secret.
+     */
+    public function test_a_changed_secret_does_not_reuse_the_cached_success(): void {
+        $calls = 0;
+        $before = new PaymentMethodAvailability(false, 'cached-key', $this->transport($calls, false), 'merchant-secret-one');
+        $this->seed_transient($before, $this->canonical(true), time() + 60);
+        self::assertSame($this->canonical(true), $before->probe());
+        self::assertSame(0, $calls);
+
+        $after = new PaymentMethodAvailability(false, 'cached-key', $this->transport($calls, false), 'merchant-secret-two');
+        self::assertSame('failure', $after->probe()['result']);
+        self::assertSame(1, $calls, 'the new secret is checked with UPayments');
+
+        $padded = new PaymentMethodAvailability(false, 'cached-key', $this->transport($calls, false), "  merchant-secret-one\n");
+        self::assertSame($this->transient($before), $this->transient($padded), 'surrounding whitespace is not a different secret');
+        $no_secret = new PaymentMethodAvailability(false, 'cached-key', $this->transport($calls, false));
+        self::assertNotSame($this->transient($before), $this->transient($no_secret));
+        foreach (array($before, $after) as $service) {
+            self::assertStringNotContainsString('merchant-secret', $this->transient($service));
+        }
+        self::assertSame(
+            $this->invoke($before, 'last_known_good_name'),
+            $this->invoke($no_secret, 'last_known_good_name'),
+            'the last-known-good method list stays scoped to mode and API key'
+        );
+    }
+
     public function test_probe_reports_a_fresh_failure_sentinel_as_failure_and_ignores_last_known_good(): void {
         $calls = 0;
         $service = new PaymentMethodAvailability(false, 'failed-key', $this->transport($calls, false));
@@ -135,14 +165,20 @@ final class PaymentMethodAvailabilityProbeTest extends TestCase {
             'non-strict status' => array($this->envelope(array('isWhiteLabel' => 0), 1), 201, false),
             'missing white label' => array($this->envelope(array('payButtons' => array())), 201, false),
             'malformed button' => array($this->envelope(array('isWhiteLabel' => 0, 'payButtons' => array('knet' => 'yes'))), 201, false),
+            // UPayments request signing: the transport's explicit classification is passed on.
+            'signature rejected' => array(array('transport_ok' => false, 'http_status' => 401, 'curl_errno' => 0, 'body' => '{"status":false,"message":"INVALID_SIGNATURE"}', 'signature_rejected' => true), 401, false, true),
+            'observed sandbox signature rejection' => array(array('transport_ok' => false, 'http_status' => 401, 'curl_errno' => 0, 'body' => '{"error":"Invalid signature"}', 'signature_rejected' => true), 401, false, true),
+            'not signed, nothing sent' => array(array('transport_ok' => false, 'http_status' => 0, 'curl_errno' => 0, 'body' => null, 'signing_error' => 'secret_missing'), 0, true),
         );
-        foreach ($responses as $label => list($response, $http_status, $unavailable)) {
+        foreach ($responses as $label => $case) {
+            list($response, $http_status, $unavailable) = $case;
+            $signature_rejected = isset($case[3]) ? $case[3] : false;
             \supcheckout_test_reset_availability();
             $calls = 0;
             $service = new PaymentMethodAvailability(false, 'key-' . md5($label), $this->transport($calls, $response));
 
             self::assertSame(
-                array('result' => 'failure', 'http_status' => $http_status, 'provider_unavailable' => $unavailable),
+                array('result' => 'failure', 'http_status' => $http_status, 'provider_unavailable' => $unavailable, 'signature_rejected' => $signature_rejected),
                 $service->probe(),
                 $label
             );

@@ -204,7 +204,8 @@ if ($phase === 'paused') {
         supcheckout_cert_assert($open === 0, 'no open billing claim is left before the takeover');
     }
     update_option('woocommerce_currency', 'KWD');
-    update_option('woocommerce_upayments_settings', array('enabled' => 'yes', 'test_mode' => 'yes', 'api_key' => 'takeover-cli-certification-key-' . wp_generate_password(12, false)));
+    // A synthetic Secret Key (HMAC): every UPayments request is signed, and Preflight blocks without one.
+    update_option('woocommerce_upayments_settings', array('enabled' => 'yes', 'test_mode' => 'yes', 'api_key' => 'takeover-cli-certification-key-' . wp_generate_password(12, false), 'hmac_signature_key' => 'takeover-cli-certification-hmac-' . wp_generate_password(12, false)));
     $order_ids = array();
     for ($i = 1; $i <= 2; $i++) {
         $order = wc_create_order();

@@ -59,8 +59,23 @@ const SUPCHECKOUT_SANITIZER_TOKEN_META = array(
     '_upay_credit_card_token',
 );
 
-/** Gateway settings fields that hold secrets or bank identifiers. */
-const SUPCHECKOUT_SANITIZER_SECRET_SETTINGS = array('api_key', 'iban_number', 'multimerchant_accounts');
+/**
+ * Gateway settings fields that hold secrets or bank identifiers. The Secret Key (HMAC)
+ * signs every UPayments request, so a copied live one is cleared like the API key.
+ */
+const SUPCHECKOUT_SANITIZER_SECRET_SETTINGS = array('api_key', 'hmac_signature_key', 'iban_number', 'multimerchant_accounts');
+
+/**
+ * Every gateway settings option a takeover can produce: woocommerce_supcheckout_settings
+ * (copying, cut over, rolled back, finalized) and the legacy sources. Used when SUPCheckout
+ * is not loaded on the copy (for example a store still on the official plugin); otherwise
+ * Keys::all_settings_option_names() is read. The staging guard harness pins both equal.
+ */
+const SUPCHECKOUT_SANITIZER_SETTINGS_OPTIONS = array(
+    'woocommerce_supcheckout_settings',
+    'woocommerce_upayments_settings',
+    'woocommerce_your_gateway_id_settings',
+);
 
 const SUPCHECKOUT_SANITIZER_PERSONAL_USER_META = array(
     'first_name', 'last_name', 'nickname', 'description',
@@ -136,8 +151,7 @@ function supcheckout_sanitizer_run($apply) {
     add_filter('send_email_change_email', '__return_false', PHP_INT_MAX);
     add_filter('send_password_change_email', '__return_false', PHP_INT_MAX);
 
-    $report = array();
-    $report['gateway_secret_settings'] = supcheckout_sanitizer_gateway_settings($apply);
+    $report = supcheckout_sanitizer_gateway_settings_report($apply);
     $report['token_identity_secret'] = supcheckout_sanitizer_option_delete('upayments_token_identity_secret_v2', $apply);
     $report['orders_anonymized'] = supcheckout_sanitizer_orders($apply);
     $report['legacy_order_meta_rows'] = supcheckout_sanitizer_legacy_order_meta($apply);
@@ -154,11 +168,61 @@ function supcheckout_sanitizer_run($apply) {
     return $report;
 }
 
-function supcheckout_sanitizer_gateway_settings($apply) {
-    $settings = get_option('woocommerce_upayments_settings');
-    if (!is_array($settings)) {
-        return 0;
+/** @return list<string> Gateway settings option names, from SUPCheckout when it is loaded. */
+function supcheckout_sanitizer_settings_option_names() {
+    $keys = \Simplixi\SUPCheckout\Takeover\Keys::class;
+    if (class_exists($keys, false) && method_exists($keys, 'all_settings_option_names')) {
+        return $keys::all_settings_option_names();
     }
+    return SUPCHECKOUT_SANITIZER_SETTINGS_OPTIONS;
+}
+
+/**
+ * The total and one count per existing gateway settings option, for the run report.
+ *
+ * @param bool $apply False reports what would change; true changes it.
+ * @return array<string, int>
+ */
+function supcheckout_sanitizer_gateway_settings_report($apply) {
+    $per_option = supcheckout_sanitizer_gateway_settings_by_option($apply);
+    $report = array('gateway_secret_settings' => array_sum($per_option));
+    foreach ($per_option as $name => $count) {
+        $report['gateway_secret_settings:' . $name] = $count;
+    }
+    return $report;
+}
+
+/** @return int Changes across every existing gateway settings option. */
+function supcheckout_sanitizer_gateway_settings($apply) {
+    return array_sum(supcheckout_sanitizer_gateway_settings_by_option($apply));
+}
+
+/**
+ * Clears the copied secrets, turns multi-merchant off and forces test mode in every
+ * gateway settings option that exists. A missing or malformed option is left alone.
+ *
+ * @param bool $apply False reports what would change; true changes it.
+ * @return array<string, int> Changes per existing option.
+ */
+function supcheckout_sanitizer_gateway_settings_by_option($apply) {
+    $counts = array();
+    foreach (supcheckout_sanitizer_settings_option_names() as $name) {
+        $settings = get_option($name);
+        if (!is_array($settings)) {
+            continue;
+        }
+        $counts[$name] = supcheckout_sanitizer_one_gateway_settings($name, $settings, $apply);
+    }
+    return $counts;
+}
+
+/**
+ * @param string               $name     Option name.
+ * @param array<string, mixed> $settings Its value.
+ * @param bool                 $apply    Write the sanitized value.
+ * @return int Changes.
+ */
+function supcheckout_sanitizer_one_gateway_settings($name, array $settings, $apply) {
     $changed = 0;
     foreach (SUPCHECKOUT_SANITIZER_SECRET_SETTINGS as $key) {
         if (isset($settings[$key]) && '' !== $settings[$key]) {
@@ -175,7 +239,7 @@ function supcheckout_sanitizer_gateway_settings($apply) {
         $changed++;
     }
     if ($apply && $changed > 0) {
-        update_option('woocommerce_upayments_settings', $settings);
+        update_option($name, $settings);
     }
     return $changed;
 }

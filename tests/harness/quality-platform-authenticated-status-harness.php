@@ -70,16 +70,28 @@ q4_assert(preg_match("/'limit_response_size'\\s*=>\\s*1048576/", $verifier) === 
 q4_assert(q4_contains($verifier, 'strlen($body) >= 1048576'), 'status transport rejects a body that reaches the read cap');
 q4_assert(q4_contains($verifier, "'sslverify'   => true"), 'status transport retains TLS verification');
 q4_assert(q4_contains($verifier, "'Authorization' => 'Bearer ' . \$gateway->apiKey"), 'Bearer credential remains status-only transport state');
+q4_assert(q4_contains($verifier, 'RequestSigner::headers($url, \'GET\', \'\', $secret)'), 'status transport signs the exact GET (empty body) with the Secret Key (HMAC)');
+q4_assert(q4_contains($verifier, "SigningDiagnostics::refused(\$refusal);\n            return self::base_result(\$refusal === SigningDiagnostics::REASON_SECRET_MISSING ? 'signing_secret_missing' : 'signing_unsignable');"), 'an unsignable status request is never sent, and names its cause');
+// HMAC Round 1 (L-5): an unauthenticated track ID cannot change the signed path.
+q4_assert(q4_contains($verifier, "private const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';"), 'the status path accepts only the provider track ID characters');
+q4_assert(strpos($verifier, '$track_id = self::normalize_track_id($track_id);') !== false && strpos($verifier, '$track_id = self::normalize_track_id($track_id);') < strpos($verifier, "\$url = \$gateway->getAPIUrl('get-payment-status/'"), 'the track ID is validated before the status URL is built');
+q4_assert(q4_contains($verifier, "return self::base_result('signature_rejected');"), 'a 401 INVALID_SIGNATURE is classified, never a provider verdict');
 q4_assert(q4_contains($verifier, '$http_status !== 201'), 'status transport requires exact HTTP 201');
 q4_assert(q4_contains($verifier, "\$decoded['status'] !== true"), 'provider envelope requires strict true status');
 
 $url_check = strpos($verifier, 'if (!self::is_allowed_status_url($url, $track_id))');
 $rate_check = strpos($verifier, 'if (!StatusRateGate::acquire($gateway, $source))');
 $http_call = strpos($verifier, '$response = wp_remote_get($url');
+$sign_check = strpos($verifier, 'RequestSigner::headers($url, \'GET\', \'\', $secret)');
 q4_assert(
     $url_check !== false && $rate_check !== false && $http_call !== false
         && $url_check < $rate_check && $rate_check < $http_call,
     'destination validation precedes rate consumption and Bearer transport'
+);
+q4_assert(
+    $url_check !== false && $sign_check !== false && $rate_check !== false
+        && $url_check < $sign_check && $sign_check < $rate_check,
+    'an unsignable status request is refused after destination validation and before rate consumption'
 );
 
 foreach (array(
@@ -95,7 +107,9 @@ q4_assert(q4_contains($verifier, "hash_equals(\$local_canonical, \$verified_cano
 q4_assert(q4_contains($verifier, "'captured_payment_id_missing'"), 'captured status still requires a provider payment ID');
 
 q4_assert(substr_count($tests, 'public function test_') >= 7, 'StatusVerifier has focused PHPUnit characterization');
-q4_assert(substr_count($tests, 'assert_unauthenticated_failure') === 7, 'every transport/envelope failure asserts unauthenticated and unbound state');
+// Six transport/envelope failures, the two request-signing refusals (unsignable, 401
+// INVALID_SIGNATURE), the path-changing track ID refusal and the helper definition.
+q4_assert(substr_count($tests, 'assert_unauthenticated_failure') === 10, 'every transport/envelope failure asserts unauthenticated and unbound state');
 q4_assert(q4_contains($tests, "'track-oversized'"), 'oversized status response is explicitly characterized as unauthenticated failure');
 foreach (array(
     'invalid_boundaries_fail_before_rate_or_http_mutation',

@@ -104,6 +104,71 @@ sg_ok(!supcheckout_sanitizer_preflight('staging', true, 'www.myorganicworld.net'
 sg_ok(!supcheckout_sanitizer_preflight('staging', true, 'myorganicworld.net.', 'MYORGANICWORLD.NET')['ok'], 'sanitizer production-host check ignores trailing dot and case');
 sg_ok(supcheckout_sanitizer_preflight('staging', true, 'staging.myorganicworld.net', 'www.myorganicworld.net')['ok'], 'a staging subdomain is not the production host');
 
+// Gateway secrets on a production copy: the Secret Key (HMAC) is a live signing
+// credential and is cleared exactly like the API key (dry run reports, apply blanks).
+$GLOBALS['sg_options'] = array();
+function get_option($name, $default = false) { return array_key_exists($name, $GLOBALS['sg_options']) ? $GLOBALS['sg_options'][$name] : $default; }
+function update_option($name, $value) { $GLOBALS['sg_options'][$name] = $value; return true; }
+$sg_copied_settings = array(
+    'enabled' => 'yes',
+    'api_key' => 'live-merchant-key',
+    'hmac_signature_key' => 'live-merchant-hmac-secret',
+    'test_mode' => 'yes',
+    'enable_multimerchant' => 'no',
+    'title' => 'UPayments',
+);
+sg_ok(in_array('hmac_signature_key', SUPCHECKOUT_SANITIZER_SECRET_SETTINGS, true) && in_array('api_key', SUPCHECKOUT_SANITIZER_SECRET_SETTINGS, true), 'sanitizer secret settings list the API key and the Secret Key (HMAC)');
+$GLOBALS['sg_options']['woocommerce_upayments_settings'] = $sg_copied_settings;
+sg_ok(2 === supcheckout_sanitizer_gateway_settings(false), 'sanitizer dry run reports the API key and the Secret Key (HMAC)');
+sg_ok($sg_copied_settings === $GLOBALS['sg_options']['woocommerce_upayments_settings'], 'sanitizer dry run keeps the copied gateway settings');
+sg_ok(2 === supcheckout_sanitizer_gateway_settings(true), 'sanitizer apply clears the API key and the Secret Key (HMAC)');
+$sg_after = $GLOBALS['sg_options']['woocommerce_upayments_settings'];
+sg_ok('' === $sg_after['api_key'] && '' === $sg_after['hmac_signature_key'], 'sanitizer apply blanks the API key and the Secret Key (HMAC)');
+sg_ok('UPayments' === $sg_after['title'] && 'yes' === $sg_after['test_mode'], 'sanitizer apply keeps the non-secret settings');
+sg_ok(0 === supcheckout_sanitizer_gateway_settings(false), 'a sanitized copy reports no remaining gateway secrets');
+
+// Every gateway settings option the takeover can produce (HMAC Round 3): a copy of a
+// switched store keeps its live settings in woocommerce_supcheckout_settings, beside the
+// legacy option (copying, cut over, rolled back) or alone (finalized). Each is cleared
+// like the legacy option, with per-option counts in the report.
+require_once __DIR__ . '/../../src/Takeover/Keys.php';
+$sg_keys_names = \Simplixi\SUPCheckout\Takeover\Keys::all_settings_option_names();
+sg_ok(array('woocommerce_supcheckout_settings', 'woocommerce_upayments_settings', 'woocommerce_your_gateway_id_settings') === $sg_keys_names, 'Keys names every gateway settings option the takeover can produce');
+sg_ok(SUPCHECKOUT_SANITIZER_SETTINGS_OPTIONS === $sg_keys_names, 'the sanitizer fallback option list equals Keys::all_settings_option_names()');
+sg_ok($sg_keys_names === supcheckout_sanitizer_settings_option_names(), 'the sanitizer reads the option list from Keys when SUPCheckout is loaded');
+$sg_live_settings = array(
+    'enabled' => 'yes',
+    'api_key' => 'live-merchant-key',
+    'hmac_signature_key' => 'live-merchant-hmac-secret',
+    'test_mode' => 'no',
+    'enable_multimerchant' => 'no',
+    'title' => 'UPayments',
+);
+// Cut over: the legacy option and the SUPCheckout option both hold live settings.
+$GLOBALS['sg_options'] = array(
+    'woocommerce_upayments_settings' => $sg_live_settings,
+    'woocommerce_supcheckout_settings' => $sg_live_settings,
+);
+$sg_dry = supcheckout_sanitizer_gateway_settings_by_option(false);
+sg_ok(array('woocommerce_supcheckout_settings' => 3, 'woocommerce_upayments_settings' => 3) === $sg_dry, 'cut-over copy: dry run reports API key, Secret Key (HMAC) and live mode per existing option');
+sg_ok($sg_live_settings === $GLOBALS['sg_options']['woocommerce_supcheckout_settings'] && $sg_live_settings === $GLOBALS['sg_options']['woocommerce_upayments_settings'], 'cut-over copy: dry run changes nothing');
+sg_ok(!array_key_exists('woocommerce_your_gateway_id_settings', $GLOBALS['sg_options']), 'cut-over copy: an absent option is not created');
+$sg_report = supcheckout_sanitizer_gateway_settings_report(false);
+sg_ok(6 === $sg_report['gateway_secret_settings'] && 3 === $sg_report['gateway_secret_settings:woocommerce_supcheckout_settings'] && 3 === $sg_report['gateway_secret_settings:woocommerce_upayments_settings'], 'cut-over copy: the report carries the total and per-option counts');
+supcheckout_sanitizer_gateway_settings_by_option(true);
+foreach (array('woocommerce_supcheckout_settings', 'woocommerce_upayments_settings') as $sg_option) {
+    $sg_clean = $GLOBALS['sg_options'][$sg_option];
+    sg_ok('' === $sg_clean['api_key'] && '' === $sg_clean['hmac_signature_key'] && 'yes' === $sg_clean['test_mode'] && 'UPayments' === $sg_clean['title'], "cut-over copy: apply clears the secrets and forces test mode in $sg_option");
+}
+sg_ok(array('woocommerce_supcheckout_settings' => 0, 'woocommerce_upayments_settings' => 0) === supcheckout_sanitizer_gateway_settings_by_option(false), 'cut-over copy: a second dry run reports 0 per option');
+// Finalized: only the SUPCheckout option remains.
+$GLOBALS['sg_options'] = array('woocommerce_supcheckout_settings' => $sg_live_settings);
+sg_ok(array('woocommerce_supcheckout_settings' => 3) === supcheckout_sanitizer_gateway_settings_by_option(false), 'finalized copy: dry run reports the SUPCheckout option');
+sg_ok(3 === supcheckout_sanitizer_gateway_settings(true), 'finalized copy: apply clears the SUPCheckout option');
+$sg_clean = $GLOBALS['sg_options']['woocommerce_supcheckout_settings'];
+sg_ok('' === $sg_clean['api_key'] && '' === $sg_clean['hmac_signature_key'] && 'yes' === $sg_clean['test_mode'], 'finalized copy: no live secret or live mode remains');
+sg_ok(array('woocommerce_supcheckout_settings') === array_keys($GLOBALS['sg_options']), 'finalized copy: no legacy option is created');
+
 $child = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' active';
 exec($child, $child_output, $child_rc);
 echo implode("\n", $child_output) . "\n";
