@@ -193,6 +193,16 @@ final class PersonalDataTest extends TestCase {
         self::assertSame(array('items_removed' => false, 'items_retained' => false, 'messages' => array(), 'done' => true), $empty);
     }
 
+    public function test_saved_on_renders_the_production_timestamp_and_a_numeric_string(): void {
+        self::assertSame('2026-01-02 03:04:05', PersonalData::saved_on(1767323045), 'an int timestamp, as production stores it');
+        self::assertSame('2026-01-02 03:04:05', PersonalData::saved_on('1767323045'), 'a numeric string timestamp');
+        self::assertSame('', PersonalData::saved_on(0));
+        self::assertSame('', PersonalData::saved_on(-5));
+        self::assertSame('', PersonalData::saved_on('2026-01-02 03:04:05'), 'a non-numeric value is not a timestamp');
+        self::assertSame('', PersonalData::saved_on(null));
+        self::assertSame('', PersonalData::saved_on(array(1767323045)));
+    }
+
     public function test_mask_shows_only_the_last_four_characters(): void {
         self::assertSame('****7c21', PersonalData::mask('card-token-9f3a7c21'));
         self::assertSame('****', PersonalData::mask('1234567'), 'short values are fully masked');
@@ -209,7 +219,8 @@ final class PersonalDataTest extends TestCase {
             'source' => 'create_201',
             'scope' => str_repeat('a', 32),
             'secret_generation_id' => str_repeat('f', 32),
-            'established_at_gmt' => '2026-01-02 03:04:05',
+            // The production shape: CustomerTokenIdentity writes time(), an int.
+            'established_at_gmt' => 1767323045,
         );
     }
 

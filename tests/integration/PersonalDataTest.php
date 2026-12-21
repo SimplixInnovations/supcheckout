@@ -20,7 +20,7 @@ $email = 'privacy.shopper@example.test';
 $user_id = wp_insert_user(array('user_login' => 'privacy_shopper', 'user_pass' => wp_generate_password(), 'user_email' => $email, 'role' => 'customer'));
 supcheckout_cert_assert(is_int($user_id), 'privacy shopper created');
 $record_key = '_upay_customer_token_v2_b' . get_current_blog_id() . '_' . str_repeat('a', 32);
-update_user_meta($user_id, $record_key, array('version' => 3, 'kind' => 'canonical', 'token' => '45871236', 'established_at_gmt' => '2026-01-02 03:04:05'));
+update_user_meta($user_id, $record_key, array('version' => 3, 'kind' => 'canonical', 'token' => '45871236', 'established_at_gmt' => 1767323045));
 
 $make_order = static function (array $meta) use ($user_id, $email) {
     $order = wc_create_order(array('customer_id' => $user_id));
@@ -41,6 +41,7 @@ $flat = wp_json_encode($export['data']);
 supcheckout_cert_assert($export['done'] === true && count($export['data']) === 3, 'export lists the customer token record and both orders');
 supcheckout_cert_assert(strpos($flat, 'card-token-one-1111') === false && strpos($flat, '45871236') === false, 'export never carries an unmasked token');
 supcheckout_cert_assert(strpos($flat, '****1111') !== false && strpos($flat, '****1236') !== false, 'export shows the masked tokens');
+supcheckout_cert_assert(strpos($flat, '2026-01-02 03:04:05') !== false, 'export shows when the customer token was saved, from the int timestamp production stores');
 
 $erase = PersonalData::erase($email, 1);
 wp_cache_flush();

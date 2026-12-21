@@ -89,6 +89,23 @@ final class PersonalData {
     }
 
     /**
+     * When a customer-token record was saved, in UTC. CustomerTokenIdentity stores time(), an
+     * int; a numeric string is accepted too. Anything else gives ''.
+     *
+     * @param mixed $timestamp Stored established_at_gmt.
+     * @return string
+     */
+    public static function saved_on($timestamp) {
+        if (is_string($timestamp) && preg_match('/^[0-9]{1,12}$/', $timestamp) === 1) {
+            $timestamp = (int) $timestamp;
+        }
+        if (!is_int($timestamp) || $timestamp <= 0) {
+            return '';
+        }
+        return gmdate('Y-m-d H:i:s', $timestamp);
+    }
+
+    /**
      * @param PersonalDataStore $store Store.
      * @param string            $email Email address.
      * @param int               $page  1-based page.
@@ -102,7 +119,7 @@ final class PersonalData {
             foreach (self::token_records($store, $user_id) as $index => $record) {
                 $data[] = self::item('supcheckout-customer-token-' . ($index + 1), array(
                     __('UPayments customer token', 'supcheckout') => self::mask(isset($record['token']) ? $record['token'] : ''),
-                    __('Saved on (UTC)', 'supcheckout') => isset($record['established_at_gmt']) && is_string($record['established_at_gmt']) ? $record['established_at_gmt'] : '',
+                    __('Saved on (UTC)', 'supcheckout') => self::saved_on(isset($record['established_at_gmt']) ? $record['established_at_gmt'] : null),
                 ));
             }
         }
