@@ -131,6 +131,7 @@ if (!defined('ABSPATH')) {
 
 require_once dirname(__DIR__, 2) . '/src/Takeover/TakeoverState.php';
 require_once dirname(__DIR__, 2) . '/src/Takeover/Keys.php';
+require_once dirname(__DIR__, 2) . '/src/Provider/SigningSecret.php';
 require_once dirname(__DIR__, 2) . '/src/Provider/PaymentMethodAvailability.php';
 
 $pass = 0;
@@ -218,6 +219,15 @@ a2_assert_same('upay_pm_v3_' . $expected_live_hash, $live_transient, 'credential
 a2_assert($live_transient !== $test_transient, 'test and live result caches are isolated');
 a2_assert($live_transient !== $other_transient, 'credential rotation invalidates cached results');
 a2_assert(strpos($live_transient, 'live-secret') === false, 'transient name does not expose API credential');
+// UPayments request signing (HMAC Round 1, L-3): the Secret Key (HMAC) scopes the fresh cache.
+$signed_one = new PaymentMethodAvailability(false, 'live-secret', a2_transport(false), 'hmac-one');
+$signed_two = new PaymentMethodAvailability(false, 'live-secret', a2_transport(false), 'hmac-two');
+$signed_one_transient = a2_call($signed_one, 'transient_name');
+a2_assert($signed_one_transient !== $live_transient, 'a saved Secret Key (HMAC) scopes the cached result');
+a2_assert($signed_one_transient !== a2_call($signed_two, 'transient_name'), 'Secret Key (HMAC) rotation invalidates cached results');
+a2_assert(strpos($signed_one_transient, 'hmac-one') === false, 'transient name does not expose the Secret Key (HMAC)');
+a2_assert(a2_call($signed_one, 'last_known_good_name') === a2_call($live, 'last_known_good_name'), 'the last-known-good value stays scoped to mode and API key');
+a2_assert(a2_call($signed_one, 'lock_name') === $live_lock, 'Secret Key (HMAC) rotations share the site/mode advisory lock');
 a2_assert_same('upay_pm_' . $expected_lock_hash, $live_lock, 'site and live-mode advisory lock formula is preserved');
 a2_assert($live_lock !== $test_lock, 'test and live advisory locks are isolated');
 a2_assert($live_lock === $other_lock, 'credential rotations share the site/mode advisory lock');

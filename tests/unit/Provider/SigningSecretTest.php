@@ -26,10 +26,10 @@ final class SigningSecretTest extends TestCase {
         self::assertSame(SigningSecret::CONFIGURED, SigningSecret::source('merchant-secret', 'merchant-key', false));
     }
 
-    public function test_a_configured_secret_is_used_exactly_as_saved(): void {
-        // Whitespace around a pasted key is not silently changed: the provider signs with
-        // the exact secret, so a trimmed copy would be a different key.
-        self::assertSame(' padded ', SigningSecret::resolve(' padded ', 'merchant-key', false));
+    public function test_a_configured_secret_is_used_as_saved_apart_from_surrounding_whitespace(): void {
+        // Round 1 L-6: surrounding whitespace (a pasted newline) is never part of a
+        // dashboard secret, so it is trimmed; the inner value is used unchanged.
+        self::assertSame('pad ded', SigningSecret::resolve(' pad ded ', 'merchant-key', false));
     }
 
     #[DataProvider('public_sandbox_keys')]
@@ -90,5 +90,27 @@ final class SigningSecretTest extends TestCase {
         self::assertSame(SigningSecret::MISSING, SigningSecret::source_for_settings(array('api_key' => self::PUBLIC_WHITELABEL_KEY, 'test_mode' => 'no')));
         self::assertSame(SigningSecret::MISSING, SigningSecret::source_for_settings(array()));
         self::assertSame('hmac_signature_key', SigningSecret::SETTING);
+    }
+
+    /** Round 1 L-6: a saved secret is trimmed when read; blank after trimming is missing. */
+    public function test_a_saved_secret_is_trimmed_and_blank_after_trimming_is_missing(): void {
+        self::assertSame('merchant-secret', SigningSecret::resolve("  merchant-secret\n", 'k', false));
+        self::assertSame(SigningSecret::CONFIGURED, SigningSecret::source("\tmerchant-secret ", 'k', false));
+        self::assertNull(SigningSecret::resolve(" \n\t", 'k', false));
+        self::assertSame(SigningSecret::MISSING, SigningSecret::source(" \n", 'k', false));
+        self::assertSame(SigningSecret::PUBLIC_SANDBOX_SECRET, SigningSecret::resolve('  ', SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], true));
+        self::assertSame('a-b', SigningSecret::normalize(" a-b \r\n"));
+        self::assertSame('', SigningSecret::normalize(array('x')));
+    }
+
+    /** Round 1 L-3: a non-reversible fingerprint of the resolved secret, never the secret. */
+    public function test_the_fingerprint_is_a_stable_non_reversible_hash_that_changes_with_the_secret(): void {
+        $one = SigningSecret::fingerprint('merchant-secret-one');
+        self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', $one);
+        self::assertSame($one, SigningSecret::fingerprint('merchant-secret-one'));
+        self::assertNotSame($one, SigningSecret::fingerprint('merchant-secret-two'));
+        self::assertStringNotContainsString('merchant-secret-one', $one);
+        self::assertNotSame(hash('sha256', 'merchant-secret-one'), $one, 'keyed, not a bare hash of the secret');
+        self::assertSame('none', SigningSecret::fingerprint(null));
     }
 }

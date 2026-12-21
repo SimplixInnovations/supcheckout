@@ -844,7 +844,33 @@ final class CheckoutOrchestratorTest extends TestCase {
         self::assertCount(1, $order->notes);
         self::assertStringContainsString('was not sent', $order->notes[0]);
         self::assertStringContainsString('Secret Key (HMAC)', $order->notes[0]);
+        self::assertStringContainsString('reason code: secret_missing', $order->notes[0]);
         self::assertStringNotContainsString('could not be reached', $order->notes[0]);
+        self::assertSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META), 'no attempt is recorded');
+    }
+
+    /** Round 1 L-4: a Charge URL that cannot be signed is not blamed on a missing secret. */
+    public function test_an_unsignable_charge_note_names_its_own_cause(): void {
+        $gateway = new CheckoutOrchestratorGateway();
+        $order = new \WC_Order(42, 'KWD', '10.000', array(new \WC_Order_Item_Product(new \WC_Product('simple'))));
+        $GLOBALS['supcheckout_test_status_orders'][42] = $order;
+
+        $orchestrator = new CheckoutOrchestrator(
+            $gateway,
+            static function () { return ''; },
+            static function ($route, $method, $body) {
+                return $route === 'charge'
+                    ? array('transport_ok' => false, 'body' => null, 'http_status' => 0, 'curl_errno' => 0, 'signing_error' => 'unsignable_request')
+                    : array();
+            },
+            supcheckout_test_callback_url_resolver()
+        );
+
+        self::assertSame('failure', $orchestrator->process(42)['result']);
+        self::assertCount(1, $order->notes);
+        self::assertStringContainsString('was not sent', $order->notes[0]);
+        self::assertStringContainsString('reason code: unsignable_request', $order->notes[0]);
+        self::assertStringNotContainsString('no Secret Key (HMAC) is saved', $order->notes[0]);
         self::assertSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META), 'no attempt is recorded');
     }
 
@@ -881,6 +907,7 @@ final class CheckoutOrchestratorTest extends TestCase {
         self::assertCount(1, $order->notes);
         self::assertStringContainsString('HTTP 401', $order->notes[0]);
         self::assertStringContainsString('check the Secret Key (HMAC) and the server clock', $order->notes[0]);
+        self::assertStringContainsString('reason code: signature_rejected', $order->notes[0]);
         self::assertSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META), 'no attempt is recorded');
         self::assertSame(
             array(array('Payment request could not be completed. Please try again.', 'error')),

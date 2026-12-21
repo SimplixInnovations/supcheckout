@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-21T09:28:35+00:00\n"
+"POT-Creation-Date: 2026-12-21T09:28:55+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -67,183 +67,183 @@ msgstr ""
 msgid "Subscription resumed."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:75
+#: src/Admin/GatewaySettings.php:76
 msgid "Choose your payment method and complete your payment on the secure UPayments page."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:90
+#: src/Admin/GatewaySettings.php:91
 #: src/Subscription/Presentation.php:560
 msgid "Active"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:96
+#: src/Admin/GatewaySettings.php:97
 msgid "Default Gateway"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:98
+#: src/Admin/GatewaySettings.php:99
 msgid "Make UPayments the default payment method at checkout"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:100
+#: src/Admin/GatewaySettings.php:101
 msgid "If enabled, UPayments will be preselected at checkout. Merchants can still reorder gateways."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:103
+#: src/Admin/GatewaySettings.php:104
 msgid "Title"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:105
+#: src/Admin/GatewaySettings.php:106
 msgid "This controls the title which the user sees during checkout."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:110
+#: src/Admin/GatewaySettings.php:111
 msgid "Description"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:112
+#: src/Admin/GatewaySettings.php:113
 msgid "Instructions that the customer will see on your checkout."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:117
+#: src/Admin/GatewaySettings.php:118
 msgid "Api Key"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:119
+#: src/Admin/GatewaySettings.php:120
 msgid "Copy/paste values from UPayments dashboard"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:126
+#: src/Admin/GatewaySettings.php:127
 msgid "Secret Key (HMAC)"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:128
+#: src/Admin/GatewaySettings.php:129
 msgid "Copy it from the UPayments dashboard → Payment Gateway Details → Merchant API Detail. UPayments rejects requests that are not signed with it."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:133
+#: src/Admin/GatewaySettings.php:134
 msgid "Debug logging"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:135
+#: src/Admin/GatewaySettings.php:136
 msgid "Log non-sensitive UPayments diagnostic events to WooCommerce logs."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:139
+#: src/Admin/GatewaySettings.php:140
 msgid "Test Mode"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:145
+#: src/Admin/GatewaySettings.php:146
 msgid "Show paid orders as \"Completed\"?"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:151
+#: src/Admin/GatewaySettings.php:152
 msgid "Card Tokenization & Design"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:156
+#: src/Admin/GatewaySettings.php:157
 msgid "Use New Design"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:158
+#: src/Admin/GatewaySettings.php:159
 msgid "Use the modern design (if unchecked uses classic design)"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:162
+#: src/Admin/GatewaySettings.php:163
 msgid "Enable Save Card"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:164
+#: src/Admin/GatewaySettings.php:165
 msgid "Allow customers to save card details (Tokenization)"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:168
+#: src/Admin/GatewaySettings.php:169
 msgid "Multimerchant Configuration"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:172
+#: src/Admin/GatewaySettings.php:173
 msgid "Enable Multimerchant"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:174
+#: src/Admin/GatewaySettings.php:175
 msgid "Handle Merchant Account & Charges"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:198
+#: src/Admin/GatewaySettings.php:199
 msgid "Multimerchant Accounts"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:200
+#: src/Admin/GatewaySettings.php:201
 msgid "Manage IBAN and charges for Main-Merchant."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:203
+#: src/Admin/GatewaySettings.php:204
 msgid "Subscription Configuration"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:207
+#: src/Admin/GatewaySettings.php:208
 msgid "Enable Subscriptions"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:209
+#: src/Admin/GatewaySettings.php:210
 msgid "Enable subscription payments"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:215
 #: src/Admin/GatewaySettings.php:216
+#: src/Admin/GatewaySettings.php:217
 msgid "Only Subscription Products are allowed at checkout If Subscription is enabled."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:217
+#: src/Admin/GatewaySettings.php:218
 msgid "Automatic renewal charges are paused."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:310
+#: src/Admin/GatewaySettings.php:320
 msgid "A key is saved. For security it is never shown. Leave this field empty to keep it, or enter a new key to replace it."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:414
+#: src/Admin/GatewaySettings.php:439
 msgid "Save Card must be enabled when Subscriptions are enabled, so it was turned on."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:549
+#: src/Admin/GatewaySettings.php:574
 msgid "Fixed"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:550
+#: src/Admin/GatewaySettings.php:575
 msgid "Percentage"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:563
+#: src/Admin/GatewaySettings.php:588
 msgid "IBAN Number"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:564
+#: src/Admin/GatewaySettings.php:589
 msgid "Knet Charge"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:565
+#: src/Admin/GatewaySettings.php:590
 msgid "Knet Charge Type"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:566
+#: src/Admin/GatewaySettings.php:591
 msgid "CC Charge"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:567
+#: src/Admin/GatewaySettings.php:592
 msgid "CC Charge Type"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:572
+#: src/Admin/GatewaySettings.php:597
 msgid "KWK00445..."
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:573
-#: src/Admin/GatewaySettings.php:582
+#: src/Admin/GatewaySettings.php:598
+#: src/Admin/GatewaySettings.php:607
 msgid "0.000"
 msgstr ""
 
-#: src/Admin/GatewaySettings.php:576
-#: src/Admin/GatewaySettings.php:585
+#: src/Admin/GatewaySettings.php:601
+#: src/Admin/GatewaySettings.php:610
 msgid "Select"
 msgstr ""
 
@@ -460,32 +460,32 @@ msgstr ""
 msgid "Please enter Multimerchant Configuration"
 msgstr ""
 
-#: src/Gateway/Gateway.php:946
+#: src/Gateway/Gateway.php:947
 msgid "Woocommerce"
 msgstr ""
 
-#: src/Gateway/Gateway.php:1301
+#: src/Gateway/Gateway.php:1303
 msgid "KNET"
 msgstr ""
 
-#: src/Gateway/Gateway.php:1305
+#: src/Gateway/Gateway.php:1307
 msgid "Apple Pay KNET"
 msgstr ""
 
-#: src/Gateway/Gateway.php:1309
-#: src/Gateway/Gateway.php:1325
+#: src/Gateway/Gateway.php:1311
+#: src/Gateway/Gateway.php:1327
 msgid "Credit Card"
 msgstr ""
 
-#: src/Gateway/Gateway.php:1313
+#: src/Gateway/Gateway.php:1315
 msgid "Apple Pay Credit Card"
 msgstr ""
 
-#: src/Gateway/Gateway.php:1317
+#: src/Gateway/Gateway.php:1319
 msgid "Samsung Pay"
 msgstr ""
 
-#: src/Gateway/Gateway.php:1321
+#: src/Gateway/Gateway.php:1323
 msgid "Google Pay"
 msgstr ""
 
@@ -605,169 +605,179 @@ msgstr ""
 msgid "Run migration batch"
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:102
-msgid "The payment request was not sent: UPayments requires every request to be signed and no Secret Key (HMAC) is saved for this mode. Enter it in the gateway settings. The customer was asked to try again."
+#. translators: %s: fixed reason code (secret_missing).
+#: src/Payment/CheckoutOrchestrator.php:107
+#, php-format
+msgid "The payment request was not sent (reason code: %s): UPayments requires every request to be signed and no Secret Key (HMAC) is saved for this mode. Enter it in the gateway settings. The customer was asked to try again."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:112
+#. translators: %s: fixed reason code (unsignable_request).
+#: src/Payment/CheckoutOrchestrator.php:114
+#, php-format
+msgid "The payment request was not sent (reason code: %s): its address is not a UPayments API address that can be signed. The customer was asked to try again."
+msgstr ""
+
+#: src/Payment/CheckoutOrchestrator.php:126
 msgid "UPayments could not be reached to start this payment (network error or timeout). The customer was asked to try again."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:118
-msgid "(signature rejected: check the Secret Key (HMAC) and the server clock)"
+#. translators: %s: fixed reason code (signature_rejected).
+#: src/Payment/CheckoutOrchestrator.php:134
+#, php-format
+msgid "(reason code: %s; check the Secret Key (HMAC) and the server clock)"
 msgstr ""
 
 #. translators: 1: HTTP status code, 2: sanitized provider reason.
-#: src/Payment/CheckoutOrchestrator.php:122
+#: src/Payment/CheckoutOrchestrator.php:140
 #, php-format
 msgid "UPayments rejected the payment request (HTTP %1$d): %2$s"
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:124
+#: src/Payment/CheckoutOrchestrator.php:142
 msgid "no reason given"
 msgstr ""
 
 #. translators: %s: ISO 4217 currency code.
-#: src/Payment/CheckoutOrchestrator.php:148
+#: src/Payment/CheckoutOrchestrator.php:166
 #, php-format
 msgid "SUPCheckout did not start this payment: UPayments does not support the order currency %s."
 msgstr ""
 
 #. translators: 1: ISO 4217 currency code, 2: number of decimal places the currency allows.
-#: src/Payment/CheckoutOrchestrator.php:165
+#: src/Payment/CheckoutOrchestrator.php:183
 #, php-format
 msgid "SUPCheckout did not start this payment: the order total has more decimal places than %1$s allows (%2$d). Set %1$s to %2$d decimals in the WooCommerce or WooCommerce Multilingual currency settings."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:232
-#: src/Payment/CheckoutOrchestrator.php:239
-#: src/Payment/CheckoutOrchestrator.php:248
-#: src/Payment/CheckoutOrchestrator.php:259
-#: src/Payment/CheckoutOrchestrator.php:290
-#: src/Payment/CheckoutOrchestrator.php:298
-#: src/Payment/CheckoutOrchestrator.php:519
-#: src/Payment/CheckoutOrchestrator.php:525
-#: src/Payment/CheckoutOrchestrator.php:532
-#: src/Payment/CheckoutOrchestrator.php:562
-#: src/Payment/CheckoutOrchestrator.php:569
-#: src/Payment/CheckoutOrchestrator.php:573
-#: src/Payment/CheckoutOrchestrator.php:584
-#: src/Payment/CheckoutOrchestrator.php:593
-#: src/Payment/CheckoutOrchestrator.php:597
-#: src/Payment/CheckoutOrchestrator.php:604
-#: src/Payment/CheckoutOrchestrator.php:619
-#: src/Payment/CheckoutOrchestrator.php:624
+#: src/Payment/CheckoutOrchestrator.php:250
+#: src/Payment/CheckoutOrchestrator.php:257
+#: src/Payment/CheckoutOrchestrator.php:266
+#: src/Payment/CheckoutOrchestrator.php:277
+#: src/Payment/CheckoutOrchestrator.php:308
+#: src/Payment/CheckoutOrchestrator.php:316
+#: src/Payment/CheckoutOrchestrator.php:537
+#: src/Payment/CheckoutOrchestrator.php:543
+#: src/Payment/CheckoutOrchestrator.php:550
+#: src/Payment/CheckoutOrchestrator.php:580
+#: src/Payment/CheckoutOrchestrator.php:587
+#: src/Payment/CheckoutOrchestrator.php:591
+#: src/Payment/CheckoutOrchestrator.php:602
+#: src/Payment/CheckoutOrchestrator.php:611
+#: src/Payment/CheckoutOrchestrator.php:615
+#: src/Payment/CheckoutOrchestrator.php:622
 #: src/Payment/CheckoutOrchestrator.php:637
 #: src/Payment/CheckoutOrchestrator.php:642
-#: src/Payment/CheckoutOrchestrator.php:653
-#: src/Payment/CheckoutOrchestrator.php:657
-#: src/Payment/CheckoutOrchestrator.php:664
-#: src/Payment/CheckoutOrchestrator.php:687
-#: src/Payment/CheckoutOrchestrator.php:700
-#: src/Payment/CheckoutOrchestrator.php:829
-#: src/Payment/CheckoutOrchestrator.php:889
-#: src/Payment/CheckoutOrchestrator.php:900
-#: src/Payment/CheckoutOrchestrator.php:914
-#: src/Payment/CheckoutOrchestrator.php:925
-#: src/Payment/CheckoutOrchestrator.php:942
-#: src/Payment/CheckoutOrchestrator.php:949
-#: src/Payment/CheckoutOrchestrator.php:961
-#: src/Payment/CheckoutOrchestrator.php:971
-#: src/Payment/CheckoutOrchestrator.php:1017
-#: src/Payment/CheckoutOrchestrator.php:1027
-#: src/Payment/CheckoutOrchestrator.php:1032
-#: src/Payment/CheckoutOrchestrator.php:1038
-#: src/Payment/CheckoutOrchestrator.php:1043
-#: src/Payment/CheckoutOrchestrator.php:1072
-#: src/Payment/CheckoutOrchestrator.php:1161
-#: src/Payment/CheckoutOrchestrator.php:1181
-#: src/Payment/CheckoutOrchestrator.php:1191
-#: src/Payment/CheckoutOrchestrator.php:1197
-#: src/Payment/CheckoutOrchestrator.php:1230
-#: src/Payment/CheckoutOrchestrator.php:1271
-#: src/Payment/CheckoutOrchestrator.php:1349
-#: src/Payment/CheckoutOrchestrator.php:1386
-#: src/Payment/CheckoutOrchestrator.php:1401
-#: src/Payment/CheckoutOrchestrator.php:1430
-#: src/Payment/CheckoutOrchestrator.php:1436
+#: src/Payment/CheckoutOrchestrator.php:655
+#: src/Payment/CheckoutOrchestrator.php:660
+#: src/Payment/CheckoutOrchestrator.php:671
+#: src/Payment/CheckoutOrchestrator.php:675
+#: src/Payment/CheckoutOrchestrator.php:682
+#: src/Payment/CheckoutOrchestrator.php:705
+#: src/Payment/CheckoutOrchestrator.php:718
+#: src/Payment/CheckoutOrchestrator.php:847
+#: src/Payment/CheckoutOrchestrator.php:907
+#: src/Payment/CheckoutOrchestrator.php:918
+#: src/Payment/CheckoutOrchestrator.php:932
+#: src/Payment/CheckoutOrchestrator.php:943
+#: src/Payment/CheckoutOrchestrator.php:960
+#: src/Payment/CheckoutOrchestrator.php:967
+#: src/Payment/CheckoutOrchestrator.php:979
+#: src/Payment/CheckoutOrchestrator.php:989
+#: src/Payment/CheckoutOrchestrator.php:1035
+#: src/Payment/CheckoutOrchestrator.php:1045
+#: src/Payment/CheckoutOrchestrator.php:1050
+#: src/Payment/CheckoutOrchestrator.php:1056
+#: src/Payment/CheckoutOrchestrator.php:1061
+#: src/Payment/CheckoutOrchestrator.php:1090
+#: src/Payment/CheckoutOrchestrator.php:1179
+#: src/Payment/CheckoutOrchestrator.php:1199
+#: src/Payment/CheckoutOrchestrator.php:1209
+#: src/Payment/CheckoutOrchestrator.php:1215
+#: src/Payment/CheckoutOrchestrator.php:1248
+#: src/Payment/CheckoutOrchestrator.php:1289
+#: src/Payment/CheckoutOrchestrator.php:1367
+#: src/Payment/CheckoutOrchestrator.php:1404
+#: src/Payment/CheckoutOrchestrator.php:1419
+#: src/Payment/CheckoutOrchestrator.php:1448
 #: src/Payment/CheckoutOrchestrator.php:1454
-#: src/Payment/CheckoutOrchestrator.php:1459
-#: src/Payment/CheckoutOrchestrator.php:1479
-#: src/Payment/CheckoutOrchestrator.php:1499
-#: src/Payment/CheckoutOrchestrator.php:1516
-#: src/Payment/CheckoutOrchestrator.php:1523
-#: src/Payment/CheckoutOrchestrator.php:1549
-#: src/Payment/CheckoutOrchestrator.php:1563
-#: src/Payment/CheckoutOrchestrator.php:1574
-#: src/Payment/CheckoutOrchestrator.php:1582
-#: src/Payment/CheckoutOrchestrator.php:1590
-#: src/Payment/CheckoutOrchestrator.php:1599
-#: src/Payment/CheckoutOrchestrator.php:1627
-#: src/Payment/CheckoutOrchestrator.php:1642
-#: src/Payment/CheckoutOrchestrator.php:1669
-#: src/Payment/CheckoutOrchestrator.php:1676
+#: src/Payment/CheckoutOrchestrator.php:1472
+#: src/Payment/CheckoutOrchestrator.php:1477
+#: src/Payment/CheckoutOrchestrator.php:1497
+#: src/Payment/CheckoutOrchestrator.php:1517
+#: src/Payment/CheckoutOrchestrator.php:1534
+#: src/Payment/CheckoutOrchestrator.php:1541
+#: src/Payment/CheckoutOrchestrator.php:1567
+#: src/Payment/CheckoutOrchestrator.php:1581
+#: src/Payment/CheckoutOrchestrator.php:1592
+#: src/Payment/CheckoutOrchestrator.php:1600
+#: src/Payment/CheckoutOrchestrator.php:1608
+#: src/Payment/CheckoutOrchestrator.php:1617
+#: src/Payment/CheckoutOrchestrator.php:1645
+#: src/Payment/CheckoutOrchestrator.php:1660
+#: src/Payment/CheckoutOrchestrator.php:1687
+#: src/Payment/CheckoutOrchestrator.php:1694
 msgid "Payment request could not be completed. Please try again."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:470
-#: src/Payment/CheckoutOrchestrator.php:759
-#: src/Payment/CheckoutOrchestrator.php:769
-#: src/Payment/CheckoutOrchestrator.php:778
-#: src/Payment/CheckoutOrchestrator.php:797
-#: src/Payment/CheckoutOrchestrator.php:1249
-#: src/Payment/CheckoutOrchestrator.php:1332
+#: src/Payment/CheckoutOrchestrator.php:488
+#: src/Payment/CheckoutOrchestrator.php:777
+#: src/Payment/CheckoutOrchestrator.php:787
+#: src/Payment/CheckoutOrchestrator.php:796
+#: src/Payment/CheckoutOrchestrator.php:815
+#: src/Payment/CheckoutOrchestrator.php:1267
+#: src/Payment/CheckoutOrchestrator.php:1350
 msgid "Please select a valid payment type."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:489
+#: src/Payment/CheckoutOrchestrator.php:507
 msgid "Payment methods could not be loaded. Please try again."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:693
-#: src/Payment/CheckoutOrchestrator.php:706
-#: src/Payment/CheckoutOrchestrator.php:715
-#: src/Payment/CheckoutOrchestrator.php:734
-#: src/Payment/CheckoutOrchestrator.php:744
-#: src/Payment/CheckoutOrchestrator.php:750
+#: src/Payment/CheckoutOrchestrator.php:711
+#: src/Payment/CheckoutOrchestrator.php:724
+#: src/Payment/CheckoutOrchestrator.php:733
+#: src/Payment/CheckoutOrchestrator.php:752
+#: src/Payment/CheckoutOrchestrator.php:762
+#: src/Payment/CheckoutOrchestrator.php:768
 msgid "Please select a valid UPayments payment method."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:784
+#: src/Payment/CheckoutOrchestrator.php:802
 msgid "Please log in to purchase a subscription."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:791
+#: src/Payment/CheckoutOrchestrator.php:809
 msgid "Subscription payments require Credit Card."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:804
+#: src/Payment/CheckoutOrchestrator.php:822
 msgid "Please Enable Save Card Toggle to Proceed with Subscription Purchase."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:811
+#: src/Payment/CheckoutOrchestrator.php:829
 msgid "Please select a valid Billing Interval."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:1244
-#: src/Payment/CheckoutOrchestrator.php:1279
+#: src/Payment/CheckoutOrchestrator.php:1262
+#: src/Payment/CheckoutOrchestrator.php:1297
 msgid "Please log in to use a saved card."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:1254
-#: src/Payment/CheckoutOrchestrator.php:1303
-#: src/Payment/CheckoutOrchestrator.php:1315
+#: src/Payment/CheckoutOrchestrator.php:1272
+#: src/Payment/CheckoutOrchestrator.php:1321
+#: src/Payment/CheckoutOrchestrator.php:1333
 msgid "Please select a valid payment method."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:1327
+#: src/Payment/CheckoutOrchestrator.php:1345
 msgid "Please log in to save a card or purchase a subscription."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:1528
+#: src/Payment/CheckoutOrchestrator.php:1546
 msgid "Create payment request prepared."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:1568
+#: src/Payment/CheckoutOrchestrator.php:1586
 msgid "Create payment response received."
 msgstr ""
 
@@ -865,19 +875,23 @@ msgstr ""
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr ""
 
-#: src/Provider/SigningDiagnostics.php:159
+#: src/Provider/SigningDiagnostics.php:195
 msgid "UPayments payments are blocked."
 msgstr ""
 
-#: src/Provider/SigningDiagnostics.php:166
+#: src/Provider/SigningDiagnostics.php:202
 msgid "UPayments rejected the request signature."
 msgstr ""
 
-#: src/Provider/SigningDiagnostics.php:174
+#: src/Provider/SigningDiagnostics.php:210
 msgid "Every UPayments request must be signed, and no Secret Key (HMAC) is saved, so SUPCheckout sends no request and checkout fails. Enter your Secret Key (HMAC) from the UPayments dashboard → Payment Gateway Details → Merchant API Detail in the gateway settings."
 msgstr ""
 
-#: src/Provider/SigningDiagnostics.php:179
+#: src/Provider/SigningDiagnostics.php:215
+msgid "A UPayments request was not sent because its address is not a UPayments API address that can be signed. No order was marked paid or failed because of it."
+msgstr ""
+
+#: src/Provider/SigningDiagnostics.php:220
 msgid "Signature rejected: check the Secret Key (HMAC) in the gateway settings and the server clock (UPayments accepts a signature for 60 seconds). No order was marked paid or failed because of it. Saving the gateway settings dismisses this notice."
 msgstr ""
 
@@ -894,7 +908,7 @@ msgid "Invalid billing interval selected for the chosen plan."
 msgstr ""
 
 #. translators: %s: UPayments payment ID.
-#: src/Subscription/Cron/Scheduler.php:1146
+#: src/Subscription/Cron/Scheduler.php:1147
 #, php-format
 msgid "Subscription renewal payment completed via UPayments Auto Deduction. PaymentID: %s"
 msgstr ""
@@ -1108,82 +1122,82 @@ msgstr ""
 msgid "UPayments accepted the saved API key."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:143
+#: src/Takeover/Onboarding/Checks.php:153
 msgid "Requests are signed with the public UPayments sandbox Secret Key (HMAC) that belongs to the public sandbox API key."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:144
+#: src/Takeover/Onboarding/Checks.php:154
 msgid "A Secret Key (HMAC) is saved, so every UPayments request is signed."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:159
+#: src/Takeover/Onboarding/Checks.php:169
 msgid "The server clock was not compared with UPayments because no UPayments answer arrived."
 msgstr ""
 
 #. translators: %d: seconds between the server clock and the UPayments clock.
-#: src/Takeover/Onboarding/Checks.php:165
+#: src/Takeover/Onboarding/Checks.php:175
 #, php-format
 msgid "The server clock differs from UPayments by %d seconds. UPayments rejects a request signature older than 60 seconds; synchronise the server clock (NTP)."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:168
+#: src/Takeover/Onboarding/Checks.php:178
 msgid "The server clock agrees with UPayments."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:180
+#: src/Takeover/Onboarding/Checks.php:190
 msgid "The UPayments account mode is unknown until the API key is verified."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:194
+#: src/Takeover/Onboarding/Checks.php:204
 msgid "The payment callback address answered a test request."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:206
+#: src/Takeover/Onboarding/Checks.php:216
 msgid "No cache answered the payment callback test request."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:219
+#: src/Takeover/Onboarding/Checks.php:229
 msgid "The store currency is supported by UPayments."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:223
+#: src/Takeover/Onboarding/Checks.php:233
 #: src/Takeover/Preflight.php:527
 msgid "The store currency is not supported by UPayments. Switch the store to a supported currency first."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:254
+#: src/Takeover/Onboarding/Checks.php:264
 msgid "A WooCommerce Multilingual secondary currency is not supported by UPayments. Orders in it cannot be paid with SUPCheckout; SUPCheckout does not change the multicurrency settings."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:264
+#: src/Takeover/Onboarding/Checks.php:274
 msgid "A multi-merchant charge is a fixed amount and WooCommerce Multilingual multi-currency is on. The fixed amount is sent in the currency of each order, without conversion, so the commission differs by the exchange rate in another currency. Use a percentage charge, or check the amounts for each currency; SUPCheckout does not change the settings."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:350
+#: src/Takeover/Onboarding/Checks.php:360
 msgid "Every supported currency shows no more decimals than it allows."
 msgstr ""
 
 #. translators: 1: ISO 4217 currency code, 2: configured price decimals, 3: decimals the currency allows.
-#: src/Takeover/Onboarding/Checks.php:358
+#: src/Takeover/Onboarding/Checks.php:368
 #, php-format
 msgid "%1$s is set to %2$d price decimals but allows only %3$d. SUPCheckout refuses a payment whose total uses the extra decimals, before UPayments is called. Set each listed currency to its allowed decimals in the WooCommerce or WooCommerce Multilingual currency settings; SUPCheckout does not change them."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:407
+#: src/Takeover/Onboarding/Checks.php:417
 msgid "The WooCommerce Multilingual gateway settings do not have the shape SUPCheckout knows, so they were not checked. Review the payment gateway settings for each currency by hand."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:419
+#: src/Takeover/Onboarding/Checks.php:429
 msgid "WooCommerce Multilingual gateway settings name only the previous UPayments gateway ID. Review the per-currency and location settings and add SUPCheckout; SUPCheckout does not change them."
 msgstr ""
 
 #. translators: 1: a WPML string name such as supcheckout_gateway_description, 2: a language code, 3: the WPML string domain admin_texts_woocommerce_gateways.
-#: src/Takeover/Onboarding/Checks.php:426
+#: src/Takeover/Onboarding/Checks.php:436
 #, php-format
 msgid "WPML String Translation has translations of the previous UPayments gateway text that the SUPCheckout gateway text lacks, for example %1$s in %2$s. Once the gateway uses the SUPCheckout ID, shoppers in those languages see the untranslated text. Translate each listed string in WPML > String Translation, domain %3$s; SUPCheckout does not copy translations."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:435
+#: src/Takeover/Onboarding/Checks.php:445
 msgid "No multilingual gateway setting needs attention."
 msgstr ""
 

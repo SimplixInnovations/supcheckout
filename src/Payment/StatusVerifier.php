@@ -19,6 +19,9 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * (like every other 401), and recorded for the admin.
  */
 final class StatusVerifier {
+    /** Track ID characters accepted for the status path: see normalize_track_id(). */
+    private const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\z/';
+
     /**
      * Order meta holding the exact amount of the latest successful Charge:
      * array{requested_order_id:string, amount:string, currency:string}.
@@ -78,8 +81,9 @@ final class StatusVerifier {
         $secret = SigningSecret::resolve_for_url($configured_secret, $gateway->apiKey, $url);
         $signature = $secret === null ? null : RequestSigner::headers($url, 'GET', '', $secret);
         if ($signature === null) {
-            SigningDiagnostics::refused();
-            return self::base_result('signing_secret_missing');
+            $refusal = SigningDiagnostics::refusal_reason($secret);
+            SigningDiagnostics::refused($refusal);
+            return self::base_result($refusal === SigningDiagnostics::REASON_SECRET_MISSING ? 'signing_secret_missing' : 'signing_unsignable');
         }
 
         if (!StatusRateGate::acquire($gateway, $source)) {
@@ -454,11 +458,19 @@ final class StatusVerifier {
         return self::canonical_decimal($stored);
     }
 
+    /**
+     * The track ID becomes a path segment of a signed GET and may come from an
+     * unauthenticated callback. UPayments' documented track IDs are ASCII letters and
+     * digits (e.g. 32 hex characters + "v2"); '-' and '_' are tolerated. Anything else,
+     * notably '.', '/', '%', '?' and '#', could change the path the HTTP client sends
+     * (dot segments are collapsed) away from the path that was signed, so it is refused
+     * before any URL is built.
+     *
+     * @param mixed $track_id Candidate track ID.
+     * @return string|null
+     */
     private static function normalize_track_id($track_id) {
-        if (!is_string($track_id) || $track_id === '' || strlen($track_id) > 255) {
-            return null;
-        }
-        if (preg_match('/[\x00-\x20\x7F]/', $track_id)) {
+        if (!is_string($track_id) || !preg_match(self::TRACK_ID_PATTERN, $track_id)) {
             return null;
         }
         return $track_id;

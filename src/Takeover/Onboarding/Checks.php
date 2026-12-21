@@ -125,8 +125,9 @@ final class Checks {
     /**
      * UPayments request signing: whether a Secret Key (HMAC) signs every request. Fails
      * when none resolves (live mode, or test mode with a key other than the documented
-     * public sandbox key), since nothing is then sent; passes on a saved secret or on the
-     * public sandbox default. The data names the source, never the secret.
+     * public sandbox key), since nothing is then sent, and when this run's credential
+     * probe was refused for its signature; passes on a saved secret or on the public
+     * sandbox default otherwise. The data names the source, never the secret.
      *
      * @param list<array{severity:string, code:string, message:string, data:array<string,mixed>}> $findings Credential findings.
      * @param array<string, mixed>                                                                $settings Gateway settings.
@@ -139,6 +140,15 @@ final class Checks {
         }
         $source = SigningSecret::source_for_settings($settings);
         $test_mode = isset($settings['test_mode']) && $settings['test_mode'] === 'yes';
+        $unverified = self::finding($findings, Preflight::CREDENTIAL_UNVERIFIED);
+        if ($unverified !== null && isset($unverified['data']['reason']) && $unverified['data']['reason'] === SigningDiagnostics::REASON_SIGNATURE_REJECTED) {
+            // This run's probe was signed with that secret and UPayments refused the signature.
+            return self::check('hmac_secret', self::FAIL, SigningDiagnostics::REASON_SIGNATURE_REJECTED, $unverified['message'], array(
+                'test_mode' => $test_mode,
+                'source' => $source,
+                'reason' => SigningDiagnostics::REASON_SIGNATURE_REJECTED,
+            ));
+        }
         $message = $source === SigningSecret::PUBLIC_SANDBOX
             ? __('Requests are signed with the public UPayments sandbox Secret Key (HMAC) that belongs to the public sandbox API key.', 'supcheckout')
             : __('A Secret Key (HMAC) is saved, so every UPayments request is signed.', 'supcheckout');

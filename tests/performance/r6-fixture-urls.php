@@ -16,6 +16,8 @@ update_option('siteurl', $base);
 $settings = array(
     'enabled' => 'yes',
     'api_key' => 'certification-key',
+    // Live mode also needs a Secret Key (HMAC) to be offered (UPayments request signing).
+    'hmac_signature_key' => 'certification-hmac-secret',
     'currency' => 'KWD',
 );
 update_option('woocommerce_upayments_settings', $settings);

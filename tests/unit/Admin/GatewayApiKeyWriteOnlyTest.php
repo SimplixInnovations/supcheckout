@@ -181,6 +181,31 @@ final class GatewayApiKeyWriteOnlyTest extends TestCase {
         );
     }
 
+    /** Round 1 L-6: the saved Secret Key (HMAC) is trimmed on every save path. */
+    public function test_the_secret_is_trimmed_when_saved_and_blank_after_trimming_keeps_the_stored_one(): void {
+        self::assertSame(
+            array('hmac_signature_key' => 'pasted-secret', 'title' => ' kept as is '),
+            GatewaySettings::trim_signing_secret(array('hmac_signature_key' => "  pasted-secret\r\n", 'title' => ' kept as is '))
+        );
+        self::assertSame(array('enabled' => 'yes'), GatewaySettings::trim_signing_secret(array('enabled' => 'yes')));
+
+        $GLOBALS['supcheckout_test_options']['woocommerce_upayments_settings'] = array('api_key' => 'stored-key', 'hmac_signature_key' => self::SECRET);
+        $gateway = new class {
+            public $id = 'upayments';
+            public function get_option_key() { return 'woocommerce_upayments_settings'; }
+        };
+        self::assertSame(
+            array('api_key' => 'stored-key', 'hmac_signature_key' => 'replaced'),
+            GatewaySettings::keep_saved_api_key_on_rest_save(array('api_key' => '', 'hmac_signature_key' => "\treplaced  "), $gateway),
+            'a REST write is trimmed'
+        );
+        self::assertSame(
+            array('api_key' => 'stored-key', 'hmac_signature_key' => self::SECRET),
+            GatewaySettings::keep_saved_api_key_on_rest_save(array('api_key' => '', 'hmac_signature_key' => " \n "), $gateway),
+            'blank after trimming is no new secret: the stored one is kept'
+        );
+    }
+
     /**
      * The get_data()/set_data() surface of WP_HTTP_Response (the shared REST stub has no setter).
      *

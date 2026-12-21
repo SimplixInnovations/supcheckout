@@ -40,15 +40,20 @@ final class PaymentMethodAvailability {
     /** @var callable */
     private $transport;
 
+    /** @var string SigningSecret::fingerprint() of the secret requests are signed with, or 'none'. */
+    private $signing_fingerprint;
+
     /**
-     * @param mixed    $test_mode Truthy selects the sandbox cache/lock scope.
-     * @param string   $api_key Current gateway API credential.
-     * @param callable $transport Zero-argument hardened provider transport.
+     * @param mixed    $test_mode      Truthy selects the sandbox cache/lock scope.
+     * @param string   $api_key        Current gateway API credential.
+     * @param callable $transport      Zero-argument hardened provider transport.
+     * @param mixed    $signing_secret The saved Secret Key (HMAC); only its keyed fingerprint is kept.
      */
-    public function __construct($test_mode, $api_key, callable $transport) {
+    public function __construct($test_mode, $api_key, callable $transport, $signing_secret = null) {
         $this->test_mode = (bool) $test_mode;
         $this->api_key = $api_key;
         $this->transport = $transport;
+        $this->signing_fingerprint = SigningSecret::fingerprint(SigningSecret::resolve($signing_secret, $api_key, $this->test_mode));
     }
 
     /** @return string The legacy rate-gate option name. */
@@ -67,16 +72,33 @@ final class PaymentMethodAvailability {
         return Keys::ephemeral_names($this->rate_gate_option_name());
     }
 
-    /** @return string Credential/mode scope shared by the fresh cache and the last-known-good value. */
+    /** @return string Credential/mode scope of the last-known-good value. */
     private function fingerprint() {
         $mode = $this->test_mode ? 'test' : 'live';
         $fingerprint = hash_hmac('sha256', $mode . '|' . $this->api_key, wp_salt('auth'));
         return substr($fingerprint, 0, 16);
     }
 
+    /**
+     * Scope of the fresh cache: a cached success also proves the signing secret, so a
+     * changed Secret Key (HMAC) is checked again. Without a resolvable secret the
+     * credential/mode formula is unchanged; with one, the input adds only the secret's
+     * keyed fingerprint, never the secret.
+     *
+     * @return string
+     */
+    private function cache_fingerprint() {
+        if ($this->signing_fingerprint === 'none') {
+            return $this->fingerprint();
+        }
+        $mode = $this->test_mode ? 'test' : 'live';
+        $fingerprint = hash_hmac('sha256', $mode . '|' . $this->api_key . '|' . $this->signing_fingerprint, wp_salt('auth'));
+        return substr($fingerprint, 0, 16);
+    }
+
     /** @return string The legacy fresh-cache transient name. */
     private function transient_name() {
-        return 'upay_pm_v3_' . $this->fingerprint();
+        return 'upay_pm_v3_' . $this->cache_fingerprint();
     }
 
     /** @return list<string> Fresh-cache transient names in use, read in order and written together. */

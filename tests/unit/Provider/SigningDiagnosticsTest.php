@@ -12,6 +12,12 @@ final class SigningDiagnosticsTest extends TestCase {
     protected function setUp(): void {
         \supcheckout_test_reset_wp_options();
         SigningDiagnostics::reset();
+        $GLOBALS['supcheckout_test_logged'] = array();
+        if (!function_exists('wc_get_logger')) {
+            eval('function wc_get_logger() { return new class() {
+                public function __call($level, $args) { $GLOBALS["supcheckout_test_logged"][] = $args[0]; }
+            }; }');
+        }
     }
 
     protected function tearDown(): void {
@@ -94,5 +100,45 @@ final class SigningDiagnosticsTest extends TestCase {
             self::assertStringNotContainsString(SigningSecret::PUBLIC_SANDBOX_SECRET, $message);
             self::assertStringNotContainsString('sk_', $message);
         }
+    }
+
+    /** Round 1 L-4: the log line names the real cause as a fixed reason code. */
+    public function test_each_refusal_logs_its_fixed_reason_code_and_no_secret(): void {
+        SigningDiagnostics::refused(SigningDiagnostics::REASON_SECRET_MISSING);
+        SigningDiagnostics::refused(SigningDiagnostics::REASON_UNSIGNABLE_REQUEST);
+        SigningDiagnostics::observe(401, '{"message":"INVALID_SIGNATURE"}', '', self::NOW);
+        SigningDiagnostics::refused('anything else');
+
+        $logged = $GLOBALS['supcheckout_test_logged'];
+        self::assertCount(4, $logged);
+        self::assertStringStartsWith('[reason=secret_missing] ', $logged[0]);
+        self::assertStringStartsWith('[reason=unsignable_request] ', $logged[1]);
+        self::assertStringContainsString('not a UPayments API address', $logged[1]);
+        self::assertStringStartsWith('[reason=signature_rejected] ', $logged[2]);
+        self::assertStringStartsWith('[reason=unsignable_request] ', $logged[3], 'an unknown cause is never echoed into the log');
+        foreach ($logged as $line) {
+            self::assertStringNotContainsString(SigningSecret::PUBLIC_SANDBOX_SECRET, $line);
+        }
+        self::assertSame(SigningDiagnostics::REASON_SECRET_MISSING, SigningDiagnostics::refusal_reason(null));
+        self::assertSame(SigningDiagnostics::REASON_UNSIGNABLE_REQUEST, SigningDiagnostics::refusal_reason('resolved-secret'));
+    }
+
+    /** Round 1 L-7: any write of a gateway settings option (screen, REST, CLI) clears the refusal. */
+    public function test_register_clears_the_refusal_on_every_gateway_settings_option_write(): void {
+        $GLOBALS['supcheckout_test_hook_calls'] = array();
+        $GLOBALS['supcheckout_test_action_calls'] = array();
+
+        SigningDiagnostics::register();
+
+        $hooks = array();
+        foreach ($GLOBALS['supcheckout_test_action_calls'] as $call) {
+            $hooks[$call[0]] = $call[1];
+        }
+        self::assertSame(array(SigningDiagnostics::class, 'render_notice'), $hooks['admin_notices']);
+        foreach (array('woocommerce_supcheckout_settings', 'woocommerce_upayments_settings', 'woocommerce_your_gateway_id_settings') as $option) {
+            self::assertSame(array(SigningDiagnostics::class, 'clear_rejection'), $hooks['update_option_' . $option], $option);
+            self::assertSame(array(SigningDiagnostics::class, 'clear_rejection'), $hooks['add_option_' . $option], $option);
+        }
+        self::assertCount(7, $GLOBALS['supcheckout_test_action_calls']);
     }
 }

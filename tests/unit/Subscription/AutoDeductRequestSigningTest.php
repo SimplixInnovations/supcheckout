@@ -27,7 +27,7 @@ final class AutoDeductRequestSigningTest extends TestCase {
     /**
      * @param string $url  Request URL.
      * @param object $gateway Gateway double.
-     * @return array<string, mixed>|null
+     * @return array<string, mixed>|string Request args, or the refusal reason code.
      */
     private static function args(string $url, $gateway) {
         $method = new \ReflectionMethod(Scheduler::class, 'auto_deduct_request_args');
@@ -75,8 +75,8 @@ final class AutoDeductRequestSigningTest extends TestCase {
     }
 
     public function test_live_mode_without_a_secret_builds_no_request(): void {
-        self::assertNull(self::args(EndpointResolver::LIVE_BASE . 'auto-deduct', self::gateway('merchant-key', '')));
-        self::assertNull(self::args(EndpointResolver::LIVE_BASE . 'auto-deduct', self::gateway(SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], null)));
+        self::assertSame('secret_missing', self::args(EndpointResolver::LIVE_BASE . 'auto-deduct', self::gateway('merchant-key', '')));
+        self::assertSame('secret_missing', self::args(EndpointResolver::LIVE_BASE . 'auto-deduct', self::gateway(SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], null)));
     }
 
     public function test_sandbox_with_the_public_key_and_no_secret_signs_with_the_public_sandbox_secret(): void {
@@ -90,6 +90,6 @@ final class AutoDeductRequestSigningTest extends TestCase {
     }
 
     public function test_a_url_without_api_v1_builds_no_request(): void {
-        self::assertNull(self::args('https://apiv2api.upayments.com/auto-deduct', self::gateway('merchant-key', 'merchant-secret')));
+        self::assertSame('unsignable_request', self::args('https://apiv2api.upayments.com/auto-deduct', self::gateway('merchant-key', 'merchant-secret')));
     }
 }

@@ -192,7 +192,7 @@ class Gateway extends \WC_Payment_Gateway {
         $this->description = $this->get_option("description");
         $this->debug = $this->get_option("debug");
         $this->apiKey = $this->get_option("api_key");
-        $this->hmacSecret = $this->get_option(SigningSecret::SETTING);
+        $this->hmacSecret = SigningSecret::normalize($this->get_option(SigningSecret::SETTING));
         // A1-11: a fresh install (no settings option) is hydrated from the field default, "no".
         // A stored option without the key keeps "yes", as the official 3.1.1 plugin read it
         // (the takeover copies settings verbatim). Held in memory only, so the settings screen
@@ -459,8 +459,8 @@ class Gateway extends \WC_Payment_Gateway {
         $secret = SigningSecret::resolve_for_url($this->hmacSecret, $this->apiKey, $url);
         $signature = $secret === null ? null : RequestSigner::headers($url, $method, $request_body, $secret);
         if ($signature === null) {
-            SigningDiagnostics::refused();
-            $outcome['signing_error'] = $secret === null ? 'secret_missing' : 'unsignable_request';
+            $outcome['signing_error'] = SigningDiagnostics::refusal_reason($secret);
+            SigningDiagnostics::refused($outcome['signing_error']);
             return $outcome;
         }
 
@@ -816,6 +816,7 @@ class Gateway extends \WC_Payment_Gateway {
         foreach ($this->get_form_fields() as $key => $field) {
             $this->settings[$key] = $this->get_field_value($key, $field, $post_data);
         }
+        $this->settings = GatewaySettings::trim_signing_secret($this->settings);
         delete_option("upayments_maat");
         // The merchant has acted on a signature refusal notice (UPayments request signing).
         SigningDiagnostics::clear_rejection();
@@ -1006,7 +1007,8 @@ class Gateway extends \WC_Payment_Gateway {
             $this->apiKey,
             function () {
                 return $this->execute_upayments_request('check-payment-button-status', 'GET');
-            }
+            },
+            $this->hmacSecret
         );
         $result = $this->display_reads > 0 ? $availability->fetch_for_display() : $availability->fetch();
 

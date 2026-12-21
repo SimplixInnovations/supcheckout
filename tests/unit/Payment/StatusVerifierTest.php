@@ -92,6 +92,65 @@ final class StatusVerifierTest extends TestCase {
         self::assertSame(array(), $GLOBALS['supcheckout_test_options']);
     }
 
+    /**
+     * Round 1 L-5: a callback's track ID is unauthenticated. Dot segments survive
+     * rawurlencode(), and HTTP clients collapse them ("get-payment-status/.." is sent as
+     * "/api/v1/"), so the path signed would differ from the path sent and the answer would
+     * be a 401 INVALID_SIGNATURE that raises the admin notice. Anything outside the
+     * provider's track ID characters is refused before any URL, request, rate slot or
+     * diagnosis.
+     *
+     * @return array<string, array{0:string}>
+     */
+    public static function path_changing_track_ids(): array {
+        return array(
+            'dot' => array('.'),
+            'dot dot' => array('..'),
+            'traversal to another route' => array('../charge'),
+            'inner traversal' => array('a/../b'),
+            'slash' => array('track/abc'),
+            'encoded slash' => array('a%2F..'),
+            'backslash' => array('a\\..'),
+            'dot inside' => array('track.abc'),
+            'query' => array('track?x=1'),
+            'fragment' => array('track#x'),
+            'tilde' => array('~track'),
+            'leading hyphen' => array('-track'),
+            'too long' => array(str_repeat('a', 256)),
+        );
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('path_changing_track_ids')]
+    public function test_a_track_id_that_could_change_the_signed_path_is_refused_before_any_request(string $track_id): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $this->respond_with_transaction($this->transaction($order));
+        $GLOBALS['supcheckout_test_http_response'] = array(
+            'response' => array('code' => 401),
+            'body'     => '{"status":false,"message":"INVALID_SIGNATURE"}',
+        );
+
+        $result = StatusVerifier::verify($gateway, $order, $track_id);
+
+        $this->assert_unauthenticated_failure('invalid_track_id', $result);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls'], 'no request');
+        self::assertSame(array(), $GLOBALS['supcheckout_test_options'], 'no rate slot and no signature diagnosis');
+    }
+
+    public function test_the_documented_track_id_shape_and_the_existing_identifiers_are_still_verified(): void {
+        foreach (array('019ae3cc7da914644b7efd5638cdc83fv2', '01a2745aa38a88a034ff31bb30639a1bv2', 'track-abc', 'TRACK_42', str_repeat('a', 255)) as $track_id) {
+            \supcheckout_test_reset_wp_http();
+            \supcheckout_test_reset_wp_options();
+            $gateway = new StatusVerifierGateway();
+            $order = new StatusVerifierOrder(42, 'merchant-42');
+            $this->persist_order_total(42, '10.000');
+            $this->respond_with_transaction($this->transaction($order));
+
+            self::assertNotSame('invalid_track_id', StatusVerifier::verify($gateway, $order, $track_id)['reason'], $track_id);
+            self::assertCount(1, $GLOBALS['supcheckout_test_http_calls'], $track_id);
+        }
+    }
+
     public function test_disallowed_destination_is_rejected_before_bearer_or_rate_slot(): void {
         $order = new StatusVerifierOrder(42, 'merchant-42');
         $invalid_destinations = array(

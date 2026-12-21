@@ -111,19 +111,50 @@ final class RequestSigner {
         );
     }
 
+    /** Top-level and `error.*` fields that can carry the provider's error code. */
+    private const ERROR_CODE_FIELDS = array('message', 'code', 'error_code', 'errorCode', 'error');
+
     /**
-     * Whether a response is UPayments' explicit signature refusal: HTTP 401 whose body
-     * names INVALID_SIGNATURE (missing, expired or invalid signature). Any other 401 is
-     * left to the caller's existing handling.
+     * Whether a response is UPayments' explicit signature refusal: HTTP 401 whose error
+     * code is exactly INVALID_SIGNATURE (missing, expired or invalid signature). The
+     * code must be the whole value of an error-code field of the decoded JSON body
+     * (`message`, `code`, `error_code`, `errorCode`, `error`, or the same inside an
+     * `error` object), or the whole body. A body that only mentions the text elsewhere,
+     * for example in an echoed request field or inside a sentence, is not a signature
+     * refusal and is left to the caller's existing 401 handling.
      *
      * @param int   $http_status Response status.
      * @param mixed $body        Raw response body.
      * @return bool
      */
     public static function is_signature_rejection($http_status, $body) {
-        return (int) $http_status === 401
-            && is_string($body)
-            && strpos($body, self::INVALID_SIGNATURE) !== false;
+        if ((int) $http_status !== 401 || !is_string($body)) {
+            return false;
+        }
+        if (trim($body) === self::INVALID_SIGNATURE) {
+            return true;
+        }
+        $decoded = json_decode($body, true);
+        if (!is_array($decoded)) {
+            return false;
+        }
+        if (self::names_the_code($decoded)) {
+            return true;
+        }
+        return isset($decoded['error']) && is_array($decoded['error']) && self::names_the_code($decoded['error']);
+    }
+
+    /**
+     * @param array<mixed> $fields Decoded JSON object.
+     * @return bool
+     */
+    private static function names_the_code(array $fields) {
+        foreach (self::ERROR_CODE_FIELDS as $field) {
+            if (isset($fields[$field]) && $fields[$field] === self::INVALID_SIGNATURE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function __construct() {}

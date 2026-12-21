@@ -116,6 +116,23 @@ final class SetupChecksTest extends TestCase {
         self::assertStringNotContainsString(SigningSecret::PUBLIC_SANDBOX_SECRET, $encoded);
     }
 
+    /** Round 1 L-2: a saved secret the probe proved wrong never passes. */
+    public function test_hmac_secret_fails_when_the_same_run_probe_was_refused_for_its_signature(): void {
+        $env = self::env(array(), array('availability' => static function () {
+            return array('result' => 'failure', 'http_status' => 401, 'provider_unavailable' => false, 'signature_rejected' => true);
+        }), array('hmac_signature_key' => 'wrong-merchant-hmac-secret', 'test_mode' => 'no'));
+
+        $report = self::run_checks($env);
+        $hmac = self::check($report, 'hmac_secret');
+
+        self::assertSame(array('fail', 'signature_rejected'), array($hmac['result'], $hmac['code']));
+        self::assertSame(array('test_mode' => false, 'source' => 'configured', 'reason' => 'signature_rejected'), $hmac['data']);
+        self::assertStringContainsString('check the Secret Key (HMAC) and the server clock', $hmac['message']);
+        self::assertSame('fail', self::check($report, 'credential')['result']);
+        self::assertFalse($report['ok']);
+        self::assertStringNotContainsString('wrong-merchant-hmac-secret', (string) json_encode($report));
+    }
+
     public function test_clock_skew_compares_the_provider_date_with_the_local_clock(): void {
         $probe = static function (int $offset) {
             return static function () use ($offset) {

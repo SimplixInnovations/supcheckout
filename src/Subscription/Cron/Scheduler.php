@@ -648,11 +648,11 @@ class Scheduler
             // wp_remote_request() below, after the durable dispatching marker.
             $request_url = $gateway->getAPIUrl('auto-deduct');
             $request_args = self::auto_deduct_request_args($gateway, $request_url, $params);
-            if ($request_args === null) {
-                SigningDiagnostics::refused();
+            if (is_string($request_args)) {
+                SigningDiagnostics::refused($request_args);
                 $logger->info(
                     'Auto-deduct request cannot be signed; zero provider POST.',
-                    $context + ['order_id' => $order->get_id()]
+                    $context + ['order_id' => $order->get_id(), 'reason' => $request_args]
                 );
                 $release_pre_dispatch();
                 return;
@@ -780,15 +780,16 @@ class Scheduler
     /**
      * The WordPress HTTP arguments of one auto-deduct POST, signed (UPayments request
      * signing, HMAC): $params is the exact body sent, so it is exactly what is signed.
-     * Null when the request cannot be signed (no Secret Key (HMAC) resolves for the
-     * request URL's mode, or the URL has no /api/v1/): the caller sends nothing. Pure
+     * A reason code instead when the request cannot be signed: secret_missing (no Secret
+     * Key (HMAC) resolves for the request URL's mode) or unsignable_request (the URL has
+     * no /api/v1/ path); the caller then sends nothing. Pure
      * construction, so it adds no write before the dispatching marker; the timestamp is
      * taken here, moments before the request is sent.
      *
      * @param object $gateway     The gateway (apiKey, hmacSecret, getUserAgent()).
      * @param string $request_url Full auto-deduct URL.
      * @param string $params      Exact JSON body.
-     * @return array<string, mixed>|null
+     * @return array<string, mixed>|string
      */
     private static function auto_deduct_request_args($gateway, $request_url, $params) {
         // A test or third-party gateway object may lack the property; a missing secret reads as none.
@@ -796,7 +797,7 @@ class Scheduler
         $secret = SigningSecret::resolve_for_url($configured_secret, $gateway->apiKey, $request_url);
         $signature = $secret === null ? null : RequestSigner::headers($request_url, 'POST', $params, $secret);
         if ($signature === null) {
-            return null;
+            return SigningDiagnostics::refusal_reason($secret);
         }
         return [
             'method'      => 'POST',

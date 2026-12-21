@@ -368,7 +368,7 @@ final class Environment {
         $secret = isset($settings[SigningSecret::SETTING]) ? $settings[SigningSecret::SETTING] : null;
         $service = new PaymentMethodAvailability($test_mode, $api_key, static function () use ($test_mode, $api_key, $secret) {
             return self::provider_get($test_mode, $api_key, $secret);
-        });
+        }, $secret);
         return $service->probe();
     }
 

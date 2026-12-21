@@ -1097,8 +1097,9 @@ arch2_assert(
             . 'TakeoverCli::register();'
             // Hardening T2 (A5-01): refuse reactivating the official plugin on a switched store.
             . 'ReactivationGuard::register(self::$main_file);'
-            // UPayments request signing: the missing-secret / rejected-signature store notice.
-            . 'add_action(admin_notices,array(SigningDiagnostics::class,render_notice));'
+            // UPayments request signing: the missing-secret / rejected-signature store notice,
+            // cleared by any gateway settings option write (SigningDiagnostics::register()).
+            . 'SigningDiagnostics::register();'
             // A3-08 (U8): the deactivation cleanup, named by ::class so it loads only on deactivation.
             . 'register_deactivation_hook(self::$main_file,array(Deactivation::class,deactivate));'
             . 'self::load_runtime(self::$main_file);',

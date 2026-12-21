@@ -23,15 +23,15 @@ $original_currency = get_option('woocommerce_currency');
 
 $cases = array(
     'configured-enabled' => array(
-        'settings' => array('enabled' => 'yes', 'api_key' => 'certification-key'),
+        'settings' => array('enabled' => 'yes', 'api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret'),
         'active'   => true,
     ),
     'configured-default-enabled' => array(
-        'settings' => array('api_key' => 'certification-key'),
+        'settings' => array('api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret'),
         'active'   => true,
     ),
     'disabled' => array(
-        'settings' => array('enabled' => 'no', 'api_key' => 'certification-key'),
+        'settings' => array('enabled' => 'no', 'api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret'),
         'active'   => false,
     ),
     'fresh-unconfigured' => array(
@@ -47,8 +47,22 @@ $cases = array(
         'active'   => false,
     ),
     'malformed-object' => array(
-        'settings' => (object) array('enabled' => 'yes', 'api_key' => 'certification-key'),
+        'settings' => (object) array('enabled' => 'yes', 'api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret'),
         'active'   => false,
+    ),
+    // UPayments request signing (HMAC Round 1, L-8): live mode without a resolvable
+    // Secret Key (HMAC) is never offered; test mode with a published sandbox key is.
+    'live-missing-secret' => array(
+        'settings' => array('enabled' => 'yes', 'api_key' => 'certification-key'),
+        'active'   => false,
+    ),
+    'live-blank-secret' => array(
+        'settings' => array('enabled' => 'yes', 'api_key' => 'certification-key', 'test_mode' => 'no', 'hmac_signature_key' => '   '),
+        'active'   => false,
+    ),
+    'test-public-sandbox-key' => array(
+        'settings' => array('enabled' => 'yes', 'api_key' => 'NWty8gdjt79cf756hdtyu6u8jht5ns6gfhgy8hdjL', 'test_mode' => 'yes'),
+        'active'   => true,
     ),
 );
 
@@ -75,12 +89,12 @@ foreach ($cases as $label => $case) {
 // woocommerce_available_payment_gateways filter having executed first.
 $classic_cases = array(
     'configured-supported-currency' => array(
-        'settings'  => array('enabled' => 'yes', 'api_key' => 'certification-key'),
+        'settings'  => array('enabled' => 'yes', 'api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret'),
         'currency'  => 'KWD',
         'available' => true,
     ),
     'disabled' => array(
-        'settings'  => array('enabled' => 'no', 'api_key' => 'certification-key'),
+        'settings'  => array('enabled' => 'no', 'api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret'),
         'currency'  => 'KWD',
         'available' => false,
     ),
@@ -95,9 +109,19 @@ $classic_cases = array(
         'available' => false,
     ),
     'unsupported-currency' => array(
-        'settings'  => array('enabled' => 'yes', 'api_key' => 'certification-key'),
+        'settings'  => array('enabled' => 'yes', 'api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret'),
         'currency'  => 'JPY',
         'available' => false,
+    ),
+    'live-missing-secret' => array(
+        'settings'  => array('enabled' => 'yes', 'api_key' => 'certification-key', 'test_mode' => 'no'),
+        'currency'  => 'KWD',
+        'available' => false,
+    ),
+    'test-public-sandbox-key' => array(
+        'settings'  => array('enabled' => 'yes', 'api_key' => 'NWty8gdjt79cf756hdtyu6u8jht5ns6gfhgy8hdjL', 'test_mode' => 'yes'),
+        'currency'  => 'KWD',
+        'available' => true,
     ),
 );
 
@@ -121,6 +145,7 @@ supcheckout_cert_store_option_raw(
     array(
         'enabled'   => 'yes',
         'api_key'   => 'certification-key',
+        'hmac_signature_key' => 'certification-hmac-secret',
         'title'     => 'Configured SUPCheckout title',
         'test_mode' => 'no',
     )
@@ -144,7 +169,7 @@ if (!class_exists('SUPCheckoutAvailabilityLimitProbeGateway', false)) {
 
 supcheckout_cert_store_option_raw(
     'woocommerce_upayments_settings',
-    array('enabled' => 'yes', 'api_key' => 'certification-key')
+    array('enabled' => 'yes', 'api_key' => 'certification-key', 'hmac_signature_key' => 'certification-hmac-secret')
 );
 update_option('woocommerce_currency', 'KWD', false);
 wp_cache_delete('woocommerce_currency', 'options');
@@ -190,6 +215,7 @@ supcheckout_cert_store_option_raw(
     array(
         'enabled'              => 'yes',
         'api_key'              => 'certification-key',
+        'hmac_signature_key'   => 'certification-hmac-secret',
         'make_default_gateway' => 'no',
     )
 );

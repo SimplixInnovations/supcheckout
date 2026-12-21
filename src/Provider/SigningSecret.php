@@ -31,6 +31,9 @@ final class SigningSecret {
     /** The documented public sandbox Secret Key (HMAC). */
     public const PUBLIC_SANDBOX_SECRET = 'sk_test_01a0a4b450b4c4738b586d7f33134d44';
 
+    /** Key of the keyed hash that fingerprints a secret for cache keys (never reversible to it). */
+    private const FINGERPRINT_KEY = 'supcheckout-hmac-secret-fingerprint-v1';
+
     public const CONFIGURED = 'configured';
     public const PUBLIC_SANDBOX = 'public_sandbox';
     public const MISSING = 'missing';
@@ -40,7 +43,29 @@ final class SigningSecret {
      * @return bool True for a non-blank string.
      */
     public static function has_secret($secret) {
-        return is_string($secret) && trim($secret) !== '';
+        return self::normalize($secret) !== '';
+    }
+
+    /**
+     * The saved secret as it is used: a string, trimmed. Anything else reads as ''.
+     *
+     * @param mixed $secret Stored or submitted value.
+     * @return string
+     */
+    public static function normalize($secret) {
+        return is_string($secret) ? trim($secret) : '';
+    }
+
+    /**
+     * A non-reversible fingerprint of a resolved secret for cache keys, so that a changed
+     * secret invalidates cached provider answers. A keyed SHA-256, never the secret.
+     *
+     * @param mixed $secret Resolved secret, or null.
+     * @return string 64 hex characters, or 'none'.
+     */
+    public static function fingerprint($secret) {
+        $secret = self::normalize($secret);
+        return $secret === '' ? 'none' : hash_hmac('sha256', $secret, self::FINGERPRINT_KEY);
     }
 
     /**
@@ -52,7 +77,7 @@ final class SigningSecret {
     public static function resolve($configured_secret, $api_key, $sandbox) {
         $source = self::source($configured_secret, $api_key, $sandbox);
         if ($source === self::CONFIGURED) {
-            return (string) $configured_secret;
+            return self::normalize($configured_secret);
         }
         return $source === self::PUBLIC_SANDBOX ? self::PUBLIC_SANDBOX_SECRET : null;
     }

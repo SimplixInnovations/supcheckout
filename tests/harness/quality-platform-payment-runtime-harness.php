@@ -157,7 +157,7 @@ q17_assert(
 );
 
 q17_assert(
-    q17_blob($root . '/src/Subscription/Cron/Scheduler.php') === 'f3c9a68d17c46ee476fad5ee243257b8d4191f84',
+    q17_blob($root . '/src/Subscription/Cron/Scheduler.php') === '1fd3b6ba192ebef345ab05eb697063bdccf44ffc',
     'protected Scheduler blob remains exact'
 );
 q17_assert(

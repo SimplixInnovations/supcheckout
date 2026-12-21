@@ -37,6 +37,36 @@ final class PaymentMethodAvailabilityProbeTest extends TestCase {
         $this->assertNothingWritten();
     }
 
+    /**
+     * Round 1 L-3: a cached success proves the credential as it was signed. A changed
+     * Secret Key (HMAC) must be probed again, and the cache key carries only a keyed,
+     * non-reversible fingerprint of the secret.
+     */
+    public function test_a_changed_secret_does_not_reuse_the_cached_success(): void {
+        $calls = 0;
+        $before = new PaymentMethodAvailability(false, 'cached-key', $this->transport($calls, false), 'merchant-secret-one');
+        $this->seed_transient($before, $this->canonical(true), time() + 60);
+        self::assertSame($this->canonical(true), $before->probe());
+        self::assertSame(0, $calls);
+
+        $after = new PaymentMethodAvailability(false, 'cached-key', $this->transport($calls, false), 'merchant-secret-two');
+        self::assertSame('failure', $after->probe()['result']);
+        self::assertSame(1, $calls, 'the new secret is checked with UPayments');
+
+        $padded = new PaymentMethodAvailability(false, 'cached-key', $this->transport($calls, false), "  merchant-secret-one\n");
+        self::assertSame($this->transient($before), $this->transient($padded), 'surrounding whitespace is not a different secret');
+        $no_secret = new PaymentMethodAvailability(false, 'cached-key', $this->transport($calls, false));
+        self::assertNotSame($this->transient($before), $this->transient($no_secret));
+        foreach (array($before, $after) as $service) {
+            self::assertStringNotContainsString('merchant-secret', $this->transient($service));
+        }
+        self::assertSame(
+            $this->invoke($before, 'last_known_good_name'),
+            $this->invoke($no_secret, 'last_known_good_name'),
+            'the last-known-good method list stays scoped to mode and API key'
+        );
+    }
+
     public function test_probe_reports_a_fresh_failure_sentinel_as_failure_and_ignores_last_known_good(): void {
         $calls = 0;
         $service = new PaymentMethodAvailability(false, 'failed-key', $this->transport($calls, false));

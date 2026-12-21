@@ -189,7 +189,13 @@ $auto_deduct = sec_source('src/Subscription/Cron/Scheduler.php');
 sec_assert(strpos($status_verifier, 'RequestSigner::headers($url, \'GET\', \'\', $secret)') !== false, 'provider status requests are HMAC signed');
 sec_assert(strpos($gateway_transport, 'RequestSigner::headers($url, $method, $request_body, $secret)') !== false && strpos($gateway_transport, "\$request_args['body'] = \$request_body;") !== false, 'gateway provider requests are HMAC signed over exactly the body sent');
 sec_assert(strpos($auto_deduct, 'RequestSigner::headers($request_url, \'POST\', $params, $secret)') !== false && strpos($auto_deduct, '\'body\'        => $params,') !== false, 'auto-deduct requests are HMAC signed over exactly the body sent');
-sec_assert(substr_count($gateway_transport . $status_verifier . $auto_deduct, 'SigningDiagnostics::refused();') === 3, 'each provider egress refuses to send an unsignable request');
+sec_assert(strpos($gateway_transport, 'SigningDiagnostics::refused($outcome[\'signing_error\']);') !== false
+    && strpos($status_verifier, 'SigningDiagnostics::refused($refusal);') !== false
+    && strpos($auto_deduct, 'SigningDiagnostics::refused($request_args);') !== false
+    && substr_count($gateway_transport . $status_verifier . $auto_deduct, 'SigningDiagnostics::refused(') === 3, 'each provider egress refuses to send an unsignable request and logs its fixed reason code');
+// HMAC Round 1 (L-1, L-5): a refusal is the exact error code, and a callback track cannot change the signed path.
+sec_assert(strpos(sec_source('src/Provider/RequestSigner.php'), '$fields[$field] === self::INVALID_SIGNATURE') !== false && strpos(sec_source('src/Provider/RequestSigner.php'), 'strpos($body, self::INVALID_SIGNATURE)') === false, 'a signature refusal is the exact INVALID_SIGNATURE error code, never a substring of the body');
+sec_assert(strpos($status_verifier, "private const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';") !== false, 'an unauthenticated track ID cannot add path segments to the signed status request');
 sec_assert(strpos($migration_admin, "current_user_can(self::CAPABILITY)") !== false, 'migration admin retains capability authorization');
 sec_assert(strpos($migration_admin, "check_admin_referer(self::NONCE_ACTION, self::NONCE_FIELD)") !== false, 'migration admin retains action-and-field CSRF nonce verification');
 

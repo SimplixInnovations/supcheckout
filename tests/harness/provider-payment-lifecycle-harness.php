@@ -1047,11 +1047,20 @@ namespace {
     $rotate($order, 'merchant-order-598-b');
     \Simplixi\SUPCheckout\Payment\state()['remote_response'] = array('code' => 500, 'body' => '');
     $hostile_track = '<a/href=//evil.example>refund</a>';
+    $remote_calls_before = \Simplixi\SUPCheckout\Payment\state()['remote_get_calls'];
     PaymentLifecycle::route_callback($gateway, $order, $hostile_track, 'merchant-order-598', 'webhook');
     for ($attempt = 0; $attempt < 6; $attempt++) {
         \Simplixi\SUPCheckout\Payment\state()['scheduled'] = array();
         PaymentLifecycle::reconcile_secondary(598);
     }
+    // HMAC Round 1 (L-5): a track outside the provider's track ID characters is refused
+    // before the status URL is built, so it reaches neither UPayments nor a note.
+    same(\Simplixi\SUPCheckout\Payment\state()['remote_get_calls'], $remote_calls_before, 'R2b a hostile callback track never reaches UPayments');
+    same(count($order->notes), 0, 'R2b a hostile callback track adds no note');
+    // The exhaustion note still escapes any track it names (defense in depth).
+    private_call(PaymentLifecycle::class, 'notify_expired_secondary', array($order, array(
+        array('track' => $hostile_track, 'requested' => 'merchant-order-598', 'runs' => 4, 'kind' => 'unknown'),
+    )));
     same(count($order->notes), 1, 'R2b hostile-track exhaustion adds one note');
     ok(isset($order->notes[0]) && strpos($order->notes[0], '<a') === false, 'R2b exhaustion note never carries markup from a callback track');
     ok(isset($order->notes[0]) && strpos($order->notes[0], '&lt;a/href=//evil.example&gt;') !== false, 'R2b exhaustion note shows the track as escaped text');

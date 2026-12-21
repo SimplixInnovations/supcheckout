@@ -29,18 +29,54 @@ final class SigningDiagnostics {
     /** The provider accepts a signature for 60 seconds; warn well inside that. */
     public const CLOCK_SKEW_WARN_SECONDS = 30;
 
+    /** Fixed cause codes for order notes, logs and results; never a request value. */
+    public const REASON_SECRET_MISSING = 'secret_missing';
+    public const REASON_UNSIGNABLE_REQUEST = 'unsignable_request';
+    public const REASON_SIGNATURE_REJECTED = 'signature_rejected';
+
     private const LOG_SOURCE = 'supcheckout-signing';
 
     /** @var int|null Seconds the local clock is ahead (+) or behind (-) UPayments, from the last response. */
     private static $last_clock_skew = null;
 
     /**
-     * The request was not sent because it could not be signed.
+     * Hooks: the admin notice, and clearing a recorded refusal on any write of a gateway
+     * settings option (the settings screen, the WooCommerce REST API, WP-CLI or the
+     * takeover copy), since the merchant has then acted on it. A save that changes
+     * nothing writes nothing, so the diagnosis stays while it is still true.
      *
      * @return void
      */
-    public static function refused() {
-        self::log('error', self::missing_secret_message());
+    public static function register() {
+        add_action('admin_notices', array(self::class, 'render_notice'));
+        foreach (array_merge(array(Keys::SETTINGS_OPTION), Keys::settings_sources()) as $option) {
+            add_action('update_option_' . $option, array(self::class, 'clear_rejection'), 10, 0);
+            add_action('add_option_' . $option, array(self::class, 'clear_rejection'), 10, 0);
+        }
+    }
+
+    /**
+     * The request was not sent because it could not be signed.
+     *
+     * @param string $reason REASON_SECRET_MISSING or REASON_UNSIGNABLE_REQUEST.
+     * @return void
+     */
+    public static function refused($reason = self::REASON_SECRET_MISSING) {
+        if ($reason === self::REASON_SECRET_MISSING) {
+            self::log('error', self::reason_prefix(self::REASON_SECRET_MISSING) . self::missing_secret_message());
+            return;
+        }
+        self::log('error', self::reason_prefix(self::REASON_UNSIGNABLE_REQUEST) . self::unsignable_message());
+    }
+
+    /**
+     * Why a request got no signature: no secret resolved, or the URL has no signable path.
+     *
+     * @param string|null $secret The resolved secret, or null.
+     * @return string REASON_SECRET_MISSING or REASON_UNSIGNABLE_REQUEST.
+     */
+    public static function refusal_reason($secret) {
+        return $secret === null ? self::REASON_SECRET_MISSING : self::REASON_UNSIGNABLE_REQUEST;
     }
 
     /**
@@ -68,7 +104,7 @@ final class SigningDiagnostics {
         if (function_exists('update_option')) {
             update_option(self::REJECTED_OPTION, array('at' => $now, 'clock_skew' => $skew), false);
         }
-        self::log('error', self::rejected_message());
+        self::log('error', self::reason_prefix(self::REASON_SIGNATURE_REJECTED) . self::rejected_message());
         return true;
     }
 
@@ -175,8 +211,21 @@ final class SigningDiagnostics {
     }
 
     /** @return string Unescaped. */
+    public static function unsignable_message() {
+        return __('A UPayments request was not sent because its address is not a UPayments API address that can be signed. No order was marked paid or failed because of it.', 'supcheckout');
+    }
+
+    /** @return string Unescaped. */
     public static function rejected_message() {
         return __('Signature rejected: check the Secret Key (HMAC) in the gateway settings and the server clock (UPayments accepts a signature for 60 seconds). No order was marked paid or failed because of it. Saving the gateway settings dismisses this notice.', 'supcheckout');
+    }
+
+    /**
+     * @param string $reason A REASON_* constant.
+     * @return string
+     */
+    private static function reason_prefix($reason) {
+        return '[reason=' . $reason . '] ';
     }
 
     /**

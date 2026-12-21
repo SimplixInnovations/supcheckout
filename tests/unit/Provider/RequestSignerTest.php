@@ -226,6 +226,15 @@ final class RequestSignerTest extends TestCase {
             '401 with no body' => array(401, '', false),
             'not 401' => array(422, '{"message":"INVALID_SIGNATURE"}', false),
             'body not a string' => array(401, null, false),
+            // Round 1 L-1: the error code must equal INVALID_SIGNATURE exactly.
+            'code field "code"' => array(401, '{"status":false,"code":"INVALID_SIGNATURE"}', true),
+            'nested error code' => array(401, '{"status":false,"error":{"code":"INVALID_SIGNATURE"}}', true),
+            'bare code body' => array(401, ' INVALID_SIGNATURE ', true),
+            'mentioned in another field' => array(401, '{"status":false,"message":"Unauthenticated.","hint":"not INVALID_SIGNATURE"}', false),
+            'mentioned inside the message text' => array(401, '{"status":false,"message":"Unauthenticated: INVALID_SIGNATURE would mean the secret"}', false),
+            'echoed request text' => array(401, '{"status":false,"message":"Unauthenticated.","request":{"note":"INVALID_SIGNATURE"}}', false),
+            'not JSON, contains the code' => array(401, '<html>INVALID_SIGNATURE</html>', false),
+            'lower case code' => array(401, '{"message":"invalid_signature"}', false),
         );
     }
 

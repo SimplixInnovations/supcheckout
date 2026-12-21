@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Admin;
 
 use Simplixi\SUPCheckout\Provider\MultiMerchantContract;
+use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
 use Simplixi\SUPCheckout\Subscription\Presentation as SubscriptionPresentation;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -224,7 +225,8 @@ final class GatewaySettings {
      * Decide whether persisted gateway configuration is eligible to appear at checkout.
      *
      * This is a local configuration boundary only; provider-method availability is
-     * resolved separately and may still fail closed.
+     * resolved separately and may still fail closed. In live mode it also requires a
+     * Secret Key (HMAC), since an unsigned request is never sent.
      *
      * @param mixed  $settings Persisted WooCommerce gateway option.
      * @param mixed  $currency Current WooCommerce currency code.
@@ -242,6 +244,14 @@ final class GatewaySettings {
 
         $api_key = array_key_exists('api_key', $settings) ? $settings['api_key'] : '';
         if (!is_string($api_key) || trim($api_key) === '') {
+            return false;
+        }
+
+        // Live mode with no Secret Key (HMAC): every request would be refused before it
+        // is sent, so customers are never offered a method that cannot work. The admin
+        // notice names the missing secret. Test mode is left to the notice.
+        $test_mode = isset($settings['test_mode']) && $settings['test_mode'] === 'yes';
+        if (!$test_mode && SigningSecret::source_for_settings($settings) === SigningSecret::MISSING) {
             return false;
         }
 
@@ -339,6 +349,20 @@ final class GatewaySettings {
     }
 
     /**
+     * The Secret Key (HMAC) as it is stored: surrounding whitespace (a pasted newline)
+     * is never part of a dashboard secret. Other settings are returned unchanged.
+     *
+     * @param array<string, mixed> $settings Settings about to be stored.
+     * @return array<string, mixed>
+     */
+    public static function trim_signing_secret(array $settings) {
+        if (isset($settings[SigningSecret::SETTING]) && is_string($settings[SigningSecret::SETTING])) {
+            $settings[SigningSecret::SETTING] = SigningSecret::normalize($settings[SigningSecret::SETTING]);
+        }
+        return $settings;
+    }
+
+    /**
      * `woocommerce_rest_prepare_payment_gateway`: the WooCommerce REST read of this gateway
      * never returns the stored key or the Secret Key (HMAC) (A2-01).
      *
@@ -378,6 +402,7 @@ final class GatewaySettings {
         if (!is_array($settings) || !is_object($gateway) || !method_exists($gateway, 'get_option_key')) {
             return $settings;
         }
+        $settings = self::trim_signing_secret($settings);
         $stored = null;
         foreach (self::WRITE_ONLY_FIELDS as $setting) {
             if (self::has_api_key(isset($settings[$setting]) ? $settings[$setting] : null)) {
