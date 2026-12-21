@@ -58,6 +58,8 @@ jobs:
             wordpress: '7.2'
             woocommerce: '11.4.1'
             php: '8.2'
+          # The cell keeps its check name (check names may be required checks); since
+          # WordPress 7.2 it runs WordPress 7.0, two lines back, with WooCommerce 11.3.
           - cell: previous
             wordpress: '7.0.9'
             woocommerce: '11.3.2'
@@ -74,8 +76,9 @@ jobs:
             wordpress: '6.9.12'
             woocommerce: '10.8.2'
             php: '8.3'
-          # The cell keeps its check name; since WordPress 7.2 it runs the previous
-          # WordPress line (7.1) with the newest WooCommerce line.
+          # The cell keeps its check name (check names may be required checks); since
+          # WordPress 7.2 it runs the previous WordPress line (7.1) with the newest
+          # WooCommerce line (11.4), not an old WooCommerce.
           - cell: cross-new-wp-old-wc
             wordpress: '7.1.5'
             woocommerce: '11.4.1'
