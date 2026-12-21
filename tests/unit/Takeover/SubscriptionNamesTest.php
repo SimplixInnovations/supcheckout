@@ -34,19 +34,30 @@ final class SubscriptionNamesTest extends TestCase {
         self::assertTrue(TakeoverState::record_classification(true));
     }
 
-    public function test_the_subscription_note_is_a_copied_product_meta_identity(): void {
-        self::assertSame('_supcheckout_subscription_note', Keys::product_meta()['_custom_field_id']);
-        self::assertSame('_custom_field_id', Keys::legacy_for('_supcheckout_subscription_note'));
-        self::assertArrayNotHasKey('_custom_field_id', Keys::unchanged_persisted());
+    public function test_the_generic_subscription_note_is_never_a_copied_identity(): void {
+        // Review H1: `_custom_field_id` is generic (other plugins use it), so the takeover
+        // never copies or removes it; like the type term it keeps its name on legacy stores.
+        self::assertArrayNotHasKey('_custom_field_id', Keys::product_meta());
+        self::assertNull(Keys::legacy_for('_supcheckout_subscription_note'));
+        self::assertArrayHasKey('_custom_field_id', Keys::unchanged_persisted());
+        self::assertStringContainsString('_supcheckout_subscription_note', Keys::unchanged_persisted()['_custom_field_id']);
     }
 
-    public function test_the_note_is_written_under_the_window_model(): void {
-        self::assertSame(array('_custom_field_id'), Keys::write_keys('_custom_field_id'));
-        self::state('cut_over');
-        self::assertSame(array('_custom_field_id', '_supcheckout_subscription_note'), Keys::write_keys('_custom_field_id'));
+    public function test_only_a_fresh_install_writes_the_new_note_key(): void {
+        foreach (array(null, 'idle', 'copying', 'cut_over', 'rolled_back', 'finalized') as $status) {
+            \supcheckout_test_reset_wp_options();
+            TakeoverState::flush_cache();
+            if ($status !== null) {
+                self::state($status);
+            }
+            self::assertSame('_custom_field_id', Keys::subscription_note_key(), (string) $status);
+            self::assertSame(array('_custom_field_id', '_supcheckout_subscription_note'), Keys::subscription_note_keys(), (string) $status);
+        }
         \supcheckout_test_reset_wp_options();
+        TakeoverState::flush_cache();
         self::fresh();
-        self::assertSame(array('_supcheckout_subscription_note'), Keys::write_keys('_custom_field_id'));
+        self::assertSame('_supcheckout_subscription_note', Keys::subscription_note_key());
+        self::assertSame(array('_supcheckout_subscription_note', '_custom_field_id'), Keys::subscription_note_keys());
     }
 
     public function test_the_legacy_product_type_term_keeps_its_name_and_says_why(): void {

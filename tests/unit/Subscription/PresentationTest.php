@@ -113,6 +113,44 @@ final class PresentationTest extends TestCase {
         self::assertStringNotContainsString('upay_action', $output);
     }
 
+    public function test_the_other_note_name_is_read_only_on_subscription_products(): void {
+        // Review H1: a fresh store writes _supcheckout_subscription_note; the generic legacy
+        // name is read as a fallback only when the product is a subscription product.
+        \supcheckout_test_reset_wp_options();
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        self::assertTrue(\Simplixi\SUPCheckout\Takeover\TakeoverState::record_classification(true));
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][12]['_custom_field_id'] = 'other-plugin';
+        $product = new \WC_Product();
+        $GLOBALS['supcheckout_test_subscription_presentation']['product'] = $product;
+
+        $product->type = 'simple';
+        self::assertSame(array(), Presentation::display_custom_data_in_cart(array(), array('product_id' => 12)));
+        $item = new \SUPCheckout_Test_Presentation_Item();
+        Presentation::save_custom_data_to_order_items($item, 'k', array('product_id' => 12), null);
+        self::assertSame(array(), $item->writes);
+
+        $product->type = 'custom_type';
+        self::assertSame(array(array('key' => 'Special Feature', 'value' => 'other-plugin', 'display' => '')), Presentation::display_custom_data_in_cart(array(), array('product_id' => 12)));
+        Presentation::save_custom_data_to_order_items($item, 'k', array('product_id' => 12), null);
+        self::assertSame(array(array('Special Feature', 'other-plugin')), $item->writes);
+
+        // The store's own name wins over the other one.
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][12]['_supcheckout_subscription_note'] = 'Gold';
+        self::assertSame('Gold', Presentation::display_custom_data_in_cart(array(), array('product_id' => 12))[0]['value']);
+    }
+
+    public function test_a_legacy_store_never_writes_the_new_note_name_after_its_switch(): void {
+        $GLOBALS['supcheckout_test_options']['supcheckout_takeover_state_v1'] = (string) json_encode(array('status' => 'finalized', 'cut_over_at' => 1700000000, 'cursor' => 0, 'totals' => array()));
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        $_POST = array('woocommerce_meta_nonce' => 'valid', 'post_ID' => '12', '_custom_field_id' => 'Gold');
+        Presentation::save_custom_field_data(12);
+        self::assertSame(array(array(12, '_custom_field_id', 'Gold')), $GLOBALS['supcheckout_test_subscription_presentation']['meta_writes']);
+        ob_start();
+        Presentation::add_custom_data_panel();
+        ob_end_clean();
+        self::assertSame('_custom_field_id', $GLOBALS['supcheckout_test_subscription_presentation']['field_args'][0]['id']);
+    }
+
     public function test_a_legacy_store_keeps_reading_the_legacy_note_after_its_switch(): void {
         $GLOBALS['supcheckout_test_options']['supcheckout_takeover_state_v1'] = (string) json_encode(array('status' => 'finalized', 'cut_over_at' => 1700000000, 'cursor' => 0, 'totals' => array()));
         \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();

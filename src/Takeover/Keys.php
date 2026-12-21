@@ -34,6 +34,10 @@ final class Keys {
     public const SUBSCRIPTION_PRODUCT_TYPE_LEGACY = 'custom_type';
     public const SUBSCRIPTION_PRODUCT_TYPE = 'supcheckout_subscription';
 
+    /** The subscription product's note (product meta); only a fresh install writes the new key. */
+    public const SUBSCRIPTION_NOTE_META_LEGACY = '_custom_field_id';
+    public const SUBSCRIPTION_NOTE_META = '_supcheckout_subscription_note';
+
     /** The My Account subscription-action POST field; follows the switch, both accepted. */
     public const SUBSCRIPTION_ACTION_FIELD_LEGACY = 'upay_action';
     public const SUBSCRIPTION_ACTION_FIELD = 'supcheckout_subscription_action';
@@ -133,10 +137,7 @@ final class Keys {
 
     /** @return array<string,string> Product meta, legacy → new. */
     public static function product_meta() {
-        return array(
-            '_upay_disable_subscription' => '_supcheckout_disable_subscription',
-            '_custom_field_id' => '_supcheckout_subscription_note',
-        );
+        return array('_upay_disable_subscription' => '_supcheckout_disable_subscription');
     }
 
     /** @return array<string,string> Options, legacy → new. */
@@ -293,6 +294,7 @@ final class Keys {
      */
     public static function unchanged_persisted() {
         return array(
+            '_custom_field_id' => 'generic product meta name other plugins also use, so the takeover never copies or removes it (review H1); stores with legacy data keep writing it, only a fresh install writes _supcheckout_subscription_note (Keys::subscription_note_key()), and readers fall back to the other name only on subscription products',
             'custom_type' => 'product_type taxonomy term of the subscription product (Subscription\LegacyProductType); shared with official 3.1.1, renaming would retype products, so stores with legacy data keep it and only a fresh install writes supcheckout_subscription (Keys::subscription_product_type())',
             'Special Feature' => 'order-item meta label key, stored translated; the text domain moved upayments -> supcheckout, so historical items keep whatever key string was stored',
             'chosen_payment_method' => 'WooCommerce core session key; its stored value may be upayments for up to 48 h after cutover and must still select our gateway (Keys::is_our_gateway())',
@@ -512,21 +514,6 @@ final class Keys {
         return self::read(function ($key) use ($post_id) {
             return get_post_meta($post_id, $key, true);
         }, $legacy, false, $exists);
-    }
-
-    /**
-     * Copied product meta write (Keys::product_meta()) under the window model: every name
-     * Keys::write_keys() returns for the current state.
-     *
-     * @param int    $post_id Post / product ID.
-     * @param string $legacy  Legacy post meta key.
-     * @param mixed  $value   Value.
-     * @return void
-     */
-    public static function update_post_meta($post_id, $legacy, $value) {
-        foreach (self::write_keys($legacy) as $name) {
-            update_post_meta($post_id, $name, $value);
-        }
     }
 
     /**
@@ -935,6 +922,22 @@ final class Keys {
      */
     public static function is_subscription_product_type($type) {
         return is_string($type) && in_array($type, self::subscription_product_types(), true);
+    }
+
+    /**
+     * The subscription note's product meta key this store writes: the new name only on a
+     * fresh install. `_custom_field_id` is generic, so it is never copied (review H1).
+     *
+     * @return string
+     */
+    public static function subscription_note_key() {
+        return TakeoverState::is_fresh_install() ? self::SUBSCRIPTION_NOTE_META : self::SUBSCRIPTION_NOTE_META_LEGACY;
+    }
+
+    /** @return list<string> Both note keys, the one this store writes first. */
+    public static function subscription_note_keys() {
+        $current = self::subscription_note_key();
+        return array($current, $current === self::SUBSCRIPTION_NOTE_META ? self::SUBSCRIPTION_NOTE_META_LEGACY : self::SUBSCRIPTION_NOTE_META);
     }
 
     /** @return string The subscription-action POST field forms render right now. */

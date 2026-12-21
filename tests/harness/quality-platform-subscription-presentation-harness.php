@@ -53,10 +53,10 @@ foreach (array(
     "if (\$product_type === Keys::SUBSCRIPTION_PRODUCT_TYPE_LEGACY) {\n            return LegacyProductType::class;",
     "'target' => 'custom_product_data_panel'",
     "'class' => array('show_if_' . Keys::subscription_product_type())",
-    "'id' => Keys::write_key('_custom_field_id')",
+    "'id' => Keys::subscription_note_key()",
     "wp_verify_nonce(\$nonce, 'woocommerce_save_data')",
     "current_user_can('edit_post', \$post_id)",
-    "Keys::update_post_meta(\$post_id, '_custom_field_id', \$custom_field_value)",
+    "update_post_meta(\$post_id, Keys::subscription_note_key(), \$custom_field_value)",
 ) as $contract) {
     q15_assert(q15_contains($source, $contract), "product/admin contract remains exact: {$contract}");
 }

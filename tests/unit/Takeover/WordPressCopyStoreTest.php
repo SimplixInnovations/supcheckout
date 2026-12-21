@@ -99,7 +99,7 @@ final class WordPressCopyStoreTest extends TestCase {
 
         $statement = $this->db->prepared[0];
         self::assertStringEndsWith('ORDER BY m.post_id ASC LIMIT %d', $statement['query']);
-        self::assertSame(array('wp_postmeta', 'wp_posts', 0, '_upay_disable_subscription', '_custom_field_id', 'product', 'product_variation', 50), $statement['args']);
+        self::assertSame(array('wp_postmeta', 'wp_posts', 0, '_upay_disable_subscription', 'product', 'product_variation', 50), $statement['args']);
     }
 
     public function test_the_table_copy_is_insert_ignore_by_key_range_with_identifiers_as_placeholders(): void {
@@ -204,7 +204,7 @@ final class WordPressCopyStoreTest extends TestCase {
             self::assertContains('supcheckout_migration_v1', $this->db->prepared[$index]['args']);
             self::assertNotContains('\\_upay\\_customer\\_token\\_v2\\_b%', $this->db->prepared[$index]['args']);
         }
-        self::assertSame(array('wp_postmeta', 'wp_posts', 0, '_supcheckout_disable_subscription', '_supcheckout_subscription_note', Keys::TAKEOVER_COPY_MARKER, 'product', 'product_variation', 50), $this->db->prepared[3]['args']);
+        self::assertSame(array('wp_postmeta', 'wp_posts', 0, '_supcheckout_disable_subscription', Keys::TAKEOVER_COPY_MARKER, 'product', 'product_variation', 50), $this->db->prepared[3]['args']);
         $claims = end($this->db->prepared);
         self::assertSame(array('wp_supcheckout_billing_attempts', 'claimed', 'dispatching', '2026-10-17 00:00:00'), $claims['args'], 'the drain reads the table claims are pinned to');
         foreach ($this->db->prepared as $statement) {

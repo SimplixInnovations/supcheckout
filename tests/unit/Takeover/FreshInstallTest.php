@@ -274,8 +274,12 @@ final class FreshInstallTest extends TestCase {
         $postmeta = $db->executed_matching('AS legacy_postmeta');
         self::assertCount(1, $postmeta);
         $args = $postmeta[0]['args'];
-        foreach (array('\\_upay\\_%', 'UPayments\\_%', '\\_simplixpay\\_upayments\\_%', 'simplixpay\\_upayments\\_%', '_upay_disable_subscription', '_custom_field_id', '_simplixpay_upayments_status_track_v1') as $expected) {
+        foreach (array('\\_upay\\_%', 'UPayments\\_%', '\\_simplixpay\\_upayments\\_%', 'simplixpay\\_upayments\\_%', '_upay_disable_subscription', '_simplixpay_upayments_status_track_v1') as $expected) {
             self::assertContains($expected, $args);
+        }
+        // Review L4: the generic `_custom_field_id` is no legacy signal (the custom_type term is).
+        foreach (array('AS legacy_postmeta', 'AS legacy_usermeta') as $alias) {
+            self::assertNotContains('_custom_field_id', $db->executed_matching($alias)[0]['args'], $alias);
         }
         $options = $db->executed_matching('AS legacy_options');
         foreach (array('woocommerce_upayments_settings', 'woocommerce_your_gateway_id_settings', 'upayments_token_identity_secret_v2', 'upay_billing_cycle_schema_version', 'your_gateway_version') as $expected) {

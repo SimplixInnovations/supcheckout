@@ -89,13 +89,13 @@ final class Presentation {
             <div class="options_group">
                 <?php
                 woocommerce_wp_text_input(array(
-                    'id' => Keys::write_key('_custom_field_id'),
+                    'id' => Keys::subscription_note_key(),
                     'label' => __('Custom Field', 'supcheckout'),
                     'placeholder' => __('Enter value here', 'supcheckout'),
                     'desc_tip' => 'true',
                     'description' => __('This is a description of the field.', 'supcheckout'),
-                    // WordPress.org readiness B3: the note is a copied identity, read through Keys.
-                    'value' => $post_id > 0 ? Keys::read_post_meta($post_id, '_custom_field_id') : '',
+                    // WordPress.org readiness B3: the note's key depends on the store (Keys).
+                    'value' => $post_id > 0 ? self::note($post_id) : '',
                 ));
                 ?>
             </div>
@@ -129,21 +129,18 @@ final class Presentation {
         }
         $custom_field_value = self::posted_note();
         if ($custom_field_value !== '') {
-            Keys::update_post_meta($post_id, '_custom_field_id', $custom_field_value);
+            update_post_meta($post_id, Keys::subscription_note_key(), $custom_field_value);
         }
     }
 
     /**
      * The subscription note from the product form, under the field name the form renders
-     * now (Keys::write_key()) or the other name of the pair, in that order.
+     * (Keys::subscription_note_key()) or the other name of the pair, in that order.
      *
      * @return string
      */
     private static function posted_note() {
-        list($new_name, $legacy_name) = Keys::meta_names('_custom_field_id');
-        $current = Keys::write_key('_custom_field_id');
-        $names = $current === $new_name ? array($new_name, $legacy_name) : array($legacy_name, $new_name);
-        foreach ($names as $name) {
+        foreach (Keys::subscription_note_keys() as $name) {
             // phpcs:ignore WordPress.Security.NonceVerification.Missing -- save_custom_field_data() verified woocommerce_meta_nonce.
             if (isset($_POST[$name]) && is_string($_POST[$name])) {
                 // phpcs:ignore WordPress.Security.NonceVerification.Missing -- see above.
@@ -153,13 +150,36 @@ final class Presentation {
         return '';
     }
 
+    /**
+     * The subscription note of a product: the key this store writes, else (review H1) the
+     * other key of the pair, read only when the product is a subscription product, because
+     * `_custom_field_id` is a generic name other plugins use.
+     *
+     * @param int  $product_id      Product ID.
+     * @param bool $is_subscription Whether the caller already checked the product type.
+     * @return mixed
+     */
+    private static function note($product_id, $is_subscription = false) {
+        list($own, $other) = Keys::subscription_note_keys();
+        $value = get_post_meta($product_id, $own, true);
+        if (!empty($value)) {
+            return $value;
+        }
+        if (!$is_subscription) {
+            $product = function_exists('wc_get_product') ? wc_get_product($product_id) : null;
+            $is_subscription = is_object($product) && method_exists($product, 'get_type')
+                && Keys::is_subscription_product_type($product->get_type());
+        }
+        return $is_subscription ? get_post_meta($product_id, $other, true) : $value;
+    }
+
     /** @return void */
     public static function display_custom_field_on_frontend() {
         global $product;
         if (!$product instanceof \WC_Product || !Keys::is_subscription_product_type($product->get_type())) {
             return;
         }
-        $custom_data = Keys::read_post_meta($product->get_id(), '_custom_field_id');
+        $custom_data = self::note($product->get_id(), true);
         if (!empty($custom_data)) {
             echo '<div class="custom-product-info">';
             echo '<strong style="background: #ffcc00; padding: 5px 10px; border-radius: 3px;">' . esc_html($custom_data) . '</strong>';
@@ -178,7 +198,7 @@ final class Presentation {
         if ($product_id <= 0) {
             return $item_data;
         }
-        $custom_value = Keys::read_post_meta($product_id, '_custom_field_id');
+        $custom_value = self::note($product_id);
         if (!empty($custom_value)) {
             $item_data[] = array(
                 'key' => __('Special Feature', 'supcheckout'),
@@ -202,7 +222,7 @@ final class Presentation {
         if ($product_id <= 0) {
             return;
         }
-        $custom_value = Keys::read_post_meta($product_id, '_custom_field_id');
+        $custom_value = self::note($product_id);
         if (!empty($custom_value)) {
             $item->add_meta_data(__('Special Feature', 'supcheckout'), $custom_value);
         }

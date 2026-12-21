@@ -158,6 +158,28 @@ final class FinalizeTest extends TestCase {
         self::assertFalse(Quiesce::is_active(self::T0), 'no lease was taken');
     }
 
+    public function test_the_generic_subscription_note_meta_is_never_copied_removed_or_reported(): void {
+        // WordPress.org readiness B3 (review H1): `_custom_field_id` is a generic name other
+        // plugins use, so the takeover never copies or removes it, on any product.
+        $this->store->products[41] = new FakeCrudObject(41, '', array('_custom_field_id' => array('third-party')));
+        $this->seed_cut_over();
+        $this->store->products[40]->update_meta_data('_custom_field_id', 'Gold');
+        $this->store->products[40]->save();
+        self::age(31);
+
+        $result = $this->finalize()->run(false);
+
+        self::assertNull($result['error'], (string) json_encode($result));
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertSame(array('Gold'), $this->store->products[40]->persisted_values('_custom_field_id'));
+        self::assertSame(array(), $this->store->products[40]->persisted_values('_supcheckout_subscription_note'));
+        self::assertSame(array('third-party'), $this->store->products[41]->persisted_values('_custom_field_id'));
+        self::assertSame(array(), $this->store->products[41]->persisted_values('_supcheckout_subscription_note'));
+        foreach (array_keys(self::kept($result)) as $kept) {
+            self::assertStringNotContainsString('_custom_field_id', $kept);
+        }
+    }
+
     public function test_after_30_days_verified_equal_legacy_names_are_removed_and_unequal_ones_kept_and_reported(): void {
         $order = $this->seed_cut_over();
         // The official plugin (active again for a while) wrote a newer legacy value on order 9.
