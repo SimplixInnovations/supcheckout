@@ -280,8 +280,12 @@ tranches:
     hmac_request_signing_branch: feat/hmac-request-signing
     hmac_request_signing_secret_setting: hmac_signature_key
     hmac_request_signing_fail_closed_without_secret: true
-    current_package_files: 236
-    current_package_sha256: 5c77291b8aec51588e5133e393edcb7d561a24cae4d423a3894a50a73cdce115
+    hmac_request_signing_merged_main: 2405364
+    hmac_package_files: 236
+    hmac_package_sha256: 5c77291b8aec51588e5133e393edcb7d561a24cae4d423a3894a50a73cdce115
+    wporg_readiness_branch: feat/wporg-readiness
+    current_package_files: 149
+    current_package_sha256: 0d4e2b32a06c3a50cde7c5feac5b3b17891311a2bd28b27d2380738cfd77d416
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

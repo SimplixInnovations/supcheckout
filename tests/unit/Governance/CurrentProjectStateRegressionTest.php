@@ -42,9 +42,13 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: UPayments request signing (HMAC) on top of the 2026-12 maintenance, built twice, byte-identical. */
-    private const CURRENT_PACKAGE_FILES = 236;
-    private const CURRENT_PACKAGE_SHA256 = '5c77291b8aec51588e5133e393edcb7d561a24cae4d423a3894a50a73cdce115';
+    /** The current development package: WordPress.org readiness on top of UPayments request signing (HMAC), built twice, byte-identical. */
+    private const CURRENT_PACKAGE_FILES = 149;
+    private const CURRENT_PACKAGE_SHA256 = '0d4e2b32a06c3a50cde7c5feac5b3b17891311a2bd28b27d2380738cfd77d416';
+    /** The UPayments request signing (HMAC) package (#248, merged to main as 2405364); history once the WordPress.org readiness tranche changed distributable bytes. */
+    private const HMAC_PACKAGE_FILES = 236;
+    private const HMAC_PACKAGE_SHA256 = '5c77291b8aec51588e5133e393edcb7d561a24cae4d423a3894a50a73cdce115';
+    private const HMAC_MERGED_MAIN = '2405364';
     /** The first request signing package, superseded inside the same PR by the observed invalid-signature fix. */
     private const SUPERSEDED_HMAC_FIRST_PACKAGE_SHA256 = '35c8f58f060437aae7cefdfb13c5bea58cbfeb63b92225403a6691d0c2c19ffe';
     /** The 2026-12 maintenance package (#238, merged b02b585: dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 / 7.2 and WooCommerce 11.4, `Tested up to` in readme.txt only, the takeover official-name fix), superseded by the UPayments request signing. */
@@ -59,7 +63,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last change of the current package that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the UPayments request signing change (every UPayments API request signed with HMAC-SHA256; the new write-only Secret Key (HMAC) setting `hmac_signature_key`; no request without a secret), with its review follow-ups (the last: a `401` whose whole error value is `Invalid signature`, the text the sandbox returns, is recognised as a signature refusal like the documented `INVALID_SIGNATURE`)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the WordPress.org readiness tranche (takeover directory compliance, own names on fresh installs, directory compliance: the `UPayments.php` shim removed, the unwired admin bundle left out of the package, the privacy exporter/eraser, sanitized request input)';
+    /** The last change of the HMAC package that changed distributable bytes. */
+    private const HMAC_PACKAGE_LAST_BYTE_CHANGE = 'the UPayments request signing change (every UPayments API request signed with HMAC-SHA256; the new write-only Secret Key (HMAC) setting `hmac_signature_key`; no request without a secret), with its review follow-ups (the last: a `401` whose whole error value is `Invalid signature`, the text the sandbox returns, is recognised as a signature refusal like the documented `INVALID_SIGNATURE`)';
     /** The last commit of the 2026-12 maintenance that changed distributable bytes. */
     private const MAINTENANCE_PACKAGE_LAST_BYTE_CHANGE = 'the takeover official-name fix of the 2026-12 maintenance PR (the official 3.1.2 update-checker names and the official customer-token user meta), with its review follow-up (exact update-checker names, the customer-token report only with other official evidence)';
     /** The batches 5 and 6 package before the WordPress point-release certification moved the admin-schemes provenance. */
@@ -1109,10 +1115,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** UPayments request signing (HMAC): **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** WordPress.org readiness: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString(
+            'Historical UPayments request signing (HMAC) package (#248, superseded by the WordPress.org readiness package; merged to `main` as `' . self::HMAC_MERGED_MAIN . '`): **' . self::HMAC_PACKAGE_FILES . ' files**, SHA-256 `' . self::HMAC_PACKAGE_SHA256 . '`',
             $release
         );
         self::assertStringContainsString('**Last change that changes distributable bytes:** ' . self::CURRENT_PACKAGE_LAST_BYTE_CHANGE, $release);
+        self::assertStringContainsString('**Last change of the HMAC package that changed distributable bytes:** ' . self::HMAC_PACKAGE_LAST_BYTE_CHANGE, $release);
         self::assertStringContainsString('at the `feat/hmac-request-signing` head (on top of `main` `' . self::MAINTENANCE_2026_12_MERGED_MAIN . '`, the #238 merge)', $release);
         self::assertStringContainsString('- **Files added since the 2026-12 maintenance (3):** `src/Provider/RequestSigner.php`, `src/Provider/SigningSecret.php`, `src/Provider/SigningDiagnostics.php`.', $release);
         // The 2026-12 maintenance package is history in the record, never the current line.
@@ -1162,6 +1173,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    hmac_package_files: ' . self::HMAC_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    hmac_package_sha256: ' . self::HMAC_PACKAGE_SHA256, $contract);
+        self::assertStringContainsString('    hmac_request_signing_merged_main: ' . self::HMAC_MERGED_MAIN, $contract);
         self::assertStringContainsString('    maintenance_2026_12_merged_main: ' . self::MAINTENANCE_2026_12_MERGED_MAIN, $contract);
         self::assertStringContainsString('    hmac_request_signing_branch: feat/hmac-request-signing', $contract);
         self::assertStringContainsString('    hmac_request_signing_secret_setting: hmac_signature_key', $contract);
