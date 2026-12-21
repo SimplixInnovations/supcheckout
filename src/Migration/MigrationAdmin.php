@@ -42,8 +42,16 @@ final class MigrationAdmin {
         if ($request_method === 'POST') {
             check_admin_referer(self::NONCE_ACTION, self::NONCE_FIELD);
             // S5: sanitized first; parseForm()'s strict parsers and allowlist still reject
-            // anything that is not canonical after sanitization.
+            // anything that is not canonical after sanitization. User IDs are rejected, never
+            // normalized (F5): input that sanitization would change (tags, %xx octets) could
+            // otherwise become a different valid user ID.
             $form['user_ids'] = isset($_POST['user_ids']) && is_string($_POST['user_ids']) ? sanitize_textarea_field(wp_unslash($_POST['user_ids'])) : '';
+            // Sanitized between two sentinels, so only a real change (not the trim) shows. The raw
+            // value is then only compared; a slashed quote or backslash differs too, and neither
+            // can appear in a valid user ID list.
+            $user_ids_guarded = isset($_POST['user_ids']) && is_string($_POST['user_ids']) ? sanitize_textarea_field('x' . wp_unslash($_POST['user_ids']) . 'x') : 'xx';
+            $user_ids_changed_by_sanitizing = isset($_POST['user_ids']) && is_string($_POST['user_ids'])
+                && $_POST['user_ids'] !== substr($user_ids_guarded, 1, -1);
             $form['offset'] = isset($_POST['offset']) && is_string($_POST['offset']) ? sanitize_text_field(wp_unslash($_POST['offset'])) : '0';
             $form['limit'] = isset($_POST['limit']) && is_string($_POST['limit']) ? sanitize_text_field(wp_unslash($_POST['limit'])) : (string) MigrationBatch::DEFAULT_LIMIT;
             $form['migration_action'] = 'preflight';
@@ -60,7 +68,7 @@ final class MigrationAdmin {
             }
             $form['resume'] = isset($_POST['resume']) && $_POST['resume'] === 'yes' ? 'yes' : 'no';
 
-            $request = self::parseForm($form);
+            $request = $user_ids_changed_by_sanitizing ? array('ok' => false, 'reason' => 'user_id_invalid') : self::parseForm($form);
             if (!$request['ok']) {
                 $error = $request['reason'];
             } elseif ($form['migration_action'] === 'execute'

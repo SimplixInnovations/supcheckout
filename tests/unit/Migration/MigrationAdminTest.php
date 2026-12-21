@@ -132,6 +132,65 @@ final class MigrationAdminTest extends TestCase {
         self::assertStringContainsString('1alert(1) &quot;x&quot;&amp;', $output);
     }
 
+    /**
+     * F5: sanitization must never turn malformed input into a different valid user ID.
+     *
+     * @return array<string, array{string}>
+     */
+    public static function user_ids_that_sanitize_into_other_ids(): array {
+        return array(
+            'tags around a digit' => array('1<b>2</b>'),
+            'percent octet' => array('1%412'),
+            'tag only' => array('<i>7</i>'),
+        );
+    }
+
+    #[DataProvider('user_ids_that_sanitize_into_other_ids')]
+    public function test_user_ids_that_sanitization_would_change_are_rejected_not_normalized(string $user_ids): void {
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = array(
+            'user_ids' => $user_ids,
+            'offset' => '0',
+            'limit' => '20',
+            'migration_action' => 'preflight',
+        );
+        $GLOBALS['supcheckout_test_get_option_filter'] = static function () {
+            throw new RuntimeException('settings_must_not_be_read');
+        };
+
+        ob_start();
+        MigrationAdmin::render();
+        $output = ob_get_clean();
+
+        self::assertStringContainsString('Migration request rejected: user_id_invalid', $output);
+        self::assertStringNotContainsString('settings_must_not_be_read', $output);
+        self::assertStringNotContainsString('<h2>Result</h2>', $output);
+    }
+
+    public function test_whitespace_around_valid_user_ids_is_still_accepted(): void {
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = array(
+            'user_ids' => "\n 7, 8\n",
+            'offset' => '0',
+            'limit' => '20',
+            'migration_action' => 'preflight',
+        );
+        $GLOBALS['supcheckout_test_get_option_filter'] = static function () {
+            throw new RuntimeException('settings_reached');
+        };
+
+        ob_start();
+        try {
+            MigrationAdmin::render();
+            self::fail('A valid padded list must reach settings resolution.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('settings_reached', $exception->getMessage());
+        } finally {
+            $output = (string) ob_get_clean();
+        }
+        self::assertStringNotContainsString('user_id_invalid', $output);
+    }
+
     public function test_invalid_nonce_terminates_before_form_or_settings_processing(): void {
         $GLOBALS['supcheckout_test_migration_admin']['nonce_valid'] = false;
         $_SERVER['REQUEST_METHOD'] = 'POST';
