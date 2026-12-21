@@ -112,6 +112,15 @@ final class OnboardingTest extends TestCase {
         self::assertSame(array(Outcome::STATE, 'state', 'state "finalized" does not allow run'), array($outcome->code(), $outcome->reason(), $outcome->message()));
     }
 
+    public function test_plan_run_on_a_fresh_install_has_nothing_to_switch(): void {
+        // WordPress.org readiness B3: a store that started on SUPCheckout (FreshInstall).
+        self::assertTrue(TakeoverState::record_classification(true));
+        $outcome = $this->onboarding()->plan_run();
+        self::assertSame(Outcome::OK, $outcome->code());
+        self::assertSame('this store started on SUPCheckout; there is nothing to switch', $outcome->message());
+        self::assertSame(array('next' => 'done', 'status' => 'finalized'), $outcome->data());
+    }
+
     public function test_plan_run_on_cut_over_with_official_active_is_official_still_active(): void {
         $this->seed_state('cut_over');
         $this->system->official = 'upayments/UPayments.php';

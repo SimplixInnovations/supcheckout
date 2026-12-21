@@ -164,6 +164,13 @@ final class Finalize {
      */
     public function run($force_after_review) {
         TakeoverState::refresh();
+        if (TakeoverState::is_fresh_install()) {
+            // FreshInstall: the store never held a legacy identity, so there is nothing to
+            // finalize, sweep or report. Nothing is written.
+            $this->step('nothing_to_do');
+            $this->report['nothing_to_do'] = 'fresh_install';
+            return $this->result(null);
+        }
         $state = TakeoverState::get();
         if ($state['status'] === TakeoverState::FINALIZED) {
             return $this->sweep($state);
@@ -204,10 +211,24 @@ final class Finalize {
      * Dry run: what run() would refuse, remove and keep. Read-only: no lease, lock, journal
      * entry, state patch or delete.
      *
-     * @return array{ok:bool, would_refuse:list<string>, status:string, due_at:int, days_left:int, removed:array<string,int>, kept:list<array<string,mixed>>, reported:array<string,mixed>, table:string}
+     * @return array{ok:bool, would_refuse:list<string>, status:string, due_at:int, days_left:int, removed:array<string,int>, kept:list<array<string,mixed>>, reported:array<string,mixed>, table:string, nothing_to_do?:bool}
      */
     public function plan() {
         $state = TakeoverState::get();
+        if (TakeoverState::is_fresh_install()) {
+            return array(
+                'ok' => true,
+                'would_refuse' => array(),
+                'status' => (string) $state['status'],
+                'due_at' => 0,
+                'days_left' => 0,
+                'removed' => $this->removed,
+                'kept' => array(),
+                'reported' => array(),
+                'table' => 'absent',
+                'nothing_to_do' => true,
+            );
+        }
         $refuse = array();
         if ($state['status'] !== TakeoverState::CUT_OVER && $state['status'] !== TakeoverState::FINALIZED) {
             $refuse[] = 'not_cut_over';

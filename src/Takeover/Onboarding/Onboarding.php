@@ -231,6 +231,10 @@ final class Onboarding {
         TakeoverState::refresh();
         $state = TakeoverState::get();
         $status = $state['status'];
+        if (TakeoverState::is_fresh_install()) {
+            // WordPress.org readiness B3: the store started on SUPCheckout (FreshInstall).
+            return Outcome::ok('this store started on SUPCheckout; there is nothing to switch', array('next' => 'done', 'status' => $status));
+        }
         if ($status === TakeoverState::CUT_OVER) {
             $official = $this->system->official_plugin();
             if ($official !== null) {

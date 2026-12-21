@@ -159,6 +159,9 @@ final class Rollback {
     public function run() {
         $this->mode = self::MODE_ROLLBACK;
         TakeoverState::refresh();
+        if (TakeoverState::is_fresh_install()) {
+            return $this->nothing_to_do();
+        }
         $state = TakeoverState::get();
         if ($state['status'] === TakeoverState::ROLLED_BACK
             || ($state['status'] === TakeoverState::PREFLIGHT_OK && self::mode_of($state) === self::MODE_ROLLBACK)
@@ -179,6 +182,9 @@ final class Rollback {
     public function abort() {
         $this->mode = self::MODE_ABORT;
         TakeoverState::refresh();
+        if (TakeoverState::is_fresh_install()) {
+            return $this->nothing_to_do();
+        }
         $state = TakeoverState::get();
         if ($state['status'] === TakeoverState::PREFLIGHT_OK && self::mode_of($state) === self::MODE_ABORT) {
             return $this->resume();
@@ -187,6 +193,18 @@ final class Rollback {
             return $this->result('not_verified');
         }
         return $this->quiesced(TakeoverState::VERIFIED);
+    }
+
+    /**
+     * A fresh install (FreshInstall) never switched: there is no copy, journal or legacy
+     * identity to restore. Reported as success, with nothing changed.
+     *
+     * @return array{ok:bool, restored:int, conflicts:list<array{seq:int, target:string, path:string}>, error:string|null, steps:list<string>, warnings:list<string>, report:array<string, mixed>}
+     */
+    private function nothing_to_do() {
+        $this->step('nothing_to_do');
+        $this->report['nothing_to_do'] = 'fresh_install';
+        return $this->result(null);
     }
 
     /**

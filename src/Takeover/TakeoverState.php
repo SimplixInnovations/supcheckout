@@ -35,6 +35,14 @@ defined('ABSPATH') || exit;
  *
  * An unreadable stored record reads as status 'invalid': not cut over, no
  * transition, no patch, and the record is never overwritten.
+ *
+ * Fresh installs (WordPress.org readiness B3): FreshInstall records the first state of a
+ * site once, with record_classification(). A store with any legacy footprint gets the
+ * `idle` record it always read as (nothing else changes); a store with none gets
+ * `finalized` with `fresh_install: true` and `cut_over_at: 0`, so every Keys name
+ * resolves to the SUPCheckout identity, writes go to the new names only, and no
+ * transition, Rollback or Finalize has anything to act on (FINALIZED allows no
+ * transition). `fresh_install` is a lifecycle field: patch() can never set it.
  */
 final class TakeoverState {
     public const OPTION = 'supcheckout_takeover_state_v1';
@@ -48,6 +56,9 @@ final class TakeoverState {
     public const ROLLED_BACK = 'rolled_back';
     /** Reported by get() for an unreadable stored record; never stored. */
     public const INVALID = 'invalid';
+
+    /** Set to true only on the record FreshInstall writes for a store with no legacy footprint. */
+    public const FRESH_INSTALL = 'fresh_install';
 
     /** Rollback's progress field (Rollback::PROGRESS). */
     public const ROLLBACK_PROGRESS = 'rollback';
@@ -67,7 +78,7 @@ final class TakeoverState {
     );
 
     /** Fields only transition() may write. */
-    private const LIFECYCLE_FIELDS = array('status', 'cut_over_at', 'rolled_back_at', 'updated_at', 'finalize_forced');
+    private const LIFECYCLE_FIELDS = array('status', 'cut_over_at', 'rolled_back_at', 'updated_at', 'finalize_forced', self::FRESH_INSTALL);
 
     private const SECONDS_PER_DAY = 86400;
 
@@ -109,6 +120,58 @@ final class TakeoverState {
             self::$cut_over = ($status === self::CUT_OVER || $status === self::FINALIZED);
         }
         return self::$cut_over;
+    }
+
+    /**
+     * @return bool True when the site has a stored record (readable or not), i.e. it was
+     *              classified or has run the takeover.
+     * @phpstan-impure
+     */
+    public static function is_recorded() {
+        return self::read_raw() !== null;
+    }
+
+    /**
+     * @return bool True for a store that started on SUPCheckout with no legacy footprint
+     *              (FreshInstall): nothing to switch, roll back or finalize.
+     */
+    public static function is_fresh_install() {
+        $state = self::get();
+        return $state['status'] === self::FINALIZED
+            && isset($state[self::FRESH_INSTALL]) && $state[self::FRESH_INSTALL] === true;
+    }
+
+    /**
+     * Create the site's first record, only when none exists (OrderLock::insert_if_absent(),
+     * so of two concurrent classifications exactly one is stored).
+     *
+     * - $fresh false: the `idle` record the store already read as.
+     * - $fresh true: `finalized` with `fresh_install: true`, `cut_over_at: 0` (no cutover
+     *   happened, so StaleGatewayChoice has no grace and Finalize no straggler window) and
+     *   the cache-purge marker of its own transition key (CachePurger owes no purge).
+     *
+     * @param bool $fresh No legacy footprint was found.
+     * @return bool True only when this call created the record.
+     */
+    public static function record_classification($fresh) {
+        OrderLock::flush_option_cache(self::OPTION);
+        if (self::read_raw() !== null) {
+            return false;
+        }
+        $record = self::defaults(self::IDLE);
+        if ($fresh === true) {
+            $now = time();
+            $record = self::defaults(self::FINALIZED);
+            $record['updated_at'] = $now;
+            $record['finalize_forced'] = false;
+            $record[self::FRESH_INSTALL] = true;
+            $record[CachePurger::MARKER] = 'finalized@' . $now;
+        }
+        if (!self::write(null, $record)) {
+            return false;
+        }
+        self::flush_cache();
+        return true;
     }
 
     /**

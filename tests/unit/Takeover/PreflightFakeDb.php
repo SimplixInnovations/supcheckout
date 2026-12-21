@@ -22,6 +22,10 @@ final class PreflightFakeDb {
     public $usermeta = 'wp_usermeta';
     /** @var string|null Set only on multisite (R3). */
     public $sitemeta = null;
+    /** @var string|null */
+    public $terms = 'wp_terms';
+    /** @var string|null */
+    public $term_taxonomy = 'wp_term_taxonomy';
 
     /** @var array<string, mixed> template substring => result (or callable(array $args): mixed) */
     public $handlers = array();

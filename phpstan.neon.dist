@@ -106,6 +106,7 @@ parameters:
         - src/Takeover/FinalizeCommand.php
         - src/Takeover/FinalizeRemoval.php
         - src/Takeover/FinalizeStore.php
+        - src/Takeover/FreshInstall.php
         - src/Takeover/Journal.php
         - src/Takeover/JournalReplay.php
         - src/Takeover/Keys.php

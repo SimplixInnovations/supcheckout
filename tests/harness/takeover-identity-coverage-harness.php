@@ -115,6 +115,12 @@ $not_persisted = array(
     'src/Payment/PaymentLifecycle.php' => array(
         'upayments_verification' => array(1, 'query arg on the neutral post-callback redirect URL (neutral_url())'),
     ),
+    'src/Takeover/FreshInstall.php' => array(
+        '_upay_' => array(1, 'META_PREFIXES: read-only LIKE prefix of the legacy-footprint check (WordPress.org B3); never written'),
+        'UPayments_' => array(1, 'META_PREFIXES: read-only LIKE prefix of the legacy-footprint check (WordPress.org B3); never written'),
+        '_simplixpay_upayments_' => array(1, 'META_PREFIXES: read-only LIKE prefix of the legacy-footprint check (WordPress.org B3); never written'),
+        'simplixpay_upayments_' => array(1, 'META_PREFIXES: read-only LIKE prefix of the legacy-footprint check (WordPress.org B3); never written'),
+    ),
     'src/Takeover/Preflight.php' => array(
         'upay_subscriptions_table_present' => array(1, 'Preflight report code (plan Task 4 table) the 0c UI keys on; a report string, never a storage name'),
     ),

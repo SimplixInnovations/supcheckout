@@ -18,6 +18,7 @@ use Simplixi\SUPCheckout\Subscription\Composition as SubscriptionComposition;
 use Simplixi\SUPCheckout\Subscription\SchedulerBootstrap;
 use Simplixi\SUPCheckout\Takeover\Cli as TakeoverCli;
 use Simplixi\SUPCheckout\Takeover\CopyRunner;
+use Simplixi\SUPCheckout\Takeover\FreshInstall;
 use Simplixi\SUPCheckout\Takeover\Onboarding\AsyncDriver;
 use Simplixi\SUPCheckout\Takeover\ReactivationGuard;
 
@@ -41,6 +42,10 @@ final class Plugin {
             return;
         }
         self::$main_file = (string) $main_file;
+        // WordPress.org readiness B3: a site without a takeover-state record is classified
+        // once, before any registration reads a Keys name. A store with no legacy footprint
+        // starts in the SUPCheckout namespace; anything else keeps today's names.
+        FreshInstall::boot();
         // A4-01 (U7): first, so the bundled translations resolve for every later string.
         Translations::register(self::$main_file);
         GatewayRegistration::register();

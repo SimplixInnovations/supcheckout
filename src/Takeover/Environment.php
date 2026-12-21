@@ -229,9 +229,11 @@ final class Environment {
     }
 
     /**
-     * @param string $name One of prefix, options, posts, postmeta, usermeta, orders,
-     *                     orders_meta, icl_strings, icl_string_translations.
-     *                     usermeta is '' when the database object does not name it.
+     * @param string $name One of prefix, options, posts, postmeta, usermeta, sitemeta, terms,
+     *                     term_taxonomy, actionscheduler_actions, orders, orders_meta,
+     *                     icl_strings, icl_string_translations.
+     *                     usermeta, sitemeta, terms and term_taxonomy are '' when the
+     *                     database object does not name them.
      * @return string Table name ('' without a database).
      */
     public function table($name) {
@@ -509,6 +511,14 @@ final class Environment {
             // R3: multisite only ($wpdb->sitemeta is set on a network); '' on a single site.
             'sitemeta' => isset($db->sitemeta) && is_string($db->sitemeta) && preg_match(self::IDENTIFIER, $db->sitemeta) === 1
                 ? $db->sitemeta : '',
+            // FreshInstall: the product_type term of a legacy subscription product. '' when the
+            // database object does not name them (FreshInstall then fails closed).
+            'terms' => isset($db->terms) && is_string($db->terms) && preg_match(self::IDENTIFIER, $db->terms) === 1
+                ? $db->terms : '',
+            'term_taxonomy' => isset($db->term_taxonomy) && is_string($db->term_taxonomy) && preg_match(self::IDENTIFIER, $db->term_taxonomy) === 1
+                ? $db->term_taxonomy : '',
+            // Action Scheduler (ships with WooCommerce); may not exist.
+            'actionscheduler_actions' => $prefix . 'actionscheduler_actions',
             'orders' => $prefix . 'wc_orders',
             'orders_meta' => $prefix . 'wc_orders_meta',
             // WPML String Translation; may not exist (Checks::multilingual() checks first).
