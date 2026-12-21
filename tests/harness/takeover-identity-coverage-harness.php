@@ -87,7 +87,6 @@ $not_persisted = array(
     'src/Account/SubscriptionActions.php' => array(
         'upay_' => array(1, 'nonce action prefix upay_{action}_{order}'),
         'upay_unsubscribe_' => array(1, 'nonce action prefix upay_unsubscribe_{order}'),
-        'upay_action' => array(3, 'My Account POST field name (inventory §5)'),
     ),
     'src/Subscription/Presentation.php' => array(
         'upay_' => array(1, 'nonce action prefix upay_{action}_{order} for wp_nonce_field()'),

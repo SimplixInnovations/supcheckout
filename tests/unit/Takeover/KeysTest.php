@@ -247,7 +247,8 @@ final class KeysTest extends TestCase {
 
     public function test_persisted_names_that_intentionally_keep_their_name_are_recorded(): void {
         $unchanged = Keys::unchanged_persisted();
-        foreach (array('_custom_field_id', 'custom_type', 'Special Feature', 'chosen_payment_method', 'payment_method') as $name) {
+        // WordPress.org readiness B3: `_custom_field_id` is now a copied product identity.
+        foreach (array('custom_type', 'Special Feature', 'chosen_payment_method', 'payment_method') as $name) {
             self::assertArrayHasKey($name, $unchanged, $name);
         }
         $copied = array_merge(...array_map('array_keys', self::copied_maps()));

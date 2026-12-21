@@ -16,7 +16,7 @@ use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment as Enrollm
 use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
 use Simplixi\SUPCheckout\Subscription\Cron\Scheduler as UpayScheduler;
 
-if (!class_exists('WCProductCustomType')) {
+if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) {
     require_once dirname(__DIR__, 2) . '/src/Subscription/Presentation.php';
     \Simplixi\SUPCheckout\Subscription\Presentation::register_product_class();
 }
@@ -26,7 +26,7 @@ function supcheckout_r4c_product() {
     if ($product) {
         return $product;
     }
-    $product = new WCProductCustomType();
+    $product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
     $product->set_name('R4C Subscription');
     $product->set_regular_price('10.00');
     $product->set_price('10.00');

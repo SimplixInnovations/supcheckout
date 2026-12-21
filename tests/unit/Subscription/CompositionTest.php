@@ -23,6 +23,7 @@ final class CompositionTest extends TestCase {
             array('filter', 'product_type_selector', array($product_type, 'addCustomProductType'), 10, 1),
             array('filter', 'woocommerce_product_class', array($product_type, 'mapCustomProductClass'), 10, 2),
             array('action', 'woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
+            array('action', 'woocommerce_supcheckout_subscription_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
             array('action', 'admin_footer', array($product_type, 'customProductTypes'), 10, 1),
             array('filter', 'woocommerce_product_data_tabs', array($product_type, 'addCustomDataTab'), 10, 1),
             array('action', 'woocommerce_product_data_panels', array($product_type, 'addCustomDataPanel'), 10, 1),

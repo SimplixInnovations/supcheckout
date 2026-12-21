@@ -68,8 +68,8 @@ if (!ASBridge::is_ready()) {
 }
 
 Presentation::register_product_class();
-if (!class_exists('WCProductCustomType')) {
-    throw new RuntimeException('WCProductCustomType unavailable');
+if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) {
+    throw new RuntimeException('LegacyProductType unavailable');
 }
 
 mt_srand($seed);
@@ -84,7 +84,7 @@ if (is_wp_error($user_id)) {
 }
 $user_id = (int) $user_id;
 
-$sub_product = new WCProductCustomType();
+$sub_product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
 $sub_product->set_name('R6 Bench Subscription');
 $sub_product->set_regular_price('10.00');
 $sub_product->set_price('10.00');

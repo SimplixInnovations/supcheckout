@@ -12,7 +12,7 @@ use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge as ASBrid
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker as Worker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment as Enrollment;
 
-if (!class_exists('WCProductCustomType')) {
+if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) {
     \Simplixi\SUPCheckout\Subscription\Helpers\Utils::$custom = true;
     if (!class_exists('Simplixi\SUPCheckout\Subscription\Presentation', false)) {
         require_once dirname(__DIR__, 2) . '/src/Subscription/Presentation.php';
@@ -21,7 +21,7 @@ if (!class_exists('WCProductCustomType')) {
 }
 
 function supcheckout_r4_product($name) {
-    $product = new WCProductCustomType();
+    $product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
     $product->set_name($name);
     $product->set_regular_price('10.00');
     $product->set_price('10.00');

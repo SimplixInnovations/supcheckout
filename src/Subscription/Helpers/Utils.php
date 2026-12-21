@@ -76,7 +76,7 @@ class Utils
 
         foreach (WC()->cart->get_cart() as $item) {
             $product = $item['data'];
-            if ($product && $product->get_type() === 'custom_type') {
+            if ($product && Keys::is_subscription_product_type($product->get_type())) {
                 return true;
             }
         }
@@ -92,7 +92,7 @@ class Utils
 
         foreach (WC()->cart->get_cart() as $item) {
             $product = $item['data'];
-            if ($product && $product->get_type() !== 'custom_type') {
+            if ($product && !Keys::is_subscription_product_type($product->get_type())) {
                 return true;
             }
         }

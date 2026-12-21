@@ -1369,7 +1369,7 @@ class Scheduler
         $has_subscription_product = false;
         foreach ($fresh->get_items('line_item') as $item) {
             $product = $item->get_product();
-            if ($product && method_exists($product, 'get_type') && $product->get_type() === 'custom_type') {
+            if ($product && method_exists($product, 'get_type') && Keys::is_subscription_product_type($product->get_type())) {
                 $has_subscription_product = true;
                 break;
             }

@@ -25,8 +25,11 @@ function q12_git_blob_sha($path) {
 
 $phpstan = q12_read($q12_root, 'phpstan.neon.dist');
 $phpcs = q12_read($q12_root, 'phpcs.xml.dist');
-$source = q12_read($q12_root, 'src/Subscription/WCProductCustomType.php');
-$tests = q12_read($q12_root, 'tests/unit/Subscription/WCProductCustomTypeTest.php');
+// WordPress.org readiness B3: the global WCProductCustomType became two namespaced classes;
+// a fresh install writes supcheckout_subscription, every other store keeps custom_type.
+$source = q12_read($q12_root, 'src/Subscription/ProductType.php');
+$legacy_source = q12_read($q12_root, 'src/Subscription/LegacyProductType.php');
+$tests = q12_read($q12_root, 'tests/unit/Subscription/ProductTypeTest.php');
 $base_fixture = q12_read($q12_root, 'tests/fixtures/subscription-product-type-base.php');
 $existing_fixture = q12_read($q12_root, 'tests/fixtures/subscription-product-type-existing.php');
 $workflow = q12_read($q12_root, '.github/workflows/quality-gates.yml');
@@ -36,50 +39,62 @@ $readme = q12_read($q12_root, 'README.md');
 $handoff = q12_read($q12_root, 'docs/project/NEW-CHAT-HANDOFF.md');
 $playbook = q12_read($q12_root, 'docs/project/MASTER-ENGINEERING-PLAYBOOK.md');
 
-q12_assert(q12_contains($phpstan, 'src/Subscription/WCProductCustomType.php'), 'PHPStan owns subscription product type');
-q12_assert(q12_contains($phpcs, 'src/Subscription/WCProductCustomType.php'), 'PHPCS owns subscription product type');
+foreach (array('src/Subscription/ProductType.php', 'src/Subscription/LegacyProductType.php') as $owned) {
+    q12_assert(q12_contains($phpstan, $owned), "PHPStan owns subscription product type: {$owned}");
+    q12_assert(q12_contains($phpcs, $owned), "PHPCS owns subscription product type: {$owned}");
+}
+q12_assert(!file_exists($q12_root . '/src/Subscription/WCProductCustomType.php'), 'the global WCProductCustomType file is retired (B3)');
 q12_assert(q12_contains($phpstan, '- vendor/php-stubs/wordpress-stubs/wordpress-stubs.php'), 'PHPStan scans the official WordPress stubs (A6-06 retired the subscription-product-type hand stub)');
 q12_assert(!q12_contains($phpstan, 'baseline'), 'Q12 remains baseline-free');
 q12_assert(!q12_contains($phpstan, 'ignoreErrors'), 'Q12 introduces no ignored analyzer errors');
 
-q12_assert(substr_count($source, "!class_exists('WCProductCustomType')") === 1, 'pre-existing global class guard remains exact');
+q12_assert(substr_count($source, 'namespace Simplixi\\SUPCheckout\\Subscription;') === 1, 'product class is namespaced');
+q12_assert(substr_count($legacy_source, 'namespace Simplixi\\SUPCheckout\\Subscription;') === 1, 'legacy product class is namespaced');
 q12_assert(substr_count($source, "class_exists('WC_Product_Simple')") === 1, 'WooCommerce base-class guard remains exact');
-q12_assert(substr_count($source, 'class WCProductCustomType extends WC_Product_Simple') === 1, 'global compatibility class and parent remain exact');
-q12_assert(substr_count($source, "return 'custom_type';") === 1, 'custom product type identity remains exact');
-q12_assert(substr_count($source, 'function get_type()') === 1, 'product-type override remains singular');
-foreach (array(
-    'namespace ',
-    'add_action(',
-    'add_filter(',
-    'Scheduler',
-    'CycleClaim',
-    'process_payment',
-    'update_meta_data',
-    'wp_remote_',
-    'CURLOPT_',
-) as $forbidden) {
-    q12_assert(!q12_contains($source, $forbidden), "product-type shim excludes unrelated ownership: {$forbidden}");
+q12_assert(substr_count($source, 'class ProductType extends \\WC_Product_Simple') === 1, 'product class and parent remain exact');
+q12_assert(substr_count($legacy_source, 'class LegacyProductType extends ProductType') === 1, 'legacy product class extends the product class');
+q12_assert(substr_count($source, "return 'supcheckout_subscription';") === 1, 'fresh-install product type identity is exact');
+q12_assert(substr_count($legacy_source, "return 'custom_type';") === 1, 'legacy custom product type identity remains exact');
+q12_assert(substr_count($source . $legacy_source, 'function get_type()') === 2, 'one product-type override per class');
+foreach (array($source, $legacy_source) as $class_source) {
+    q12_assert(!q12_contains($class_source, 'class WCProductCustomType'), 'no global product class is declared');
+    foreach (array(
+        'add_action(',
+        'add_filter(',
+        'Scheduler',
+        'CycleClaim',
+        'process_payment',
+        'update_meta_data',
+        'wp_remote_',
+        'CURLOPT_',
+    ) as $forbidden) {
+        q12_assert(!q12_contains($class_source, $forbidden), "product-type class excludes unrelated ownership: {$forbidden}");
+    }
 }
 
 q12_assert(substr_count($tests, '#[RunInSeparateProcess]') === 3, 'all load-state tests use isolated processes');
 q12_assert(substr_count($tests, '#[PreserveGlobalState(false)]') === 3, 'all load-state tests disable inherited globals');
 foreach (array(
     'is_inert_when_woocommerce_simple_product_base_is_absent',
-    'declares_exact_global_child_and_product_type_when_base_exists',
-    'preserves_a_preexisting_global_compatibility_class',
+    'declares_namespaced_children_and_both_product_types_when_base_exists',
+    'coexists_with_a_preexisting_global_compatibility_class',
 ) as $name) {
     q12_assert(q12_contains($tests, $name), "subscription product-type test exists: {$name}");
 }
 q12_assert(q12_contains($tests, "fixtures/subscription-product-type-base.php"), 'base-present test loads a true global parent fixture');
 q12_assert(q12_contains($tests, "fixtures/subscription-product-type-existing.php"), 'pre-existing-class test loads a true global compatibility fixture');
 q12_assert(q12_contains($tests, "assertSame('custom_type'"), 'exact custom product type is asserted');
+q12_assert(q12_contains($tests, "assertSame('supcheckout_subscription'"), 'exact fresh-install product type is asserted');
 q12_assert(substr_count($base_fixture, 'class WC_Product_Simple') === 1, 'base fixture declares the exact global WooCommerce parent');
-q12_assert(substr_count($existing_fixture, 'class WCProductCustomType') === 1, 'pre-existing fixture declares the exact global compatibility class');
+q12_assert(substr_count($existing_fixture, 'class WCProductCustomType') === 1, 'pre-existing fixture declares another plugin\'s global class');
 q12_assert(q12_contains($existing_fixture, "return 'existing_type';"), 'pre-existing fixture exposes a distinguishable preserved behavior');
 q12_assert(q12_contains($phpstan, '- vendor/php-stubs/woocommerce-stubs/woocommerce-stubs.php'), 'PHPStan scans the official WooCommerce stubs, which declare WC_Product_Simple (A6-06)');
-q12_assert(!q12_contains((string) file_get_contents(dirname(__DIR__, 2) . '/tests/phpstan/external-symbols-stubs.php') . (string) file_get_contents(dirname(__DIR__, 2) . '/tests/phpstan/stub-corrections.stub'), 'WCProductCustomType'), 'analysis stubs do not mask the production child class (A6-06)');
+$q12_stubs = (string) file_get_contents(dirname(__DIR__, 2) . '/tests/phpstan/external-symbols-stubs.php') . (string) file_get_contents(dirname(__DIR__, 2) . '/tests/phpstan/stub-corrections.stub');
+foreach (array('WCProductCustomType', 'ProductType') as $masked) {
+    q12_assert(!q12_contains($q12_stubs, $masked), "analysis stubs do not mask the production product class: {$masked} (A6-06)");
+}
 
-q12_assert(q12_git_blob_sha($q12_root . '/src/Subscription/Cron/Scheduler.php') === '1fd3b6ba192ebef345ab05eb697063bdccf44ffc', 'protected Scheduler blob remains exact');
+q12_assert(q12_git_blob_sha($q12_root . '/src/Subscription/Cron/Scheduler.php') === '0bf3e59b9a1201ad4d093aea7096cf8959ba2400', 'protected Scheduler blob remains exact');
 q12_assert(q12_git_blob_sha($q12_root . '/src/Subscription/Cron/CycleClaim.php') === '34974720b22b668d230e045b2313ca4ec0cc20cc', 'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening');
 
 q12_assert(q12_contains($workflow, 'quality-platform-subscription-product-type-harness.php'), 'Q12 harness is mandatory in Quality Gates');

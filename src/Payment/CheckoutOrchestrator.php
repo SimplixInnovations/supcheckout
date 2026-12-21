@@ -320,7 +320,7 @@ class CheckoutOrchestrator {
                 // Subscription composition is authoritative order classification,
                 // independent of whether optional provider product descriptors can
                 // represent this line's unit economics exactly.
-                if($product->get_type() === 'custom_type'){
+                if (Keys::is_subscription_product_type($product->get_type())) {
                     $cart_has_custom_product = true;
                     $order_has_subscription_product = true;
                     $product_id = (int) $item->get_product_id();

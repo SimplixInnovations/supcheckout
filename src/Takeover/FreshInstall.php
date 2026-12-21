@@ -51,9 +51,6 @@ final class FreshInstall {
     /** Legacy meta families (WordPress.org readiness B3), matched as prefixes. */
     private const META_PREFIXES = array('_upay_', 'UPayments_', '_simplixpay_upayments_', 'simplixpay_upayments_');
 
-    /** The legacy subscription product type (a product_type term). */
-    private const LEGACY_PRODUCT_TYPE = 'custom_type';
-
     /**
      * Plugin::boot(): classify the current site when it has no record yet. The common
      * path is one cached get_option() read; no Environment is built.
@@ -245,7 +242,7 @@ final class FreshInstall {
         return self::count_positive($env->select_var(
             'SELECT COUNT(*) FROM (SELECT 1 FROM %i AS t INNER JOIN %i AS tt ON tt.term_id = t.term_id'
                 . ' WHERE tt.taxonomy = %s AND t.slug = %s LIMIT 1) AS legacy_terms',
-            array($env->table('terms'), $env->table('term_taxonomy'), 'product_type', self::LEGACY_PRODUCT_TYPE)
+            array($env->table('terms'), $env->table('term_taxonomy'), 'product_type', Keys::SUBSCRIPTION_PRODUCT_TYPE_LEGACY)
         ));
     }
 

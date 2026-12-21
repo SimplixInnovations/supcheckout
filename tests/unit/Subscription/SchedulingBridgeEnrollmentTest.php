@@ -134,6 +134,12 @@ final class SchedulingBridgeEnrollmentTest extends TestCase
 
         $no_product = $this->make_parent(array('items' => array()));
         self::assertFalse(HistoricalEnrollment::parent_qualifies($no_product));
+
+        // WordPress.org readiness B3: a fresh install's subscription product type.
+        $new_type = $this->make_parent(array('items' => array(array('type' => 'supcheckout_subscription'))));
+        self::assertTrue(HistoricalEnrollment::parent_qualifies($new_type));
+        $simple = $this->make_parent(array('items' => array(array('type' => 'simple'))));
+        self::assertFalse(HistoricalEnrollment::parent_qualifies($simple));
     }
 
     /**

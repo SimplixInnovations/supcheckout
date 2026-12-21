@@ -101,6 +101,17 @@ final class ParentDispatchRevalidationTest extends TestCase
         );
     }
 
+    public function test_a_new_type_subscription_line_still_passes(): void
+    {
+        // WordPress.org readiness B3: a fresh install's subscription product type.
+        $attrs = $this->eligible_attrs();
+        $attrs['items'] = array(array('type' => 'supcheckout_subscription'));
+        self::assertTrue(
+            $this->invoke($this->make_order($attrs), '10.000', 'KWD', 'cust-token-1', 'card-A'),
+            'a supcheckout_subscription line is a subscription line'
+        );
+    }
+
     public function test_refunded_parent_is_not_eligible(): void
     {
         $attrs = $this->eligible_attrs();

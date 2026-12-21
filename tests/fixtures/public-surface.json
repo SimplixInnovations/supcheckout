@@ -441,6 +441,14 @@
     },
     {
         "kind": "action",
+        "hook": "woocommerce_supcheckout_subscription_add_to_cart",
+        "priority": 30,
+        "accepted_args": 1,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
         "hook": "woocommerce_thankyou_upayments",
         "priority": 10,
         "accepted_args": 1,
@@ -822,6 +830,14 @@
     {
         "kind": "hook_reference",
         "type": "action",
+        "hook": "<dynamic:'woocommerce_'.$product_type.'_add_to_cart'>",
+        "priority": 30,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
         "hook": "<dynamic:'woocommerce_update_options_payment_gateways_'.$this->id>",
         "priority": 10,
         "accepted_args": 1,
@@ -1176,14 +1192,6 @@
         "type": "action",
         "hook": "woocommerce_checkout_process",
         "priority": 10,
-        "accepted_args": 1,
-        "contexts": "static"
-    },
-    {
-        "kind": "hook_reference",
-        "type": "action",
-        "hook": "woocommerce_custom_type_add_to_cart",
-        "priority": 30,
         "accepted_args": 1,
         "contexts": "static"
     },

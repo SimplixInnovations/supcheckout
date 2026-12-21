@@ -274,7 +274,7 @@ final class FreshInstallTest extends TestCase {
         $postmeta = $db->executed_matching('AS legacy_postmeta');
         self::assertCount(1, $postmeta);
         $args = $postmeta[0]['args'];
-        foreach (array('\\_upay\\_%', 'UPayments\\_%', '\\_simplixpay\\_upayments\\_%', 'simplixpay\\_upayments\\_%', '_upay_disable_subscription', '_simplixpay_upayments_status_track_v1') as $expected) {
+        foreach (array('\\_upay\\_%', 'UPayments\\_%', '\\_simplixpay\\_upayments\\_%', 'simplixpay\\_upayments\\_%', '_upay_disable_subscription', '_custom_field_id', '_simplixpay_upayments_status_track_v1') as $expected) {
             self::assertContains($expected, $args);
         }
         $options = $db->executed_matching('AS legacy_options');

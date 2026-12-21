@@ -88,7 +88,8 @@ parameters:
         - src/Subscription/Scheduling/DueParentWorker.php
         - src/Subscription/Scheduling/HistoricalEnrollment.php
         - src/Subscription/Scheduling/LifecycleScheduler.php
-        - src/Subscription/WCProductCustomType.php
+        - src/Subscription/ProductType.php
+        - src/Subscription/LegacyProductType.php
         - src/Takeover/BackSync.php
         - src/Takeover/BillingTableCopier.php
         - src/Takeover/BudgetedSystem.php

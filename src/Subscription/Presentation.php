@@ -21,19 +21,32 @@ final class Presentation {
         if (!class_exists('WooCommerce') || !class_exists('WC_Product_Simple')) {
             return;
         }
-        require_once __DIR__ . '/WCProductCustomType.php';
+        require_once __DIR__ . '/ProductType.php';
+        require_once __DIR__ . '/LegacyProductType.php';
     }
 
-    /** @param array $types @return array */
+    /**
+     * The type selector offers only the type this store writes (WordPress.org B3): the new
+     * one on a fresh install, `custom_type` everywhere else, so no product is retyped.
+     *
+     * @param array $types @return array
+     */
     public static function add_custom_product_type($types) {
-        $types['custom_type'] = __('Subscription Product', 'supcheckout');
+        $types[Keys::subscription_product_type()] = __('Subscription Product', 'supcheckout');
         return $types;
     }
 
-    /** @param string $classname @param string $product_type @return string */
+    /**
+     * Both type names load in every state: a product's stored type is never rewritten.
+     *
+     * @param string $classname @param string $product_type @return string
+     */
     public static function map_custom_product_class($classname, $product_type) {
-        if ($product_type === 'custom_type') {
-            $classname = 'WCProductCustomType';
+        if ($product_type === Keys::SUBSCRIPTION_PRODUCT_TYPE) {
+            return ProductType::class;
+        }
+        if ($product_type === Keys::SUBSCRIPTION_PRODUCT_TYPE_LEGACY) {
+            return LegacyProductType::class;
         }
         return $classname;
     }
@@ -43,13 +56,14 @@ final class Presentation {
         if ('product' !== get_post_type()) {
             return;
         }
+        $show_if = 'show_if_' . Keys::subscription_product_type();
         ?>
         <script type='text/javascript'>
             jQuery( document ).ready( function() {
-                jQuery( '.options_group.pricing' ).addClass( 'show_if_custom_type' );
-                jQuery( '.inventory_options' ).addClass( 'show_if_custom_type' );
+                jQuery( '.options_group.pricing' ).addClass( '<?php echo esc_js($show_if); ?>' );
+                jQuery( '.inventory_options' ).addClass( '<?php echo esc_js($show_if); ?>' );
                 jQuery( 'select#product-type' ).change();
-                jQuery('.show_if_simple').addClass('show_if_custom_type');
+                jQuery('.show_if_simple').addClass('<?php echo esc_js($show_if); ?>');
             });
         </script>
         <?php
@@ -60,7 +74,7 @@ final class Presentation {
         $tabs['custom_settings'] = array(
             'label' => __('Custom Settings', 'supcheckout'),
             'target' => 'custom_product_data_panel',
-            'class' => array('show_if_custom_type'),
+            'class' => array('show_if_' . Keys::subscription_product_type()),
             'priority' => 25,
         );
         return $tabs;
@@ -68,16 +82,20 @@ final class Presentation {
 
     /** @return void */
     public static function add_custom_data_panel() {
+        global $thepostid;
+        $post_id = is_numeric($thepostid) ? (int) $thepostid : 0;
         ?>
         <div id="custom_product_data_panel" class="panel woocommerce_options_panel hidden">
             <div class="options_group">
                 <?php
                 woocommerce_wp_text_input(array(
-                    'id' => '_custom_field_id',
+                    'id' => Keys::write_key('_custom_field_id'),
                     'label' => __('Custom Field', 'supcheckout'),
                     'placeholder' => __('Enter value here', 'supcheckout'),
                     'desc_tip' => 'true',
                     'description' => __('This is a description of the field.', 'supcheckout'),
+                    // WordPress.org readiness B3: the note is a copied identity, read through Keys.
+                    'value' => $post_id > 0 ? Keys::read_post_meta($post_id, '_custom_field_id') : '',
                 ));
                 ?>
             </div>
@@ -109,22 +127,39 @@ final class Presentation {
         if (!current_user_can('edit_post', $post_id)) {
             return;
         }
-        $custom_field_value = isset($_POST['_custom_field_id'])
-            && is_string($_POST['_custom_field_id'])
-            ? sanitize_text_field(wp_unslash($_POST['_custom_field_id']))
-            : '';
+        $custom_field_value = self::posted_note();
         if ($custom_field_value !== '') {
-            update_post_meta($post_id, '_custom_field_id', $custom_field_value);
+            Keys::update_post_meta($post_id, '_custom_field_id', $custom_field_value);
         }
+    }
+
+    /**
+     * The subscription note from the product form, under the field name the form renders
+     * now (Keys::write_key()) or the other name of the pair, in that order.
+     *
+     * @return string
+     */
+    private static function posted_note() {
+        list($new_name, $legacy_name) = Keys::meta_names('_custom_field_id');
+        $current = Keys::write_key('_custom_field_id');
+        $names = $current === $new_name ? array($new_name, $legacy_name) : array($legacy_name, $new_name);
+        foreach ($names as $name) {
+            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- save_custom_field_data() verified woocommerce_meta_nonce.
+            if (isset($_POST[$name]) && is_string($_POST[$name])) {
+                // phpcs:ignore WordPress.Security.NonceVerification.Missing -- see above.
+                return sanitize_text_field(wp_unslash($_POST[$name]));
+            }
+        }
+        return '';
     }
 
     /** @return void */
     public static function display_custom_field_on_frontend() {
         global $product;
-        if (!$product instanceof \WC_Product || !$product->is_type('custom_type')) {
+        if (!$product instanceof \WC_Product || !Keys::is_subscription_product_type($product->get_type())) {
             return;
         }
-        $custom_data = get_post_meta($product->get_id(), '_custom_field_id', true);
+        $custom_data = Keys::read_post_meta($product->get_id(), '_custom_field_id');
         if (!empty($custom_data)) {
             echo '<div class="custom-product-info">';
             echo '<strong style="background: #ffcc00; padding: 5px 10px; border-radius: 3px;">' . esc_html($custom_data) . '</strong>';
@@ -143,7 +178,7 @@ final class Presentation {
         if ($product_id <= 0) {
             return $item_data;
         }
-        $custom_value = get_post_meta($product_id, '_custom_field_id', true);
+        $custom_value = Keys::read_post_meta($product_id, '_custom_field_id');
         if (!empty($custom_value)) {
             $item_data[] = array(
                 'key' => __('Special Feature', 'supcheckout'),
@@ -167,7 +202,7 @@ final class Presentation {
         if ($product_id <= 0) {
             return;
         }
-        $custom_value = get_post_meta($product_id, '_custom_field_id', true);
+        $custom_value = Keys::read_post_meta($product_id, '_custom_field_id');
         if (!empty($custom_value)) {
             $item->add_meta_data(__('Special Feature', 'supcheckout'), $custom_value);
         }
@@ -183,7 +218,7 @@ final class Presentation {
                 continue;
             }
             $product = $item->get_product();
-            if ($product instanceof \WC_Product && $product->get_type() === 'custom_type') {
+            if ($product instanceof \WC_Product && Keys::is_subscription_product_type($product->get_type())) {
                 // Render directly: constructing a gateway here would register every
                 // gateway hook a second time and duplicate admin and thank-you output.
                 self::render_admin_summary($order);
@@ -310,7 +345,7 @@ final class Presentation {
         if (!$product) {
             return $passed;
         }
-        $is_subscription_product = ($product->get_type() === 'custom_type');
+        $is_subscription_product = Keys::is_subscription_product_type($product->get_type());
         $cart_has_subscription = Utils::cartHasCustomType();
         $cart_has_normal = Utils::cartHasNormalProduct();
         if ($cart_has_subscription && !$is_subscription_product) {
@@ -327,7 +362,7 @@ final class Presentation {
     /** @return void */
     public static function render_subscription_badge() {
         global $product;
-        if (!$product instanceof \WC_Product || $product->get_type() !== 'custom_type') {
+        if (!$product instanceof \WC_Product || !Keys::is_subscription_product_type($product->get_type())) {
             return;
         }
         echo '<span class="upay-subscription-badge"><strong><span aria-hidden="true">🔁</span> ' . esc_html__('Subscription', 'supcheckout') . '</strong></span>';
@@ -394,13 +429,14 @@ final class Presentation {
             ? __('Resume Subscription', 'supcheckout')
             : __('Pause Subscription', 'supcheckout');
         $form_action = wc_get_account_endpoint_url('view-order') . $order->get_id();
+        $action_field = Keys::subscription_action_field();
         ?>
         <details class="upay-unsubscribe-confirmation">
             <summary class="button upay-unsubscribe-button"><?php esc_html_e('Unsubscribe', 'supcheckout'); ?></summary>
             <div class="upay-unsubscribe-confirmation__body" role="group" aria-label="<?php echo esc_attr(__('Confirm unsubscribe', 'supcheckout')); ?>">
                 <p><?php esc_html_e('Are you sure you want to unsubscribe? This stops future scheduled renewals for this subscription.', 'supcheckout'); ?></p>
                 <form method="post" class="upay-subscription-actions" action="<?php echo esc_url($form_action); ?>">
-                    <input type="hidden" name="upay_action" value="unsubscribe" />
+                    <input type="hidden" name="<?php echo esc_attr($action_field); ?>" value="unsubscribe" />
                     <input type="hidden" name="order_id" value="<?php echo esc_attr((string) $order->get_id()); ?>" />
                     <?php wp_nonce_field('upay_unsubscribe_' . $order->get_id(), '_wpnonce', false); ?>
                     <button type="submit" class="button upay-unsubscribe-confirm-button"><?php esc_html_e('Confirm unsubscribe', 'supcheckout'); ?></button>
@@ -408,7 +444,7 @@ final class Presentation {
             </div>
         </details>
         <form method="post" class="upay-subscription-actions" action="<?php echo esc_url($form_action); ?>">
-            <input type="hidden" name="upay_action" value="<?php echo esc_attr($action); ?>" />
+            <input type="hidden" name="<?php echo esc_attr($action_field); ?>" value="<?php echo esc_attr($action); ?>" />
             <input type="hidden" name="order_id" value="<?php echo esc_attr((string) $order->get_id()); ?>" />
             <?php wp_nonce_field('upay_' . $action . '_' . $order->get_id(), '_wpnonce', false); ?>
             <button type="submit" class="button upay-pause-resume-button"><?php echo esc_html($label); ?></button>

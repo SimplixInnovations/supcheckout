@@ -268,6 +268,8 @@ class PaymentMethodType extends AbstractPaymentMethodType {
             'save_card_toggle_on'       => false,
             'is_subscription_enabled'   => $is_subscription_enabled,
             'product_type'              => $product_details,
+            // WordPress.org readiness B3: both subscription product type names.
+            'subscription_product_types' => Keys::subscription_product_types(),
             'upay_subscription_plan'     => 'one_time', // Default value
             'upay_subscription_interval' => '0',        // Default value
             'plugin_url'                => plugin_dir_url( dirname( __FILE__, 2 ) ),

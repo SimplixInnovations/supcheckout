@@ -191,9 +191,9 @@ supcheckout_cert_assert(
 // proves embedded rendering can provision the subscription client contract too.
 $reset_assets();
 Presentation::register_product_class();
-supcheckout_cert_assert(class_exists('WCProductCustomType'), 'Embedded asset certification can load the real subscription product type');
+supcheckout_cert_assert(class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class), 'Embedded asset certification can load the real subscription product type');
 $previous_cart = WC()->cart;
-$subscription_product = new WCProductCustomType();
+$subscription_product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
 WC()->cart = new SUPCheckout_EmbeddedSubscriptionCartProbe($subscription_product);
 
 $gateway->settings['use_new_design'] = 'yes';

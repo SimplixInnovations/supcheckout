@@ -45,15 +45,18 @@ q15_assert(!q15_contains($phpstan, 'baseline'), 'Q15 remains baseline-free');
 q15_assert(!q15_contains($phpstan, 'ignoreErrors'), 'Q15 introduces no ignored analyzer errors');
 
 foreach (array(
-    "\$types['custom_type'] = __('Subscription Product', 'supcheckout')",
-    "if (\$product_type === 'custom_type')",
-    "\$classname = 'WCProductCustomType'",
+    // WordPress.org readiness B3: the type and note names come from Keys (a fresh install
+    // writes supcheckout_subscription / _supcheckout_subscription_note; other stores keep
+    // custom_type, and the note follows the takeover window model).
+    "\$types[Keys::subscription_product_type()] = __('Subscription Product', 'supcheckout')",
+    "if (\$product_type === Keys::SUBSCRIPTION_PRODUCT_TYPE) {\n            return ProductType::class;",
+    "if (\$product_type === Keys::SUBSCRIPTION_PRODUCT_TYPE_LEGACY) {\n            return LegacyProductType::class;",
     "'target' => 'custom_product_data_panel'",
-    "'class' => array('show_if_custom_type')",
-    "'id' => '_custom_field_id'",
+    "'class' => array('show_if_' . Keys::subscription_product_type())",
+    "'id' => Keys::write_key('_custom_field_id')",
     "wp_verify_nonce(\$nonce, 'woocommerce_save_data')",
     "current_user_can('edit_post', \$post_id)",
-    "update_post_meta(\$post_id, '_custom_field_id', \$custom_field_value)",
+    "Keys::update_post_meta(\$post_id, '_custom_field_id', \$custom_field_value)",
 ) as $contract) {
     q15_assert(q15_contains($source, $contract), "product/admin contract remains exact: {$contract}");
 }
@@ -90,7 +93,9 @@ q15_assert(q15_contains($source, "return isset(\$labels[\$status]) ? \$labels[\$
 
 foreach (array(
     'product_type_selector_mapping_and_admin_schema_remain_exact',
-    'product_class_registration_remains_guarded_and_loads_exact_legacy_type',
+    'product_class_registration_remains_guarded_and_loads_both_namespaced_types',
+    'a_fresh_install_writes_and_reads_only_the_new_names',
+    'a_legacy_store_keeps_reading_the_legacy_note_after_its_switch',
     'product_meta_write_requires_exact_nonce_post_and_capability_boundaries',
     'malformed_product_meta_request_fails_closed_without_writing',
     'frontend_value_is_escaped_and_non_product_globals_are_ignored',
@@ -133,7 +138,7 @@ foreach (array(
     q15_assert(!q15_contains($source, $forbidden), "presentation excludes unrelated runtime ownership: {$forbidden}");
 }
 
-q15_assert(q15_git_blob_sha($q15_root . '/src/Subscription/Cron/Scheduler.php') === '1fd3b6ba192ebef345ab05eb697063bdccf44ffc', 'protected Scheduler blob remains exact');
+q15_assert(q15_git_blob_sha($q15_root . '/src/Subscription/Cron/Scheduler.php') === '0bf3e59b9a1201ad4d093aea7096cf8959ba2400', 'protected Scheduler blob remains exact');
 q15_assert(q15_git_blob_sha($q15_root . '/src/Subscription/Cron/CycleClaim.php') === '34974720b22b668d230e045b2313ca4ec0cc20cc', 'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening');
 
 q15_assert(q15_contains($workflow, 'tests/harness/quality-platform-subscription-presentation-harness.php'), 'Q15 harness remains mandatory in Quality Gates');

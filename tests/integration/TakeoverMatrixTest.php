@@ -676,7 +676,7 @@ if ($phase === 'pre0b_seed') {
     update_user_meta($user_id, '_simplixpay_upayments_migration_result_v1', array('version' => 1, 'batch_digest' => hash('sha256', 'matrix'), 'position' => 0, 'next_offset' => 1, 'input_count' => 1, 'dry_run' => false, 'mode' => 'test'));
 
     \Simplixi\SUPCheckout\Subscription\Presentation::register_product_class();
-    $product = new WCProductCustomType();
+    $product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
     $product->set_name('Matrix H12 subscription');
     $product->set_regular_price('10.000');
     $product->set_price('10.000');

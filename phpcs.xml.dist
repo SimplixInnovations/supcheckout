@@ -42,7 +42,8 @@
     <file>src/Migration/MigrationSettings.php</file>
     <file>src/Migration/MigrationBootstrap.php</file>
     <file>src/Subscription/Composition.php</file>
-    <file>src/Subscription/WCProductCustomType.php</file>
+    <file>src/Subscription/ProductType.php</file>
+    <file>src/Subscription/LegacyProductType.php</file>
     <file>src/Migration/MigrationCliCommand.php</file>
     <file>src/Migration/MigrationAdmin.php</file>
     <file>src/Migration/MigrationPreflight.php</file>

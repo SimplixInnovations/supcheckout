@@ -563,6 +563,15 @@ final class CheckoutOrchestratorTest extends TestCase {
     }
 
     public function test_classic_rejects_explicitly_opted_out_subscription_product_before_provider_request(): void {
+        $this->assert_classic_opt_out_rejected('custom_type');
+    }
+
+    public function test_a_new_type_subscription_product_is_a_subscription_line_too(): void {
+        // WordPress.org readiness B3: fresh installs type subscription products supcheckout_subscription.
+        $this->assert_classic_opt_out_rejected('supcheckout_subscription');
+    }
+
+    private function assert_classic_opt_out_rejected(string $type): void {
         $_POST = array(
             'upay_subscription_plan' => 'monthly',
             'upay_subscription_interval' => '1',
@@ -570,7 +579,7 @@ final class CheckoutOrchestratorTest extends TestCase {
 
         $gateway = new CheckoutOrchestratorGateway();
         $gateway->paymentData = null;
-        $product = new \WC_Product('custom_type', 789);
+        $product = new \WC_Product($type, 789);
         $order = new \WC_Order(
             42,
             'KWD',

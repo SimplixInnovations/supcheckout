@@ -11,7 +11,7 @@ use Simplixi\SUPCheckout\Token\CustomerTokenIdentity;
 
 supcheckout_cert_assert(class_exists(CheckoutOrchestrator::class, false), 'checkout orchestrator is loaded for subscription certification');
 Presentation::register_product_class();
-supcheckout_cert_assert(class_exists('WCProductCustomType'), 'subscription product class is available in real WooCommerce');
+supcheckout_cert_assert(class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class), 'subscription product class is available in real WooCommerce');
 
 if (!WC()->session) {
     WC()->session = new WC_Session_Handler();
@@ -19,7 +19,7 @@ if (!WC()->session) {
 }
 
 function supcheckout_cert_subscription_product($name, $restricted) {
-    $product = new WCProductCustomType();
+    $product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
     $product->set_name($name);
     $product->set_regular_price('10.00');
     $product->set_price('10.00');

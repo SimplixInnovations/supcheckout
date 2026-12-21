@@ -51,7 +51,9 @@ q11_assert(!q11_contains($phpstan, 'ignoreErrors'), 'Q11 introduces no ignored a
 $product_type_hooks = array(
     "add_filter('product_type_selector', array(self::class, 'addCustomProductType'))",
     "add_filter('woocommerce_product_class', array(self::class, 'mapCustomProductClass'), 10, 2)",
-    "add_action('woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart', 30)",
+    // WordPress.org readiness B3: one add-to-cart template per subscription product type name.
+    'foreach (Keys::subscription_product_types() as $product_type) {',
+    "add_action('woocommerce_' . \$product_type . '_add_to_cart', 'woocommerce_simple_add_to_cart', 30);",
     "add_action('admin_footer', array(self::class, 'customProductTypes'))",
     "add_filter('woocommerce_product_data_tabs', array(self::class, 'addCustomDataTab'))",
     "add_action('woocommerce_product_data_panels', array(self::class, 'addCustomDataPanel'))",
@@ -117,7 +119,7 @@ q11_assert(q11_contains($source, 'private function __construct()'), 'composition
 q11_assert(q11_contains($product_type_source, 'private function __construct()'), 'product-type hooks are explicitly non-instantiable');
 q11_assert(preg_match("/'limit_response_size'\\s*=>\\s*1048576/", $scheduler) === 1, 'subscription provider response body is bounded to 1 MiB');
 q11_assert(preg_match('/strlen\\(\\$response\\)\\s*>=\\s*1048576/', $scheduler) === 1, 'subscription treats a response at the cap as ambiguous and fail closed');
-q11_assert(q11_git_blob_sha($q11_root . '/src/Subscription/Cron/Scheduler.php') === '1fd3b6ba192ebef345ab05eb697063bdccf44ffc', 'protected Scheduler blob remains exact');
+q11_assert(q11_git_blob_sha($q11_root . '/src/Subscription/Cron/Scheduler.php') === '0bf3e59b9a1201ad4d093aea7096cf8959ba2400', 'protected Scheduler blob remains exact');
 q11_assert(q11_git_blob_sha($q11_root . '/src/Subscription/Cron/CycleClaim.php') === '34974720b22b668d230e045b2313ca4ec0cc20cc', 'protected CycleClaim reviewed blob remains exact after identifier-placeholder and warning-boundary hardening');
 
 q11_assert(substr_count($tests, 'public function test_') >= 5, 'Subscription Composition has focused PHPUnit characterization');

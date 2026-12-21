@@ -25,6 +25,18 @@ final class Keys {
     public const EXTENSION_NAMESPACE = 'supcheckout';
     /** The gateway settings option the switch copies into (Keys::settings_sources()). */
     public const SETTINGS_OPTION = 'woocommerce_supcheckout_settings';
+
+    /**
+     * WordPress.org readiness B3: the subscription product type. A product's type is a
+     * single product_type term, so a store is never retyped (like an order's
+     * payment_method): only a fresh install writes the new name; every reader accepts both.
+     */
+    public const SUBSCRIPTION_PRODUCT_TYPE_LEGACY = 'custom_type';
+    public const SUBSCRIPTION_PRODUCT_TYPE = 'supcheckout_subscription';
+
+    /** The My Account subscription-action POST field; follows the switch, both accepted. */
+    public const SUBSCRIPTION_ACTION_FIELD_LEGACY = 'upay_action';
+    public const SUBSCRIPTION_ACTION_FIELD = 'supcheckout_subscription_action';
     /**
      * Takeover-owned per-object audit marker (OrderCopier): JSON of the fingerprints of
      * the value lists the copier copied. Not a copied identity: Rollback's copy removal
@@ -121,7 +133,10 @@ final class Keys {
 
     /** @return array<string,string> Product meta, legacy → new. */
     public static function product_meta() {
-        return array('_upay_disable_subscription' => '_supcheckout_disable_subscription');
+        return array(
+            '_upay_disable_subscription' => '_supcheckout_disable_subscription',
+            '_custom_field_id' => '_supcheckout_subscription_note',
+        );
     }
 
     /** @return array<string,string> Options, legacy → new. */
@@ -278,8 +293,7 @@ final class Keys {
      */
     public static function unchanged_persisted() {
         return array(
-            '_custom_field_id' => 'product meta of the subscription product type (Subscription\Presentation); shared with official 3.1.1 products, read as-is',
-            'custom_type' => 'product_type taxonomy term of the subscription product (WCProductCustomType); shared with official 3.1.1, renaming would retype products',
+            'custom_type' => 'product_type taxonomy term of the subscription product (Subscription\LegacyProductType); shared with official 3.1.1, renaming would retype products, so stores with legacy data keep it and only a fresh install writes supcheckout_subscription (Keys::subscription_product_type())',
             'Special Feature' => 'order-item meta label key, stored translated; the text domain moved upayments -> supcheckout, so historical items keep whatever key string was stored',
             'chosen_payment_method' => 'WooCommerce core session key; its stored value may be upayments for up to 48 h after cutover and must still select our gateway (Keys::is_our_gateway())',
             'payment_method' => 'WooCommerce order field; historical orders keep upayments forever and are matched with Keys::gateway_ids() / Keys::is_our_gateway()',
@@ -498,6 +512,21 @@ final class Keys {
         return self::read(function ($key) use ($post_id) {
             return get_post_meta($post_id, $key, true);
         }, $legacy, false, $exists);
+    }
+
+    /**
+     * Copied product meta write (Keys::product_meta()) under the window model: every name
+     * Keys::write_keys() returns for the current state.
+     *
+     * @param int    $post_id Post / product ID.
+     * @param string $legacy  Legacy post meta key.
+     * @param mixed  $value   Value.
+     * @return void
+     */
+    public static function update_post_meta($post_id, $legacy, $value) {
+        foreach (self::write_keys($legacy) as $name) {
+            update_post_meta($post_id, $name, $value);
+        }
     }
 
     /**
@@ -882,6 +911,42 @@ final class Keys {
             throw new \InvalidArgumentException('Unregistered cron hook: ' . esc_html((string) $legacy));
         }
         return $hooks[$legacy];
+    }
+
+    /**
+     * The subscription product type this store writes: the new name only on a fresh
+     * install (FreshInstall); every store with legacy data keeps `custom_type`, before and
+     * after its takeover, because a product's type term is never rewritten.
+     *
+     * @return string
+     */
+    public static function subscription_product_type() {
+        return TakeoverState::is_fresh_install() ? self::SUBSCRIPTION_PRODUCT_TYPE : self::SUBSCRIPTION_PRODUCT_TYPE_LEGACY;
+    }
+
+    /** @return list<string> Every subscription product type name, in every state. */
+    public static function subscription_product_types() {
+        return array(self::SUBSCRIPTION_PRODUCT_TYPE_LEGACY, self::SUBSCRIPTION_PRODUCT_TYPE);
+    }
+
+    /**
+     * @param mixed $type A product type.
+     * @return bool Whether it is a subscription product type (either name, exact).
+     */
+    public static function is_subscription_product_type($type) {
+        return is_string($type) && in_array($type, self::subscription_product_types(), true);
+    }
+
+    /** @return string The subscription-action POST field forms render right now. */
+    public static function subscription_action_field() {
+        return TakeoverState::is_cut_over() ? self::SUBSCRIPTION_ACTION_FIELD : self::SUBSCRIPTION_ACTION_FIELD_LEGACY;
+    }
+
+    /** @return list<string> Accepted subscription-action POST fields, the current one first. */
+    public static function subscription_action_fields() {
+        $current = self::subscription_action_field();
+        $other = $current === self::SUBSCRIPTION_ACTION_FIELD ? self::SUBSCRIPTION_ACTION_FIELD_LEGACY : self::SUBSCRIPTION_ACTION_FIELD;
+        return array($current, $other);
     }
 
     /** @return string The gateway id in use right now ('upayments' until cutover). */

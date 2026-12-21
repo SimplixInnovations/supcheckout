@@ -102,9 +102,9 @@ supcheckout_cert_assert(
 
 $reset_assets();
 Presentation::register_product_class();
-supcheckout_cert_assert(class_exists('WCProductCustomType'), 'Repeated-render certification can load the real subscription product type');
+supcheckout_cert_assert(class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class), 'Repeated-render certification can load the real subscription product type');
 $previous_cart = WC()->cart;
-WC()->cart = new SUPCheckout_EmbeddedRenderCartProbe(new WCProductCustomType());
+WC()->cart = new SUPCheckout_EmbeddedRenderCartProbe(new \Simplixi\SUPCheckout\Subscription\LegacyProductType());
 $gateway->autoDeduction = 'yes';
 
 ob_start();

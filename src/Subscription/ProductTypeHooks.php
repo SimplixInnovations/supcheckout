@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Subscription;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Subscription\Presentation as SubscriptionPresentation;
+use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
  * Subscription product-data hooks (was the nine global product compatibility
@@ -19,7 +20,10 @@ final class ProductTypeHooks {
     public static function register() {
         add_filter('product_type_selector', array(self::class, 'addCustomProductType'));
         add_filter('woocommerce_product_class', array(self::class, 'mapCustomProductClass'), 10, 2);
-        add_action('woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart', 30);
+        // WordPress.org readiness B3: both subscription product type names, in every state.
+        foreach (Keys::subscription_product_types() as $product_type) {
+            add_action('woocommerce_' . $product_type . '_add_to_cart', 'woocommerce_simple_add_to_cart', 30);
+        }
         add_action('admin_footer', array(self::class, 'customProductTypes'));
         add_filter('woocommerce_product_data_tabs', array(self::class, 'addCustomDataTab'));
         add_action('woocommerce_product_data_panels', array(self::class, 'addCustomDataPanel'));

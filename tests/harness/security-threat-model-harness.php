@@ -133,7 +133,9 @@ sec_assert(strpos($gateway, 'get_post_meta($order_id, "UPayments_WHS"') === fals
 // SEC-02: subscription mutations must be POST + owner + nonce + subscription preflight.
 sec_assert(strpos($subscription_actions, "\$method = isset(\$_SERVER['REQUEST_METHOD'])") !== false, 'subscription handler checks request method');
 sec_assert(strpos($subscription_actions, "\$method !== 'POST'") !== false, 'subscription mutation rejects non-POST requests');
-sec_assert(strpos($subscription_actions, "isset(\$_POST['upay_action'])") !== false, 'subscription mutation reads action from POST');
+// WordPress.org readiness B3: the field name comes from Keys (upay_action until the switch).
+sec_assert(strpos($subscription_actions, 'foreach (Keys::subscription_action_fields() as $field)') !== false
+    && strpos($subscription_actions, 'if (isset($_POST[$field])) {') !== false, 'subscription mutation reads action from POST');
 sec_assert(strpos($subscription_actions, "isset(\$_POST['order_id'])") !== false, 'subscription mutation reads order id from POST');
 sec_assert(strpos($subscription_presentation, "wp_nonce_field('upay_unsubscribe_' . \$order->get_id(), '_wpnonce', false)") !== false, 'unsubscribe form emits POST nonce field');
 sec_assert(strpos($subscription_presentation, "wp_nonce_field('upay_' . \$action . '_' . \$order->get_id(), '_wpnonce', false)") !== false, 'pause/resume form emits POST nonce field');
