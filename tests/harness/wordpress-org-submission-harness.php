@@ -76,6 +76,71 @@ wporg_assert(
 );
 wporg_assert(stripos($readme, 'guaranteed PCI') === false && stripos($readme, 'PCI compliant plugin') === false, 'readme makes no plugin-level PCI compliance guarantee');
 
+// S4: Contributors names the owner's WordPress.org username.
+wporg_assert(preg_match('/^Contributors: simplixinnovations$/m', $readme) === 1, 'readme Contributors is the owner\'s WordPress.org username (S4)');
+// S9: a merchant-facing product page, not a certification ledger.
+foreach (array('== Description ==', '== Installation ==', '== Frequently Asked Questions ==', '== External services ==', '== Credits ==', '== Changelog ==') as $section) {
+    wporg_assert(strpos($readme, $section) !== false, 'readme has the section ' . $section . ' (S9)');
+}
+foreach (array('Deterministic', 'certification', 'Plugin Check', 'release-engineering', 'harness', 'Canonical package') as $ledger_word) {
+    wporg_assert(stripos($readme, $ledger_word) === false, 'readme reads as a product page, not an engineering ledger: no "' . $ledger_word . '" (S9)');
+}
+wporg_assert(preg_match('/= 0\.1\.0 =\s*\n\* Initial release\./', $readme) === 1, 'readme changelog starts at 0.1.0 with "Initial release." (S9)');
+wporg_assert(stripos($readme, 'Secret Key (HMAC)') !== false, 'readme installation names the Secret Key (HMAC) step');
+wporg_assert(stripos($readme, 'uninstall') !== false && stripos($readme, 'keeps') !== false, 'readme FAQ says uninstall keeps settings and order data (S9, N6)');
+// B2: the External services section names both hosts, signing, the data per call and when.
+$external = '';
+if (preg_match('/== External services ==(.*?)(?:\n== |\z)/s', $readme, $external_match) === 1) {
+    $external = $external_match[1];
+}
+wporg_assert($external !== '', 'readme has an External services section body (B2)');
+foreach (array(
+    'https://apiv2api.upayments.com/api/v1/' => 'the live host',
+    'https://sandboxapi.upayments.com/api/v1/' => 'the sandbox host',
+    'HMAC' => 'that requests are signed with the Secret Key (HMAC)',
+    'check-payment-button-status' => 'the payment-method check',
+    'charge' => 'the payment creation call',
+    'create-customer-unique-token' => 'the customer token call',
+    'retrieve-customer-cards' => 'the saved-card listing',
+    'get-payment-status' => 'the payment status check',
+    'auto-deduct' => 'the paused renewal charge call',
+    'https://upayments.com/en/terms-of-service' => 'the provider terms',
+    'privacy' => 'where the provider\'s privacy terms are',
+) as $needle => $what) {
+    wporg_assert(stripos($external, $needle) !== false, 'External services names ' . $what . ' (B2)');
+}
+// Every route the code sends to is named, and every host the code uses is named.
+$routes_in_code = array();
+foreach (array('src/Gateway/Gateway.php', 'src/Payment/CheckoutOrchestrator.php', 'src/Payment/StatusVerifier.php', 'src/Subscription/Cron/Scheduler.php', 'src/Provider/EndpointResolver.php') as $egress_file) {
+    $egress = wporg_read($root, $egress_file);
+    preg_match_all("/(?:execute_upayments_request|execute_request|getAPIUrl)\(\s*'([a-z-]+)/", $egress, $route_matches);
+    preg_match_all("/const [A-Z_]+ = '([a-z]+(?:-[a-z]+)+)';/", $egress, $const_matches);
+    $routes_in_code = array_merge($routes_in_code, $route_matches[1], $const_matches[1]);
+}
+$routes_in_code = array_values(array_unique($routes_in_code));
+sort($routes_in_code);
+wporg_assert(count($routes_in_code) >= 6, 'harness found the provider routes in the code: ' . implode(', ', $routes_in_code));
+foreach ($routes_in_code as $route) {
+    wporg_assert(strpos($external, $route) !== false, 'External services names the provider route the code calls: ' . $route);
+}
+$resolver = wporg_read($root, 'src/Provider/EndpointResolver.php');
+preg_match_all("/_BASE = '([^']+)';/", $resolver, $base_matches);
+wporg_assert(count($base_matches[1]) === 2, 'harness reads both provider hosts from EndpointResolver');
+foreach ($base_matches[1] as $base) {
+    wporg_assert(strpos($external, $base) !== false, 'External services names the host the code uses: ' . $base);
+}
+// B4: upstream attribution.
+wporg_assert(strpos($readme, '== Credits ==') !== false && strpos($readme, 'https://github.com/upaymentskwt/woocommerce') !== false && strpos($readme, 'not affiliated with or endorsed by UPayments') !== false, 'readme Credits names the upstream MIT plugin and the non-affiliation (B4)');
+$license = wporg_read($root, 'LICENSE');
+wporg_assert(strpos($license, 'Copyright (c) 2026 Simplix Innovations') !== false, 'LICENSE keeps the Simplix Innovations notice');
+wporg_assert(
+    strpos($license, 'Portions derived from the UPayments WooCommerce plugin (https://github.com/upaymentskwt/woocommerce), Copyright (c) 2023 UPayments Company, licensed under the MIT License') !== false
+        && substr_count($license, 'Permission is hereby granted, free of charge') === 2,
+    'LICENSE carries the upstream MIT copyright and permission notice (B4)'
+);
+// S3: WordPress resolves the WooCommerce dependency itself (6.5+).
+wporg_assert(preg_match('/^ \* Requires Plugins: woocommerce$/m', $plugin) === 1, 'plugin header declares Requires Plugins: woocommerce (S3)');
+
 wporg_assert(strpos($plugin, 'Plugin Name: SUPCheckout for UPayments') !== false, 'plugin header uses canonical product name');
 wporg_assert(
     preg_match('/^[ \t\/*#@]*Tested up to:/mi', $plugin) === 0,

@@ -70,7 +70,14 @@ use Simplixi\SUPCheckout\Release\Identity;
 // Public product header: canonical SUPCheckout identity on the independent 0.x line.
 p0_assert(p0_header_value($bootstrap, 'Plugin Name') === 'SUPCheckout for UPayments', 'public header exposes canonical SUPCheckout product name');
 p0_assert(p0_header_value($bootstrap, 'Plugin URI') === 'https://github.com/SimplixInnovations/supcheckout', 'plugin URI exposes canonical SUPCheckout repository target');
-p0_assert(p0_header_value($bootstrap, 'Description') === 'Independently engineered UPayments payment integration for WooCommerce by Simplix Innovations.', 'plugin description remains provider-accurate during identity transition');
+// B4 (WordPress.org readiness): the code derives from the MIT-licensed UPayments plugin, so the
+// description no longer claims independent engineering; LICENSE and readme Credits carry the lineage.
+p0_assert(p0_header_value($bootstrap, 'Description') === 'Take UPayments payments in WooCommerce checkout. Built and maintained by Simplix Innovations.', 'plugin description is provider-accurate and claims no independent engineering');
+p0_assert(stripos($bootstrap, 'Independently engineered') === false, 'plugin header no longer says "Independently engineered" (B4)');
+// S3: WordPress 6.5+ plugin dependencies; the Requirements notice stays as a fallback.
+p0_assert(p0_header_value($bootstrap, 'Requires Plugins') === 'woocommerce', 'plugin header declares Requires Plugins: woocommerce (S3)');
+// N1: the header and the readme declare the same license and license URI.
+p0_assert(p0_header_value($bootstrap, 'License URI') === 'https://opensource.org/license/mit/', 'plugin header names the MIT license URI, as the readme does');
 p0_assert(p0_header_value($bootstrap, 'Version') === Identity::VERSION, 'header version matches canonical release identity');
 p0_assert(p0_header_value($bootstrap, 'Author') === 'Simplix Innovations', 'plugin author is Simplix Innovations');
 p0_assert(p0_header_value($bootstrap, 'Author URI') === 'https://simplixi.com', 'author URI is Simplix');
