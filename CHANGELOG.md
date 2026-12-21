@@ -20,6 +20,35 @@ The project is still in pre-release engineering hardening. Entries below are eng
 - **`lucide-react` 1.88.0** in the (unshipped) admin bundle; its third-party notice and the Arabic script translations follow the rebuilt chunk.
 - **Arabic** for every new or changed string.
 
+### WordPress.org readiness: our own names on fresh installs (B3, I-6)
+
+- **A new store starts on SUPCheckout's own names (B3).** On the first boot that finds no takeover-state record (activation included), `src/Takeover/FreshInstall.php` classifies the site once:
+  - **fresh**, no legacy footprint: the site is recorded `finalized` with `fresh_install: true` and no cutover;
+  - **legacy**, any footprint: the `idle` state the store always read as, with every legacy identity kept. A footprint is the official plugin's files or data, SUPCheckout's own legacy names, the `custom_type` term, a saved `upayments` card or an `upayments` order;
+  - **unknown**, a check that cannot answer: nothing is recorded and the legacy names stay. A short, non-autoloaded retry marker (`supcheckout_fresh_install_retry_at`, never a decision) runs the scan again after 15 minutes.
+
+  The scan is read-only and never changes existing data. Network activation classifies each site on its own first boot.
+- **What a fresh store persists.**
+  - Gateway, payment method and Blocks / Store API ID `supcheckout`.
+  - Settings in `woocommerce_supcheckout_settings`.
+  - Callback URLs on the `supcheckout` WC-API route.
+  - The `supcheckout_*` options, cron hooks and billing table, and the `_supcheckout_*` order, product and user meta.
+  - Product type `supcheckout_subscription` and note meta `_supcheckout_subscription_note`.
+  - Subscription action POST field `supcheckout_subscription_action`.
+
+  Before this change every store used `upayments`, `woocommerce_upayments_settings`, `custom_type` and `upay_action`. Code keyed on `payment_method === 'upayments'` or on `woocommerce_upayments_settings` sees the new names on a new store; `Keys::gateway_ids()` and `Keys::is_our_gateway()` match both.
+- **Stores with legacy data are unchanged.**
+  - The `wc_upayments` callback route is still served on every store, permanently.
+  - Stores with legacy data keep `custom_type` and `_custom_field_id`, before and after a switch, because a product's type term is never rewritten and `_custom_field_id` is generic.
+  - The subscription forms post `upay_action` until cutover and `supcheckout_subscription_action` after it; both are accepted.
+- **A fresh store recognises only `supcheckout_subscription` (final review F9).** A `custom_type` product another plugin adds later keeps its own class and is not treated as a SUPCheckout subscription.
+- **The update-checker names are matched exactly (final review F4).** The classification treats only the official `-V<version>` update-checker names as a footprint, as Preflight and Finalize do. The bare `upayments` slug, in options, network options or cron, does not keep a store on the legacy names.
+- **Rollback, abort, Finalize and the switch have nothing to do on a fresh store.**
+  - Rollback, abort and Finalize report `nothing_to_do` and write nothing.
+  - The switch says the store started on SUPCheckout.
+  - The self-test reports that the store has used SUPCheckout from the start.
+- **A callback with a malformed track ID writes nothing (I-6).** A callback whose track ID fails `StatusVerifier::TRACK_ID_PATTERN` (a dot segment, for example) is refused before it writes the status-check limiter meta or the sweep cursor. A valid track ID is handled as before.
+
 ### WordPress.org readiness: the takeover never changes another plugin's activation or deletes its data (B1, S1, R1, R3)
 
 - **SUPCheckout never deactivates or activates the official UPayments plugin.** WordPress.org does not allow a plugin to change another plugin's activation status. When a switch reaches its cutover, or a rollback or finalize starts, with UPayments active, the step stops with `official_active` (REST: 409 with `hint`, for example "Deactivate the plugin named "UPayments" (by UPayments Company) on the Plugins screen, not "SUPCheckout for UPayments". Then run the switch again (wp supcheckout takeover run).", and `plugins_url`, the Plugins screen searched for "UPayments Plugin", which lists the official plugin and never SUPCheckout itself; a user without `activate_plugins` is asked to have an administrator deactivate it; WP-CLI: exit 2 with the same instruction and the `wp plugin deactivate` command). After the administrator deactivates it, running the step again continues from where it stopped. A store already cut over whose UPayments is active again stops with `official_still_active` (exit 7) the same way.
