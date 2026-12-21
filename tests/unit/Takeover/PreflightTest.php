@@ -53,6 +53,8 @@ final class PreflightTest extends TestCase {
             // A5-04 and the A5-03 disclosure: added, every earlier code is unchanged.
             'settings_target_foreign' => 'blocking',
             'orders_to_copy' => 'fact',
+            // Official 3.2 customer-token user meta: added, every earlier code is unchanged.
+            'official_only_user_meta' => 'fact',
         ), Preflight::codes());
     }
 
@@ -690,6 +692,109 @@ final class PreflightTest extends TestCase {
         )));
         $fact = PreflightFixtures::find($report['facts'], 'official_only_names');
         self::assertSame(array('upayments_cron_lock'), $fact['data']['transients']);
+    }
+
+    public function test_official_3_1_2_update_checker_names_are_reported_and_sibling_slugs_are_not(): void {
+        // The fake database returns every listed row whatever the WHERE clause, so the
+        // siblings also prove the PHP-side match is exact.
+        $siblings = array('external_updates-woocommerce-upayments-kfast', 'external_updates-upayments-kfast', 'external_updates-upayments-V2.2.1-kfast');
+        $db = PreflightFixtures::db(array('option_name IN (' => array_merge(array('external_updates-woocommerce-upayments'), $siblings)));
+        $report = Preflight::run_with(PreflightFixtures::env(array(
+            'db' => $db,
+            'option_values' => PreflightFixtures::minimal()['option_values'] + array('cron' => array(
+                1800000200 => array('puc_cron_check_updates-woocommerce-upayments' => array(), 'puc_cron_check_updates-woocommerce-upayments-kfast' => array()),
+                1800000300 => array('puc_cron_check_updates-upayments-kfast' => array()),
+                'version' => 2,
+            )),
+        )));
+
+        $fact = PreflightFixtures::find($report['facts'], 'official_only_names');
+        self::assertSame(array(
+            'options' => array('external_updates-woocommerce-upayments'),
+            'transients' => array(),
+            'cron_hooks' => array('puc_cron_check_updates-woocommerce-upayments'),
+        ), $fact['data']);
+        $args = $db->executed_matching('option_name IN (')[0]['args'];
+        self::assertContains('external_updates-woocommerce-upayments', $args, 'an exact name, not a LIKE prefix');
+        self::assertNotContains('external\\_updates-woocommerce-upayments%', $args);
+        self::assertTrue(PreflightFixtures::find($report['facts'], 'leftovers')['data']['update_checker']);
+    }
+
+    public function test_a_sibling_update_checker_alone_is_not_official_data(): void {
+        $db = PreflightFixtures::db(array('option_name IN (' => array('external_updates-woocommerce-upayments-kfast')));
+        $report = Preflight::run_with(PreflightFixtures::env(array(
+            'db' => $db,
+            'option_values' => PreflightFixtures::minimal()['option_values'] + array('cron' => array(
+                1800000200 => array('puc_cron_check_updates-woocommerce-upayments-kfast' => array()),
+                'version' => 2,
+            )),
+        )));
+
+        self::assertNull(PreflightFixtures::find($report['facts'], 'official_only_names'));
+        $leftovers = PreflightFixtures::find($report['facts'], 'leftovers');
+        self::assertTrue($leftovers === null || $leftovers['data']['update_checker'] === false, (string) json_encode($leftovers));
+    }
+
+    public function test_the_official_customer_token_user_meta_is_reported_by_user_count_only(): void {
+        // Evidence of the official plugin: an installed official UPayments.php.
+        $dir = PreflightFixtures::plugins_dir(array('upayments' => '3.2.6'));
+        try {
+            $db = PreflightFixtures::db(array('AS official_user_meta' => '3'));
+            $report = Preflight::run_with(PreflightFixtures::env(array('db' => $db, 'plugins_dir' => $dir)));
+        } finally {
+            PreflightFixtures::remove_dir($dir);
+        }
+
+        $fact = PreflightFixtures::find($report['facts'], 'official_only_user_meta');
+        self::assertNotNull($fact);
+        self::assertSame(array('user_meta' => array('customer_unique_token' => 3)), $fact['data'], 'key names and user counts, never a value');
+        $query = $db->executed_matching('AS official_user_meta')[0];
+        self::assertSame(array('wp_usermeta', 'customer_unique_token'), $query['args']);
+        self::assertStringNotContainsString('meta_value', $query['query']);
+        // Neutral wording: kept, never read or deleted; never advice to delete it; the count's scope is stated.
+        self::assertStringContainsString('customer_unique_token', $fact['message']);
+        self::assertStringContainsString('written by the official UPayments plugin 3.2+', $fact['message']);
+        self::assertStringContainsString('is kept; SUPCheckout never reads or deletes it', $fact['message']);
+        self::assertStringContainsString('network', $fact['message']);
+        self::assertStringNotContainsString('delete it yourself', $fact['message']);
+        self::assertStringNotContainsString('if you no longer need', $fact['message']);
+    }
+
+    public function test_the_customer_token_user_meta_is_reported_only_with_other_official_evidence(): void {
+        // customer_unique_token is not a namespaced key: without other evidence of the
+        // official plugin it may belong to another plugin, so it is not reported.
+        foreach (array(
+            'no evidence' => array(),
+            'only the shared gateway-template option' => array('your_gateway_version'),
+            'only a sibling update checker' => array('external_updates-woocommerce-upayments-kfast'),
+        ) as $case => $rows) {
+            $db = PreflightFixtures::db(array('AS official_user_meta' => '3', 'option_name IN (' => $rows));
+            $report = Preflight::run_with(PreflightFixtures::env(array('db' => $db)));
+            self::assertNull(PreflightFixtures::find($report['facts'], 'official_only_user_meta'), $case);
+            self::assertSame(array(), $db->executed_matching('AS official_user_meta'), $case . ': not even counted');
+        }
+
+        foreach (array(
+            'an official-only option' => array('option_name IN (' => array('upay_subscription_settings')),
+            'the official update checker' => array('option_name IN (' => array('external_updates-woocommerce-upayments')),
+            'the official cron lock' => array('option_name IN (' => array('_transient_upayments_cron_lock')),
+        ) as $case => $responses) {
+            $db = PreflightFixtures::db($responses + array('AS official_user_meta' => '2'));
+            $report = Preflight::run_with(PreflightFixtures::env(array('db' => $db)));
+            $fact = PreflightFixtures::find($report['facts'], 'official_only_user_meta');
+            self::assertNotNull($fact, $case);
+            self::assertSame(array('customer_unique_token' => 2), $fact['data']['user_meta'], $case);
+        }
+
+        $db = PreflightFixtures::db(array('AS official_user_meta' => '2'));
+        $report = Preflight::run_with(PreflightFixtures::env(array(
+            'db' => $db,
+            'option_values' => PreflightFixtures::minimal()['option_values'] + array('cron' => array(
+                1800000100 => array('upay_hourly_cron_job' => array()),
+                'version' => 2,
+            )),
+        )));
+        self::assertNotNull(PreflightFixtures::find($report['facts'], 'official_only_user_meta'), 'an official cron hook');
     }
 
     public function test_upay_subscriptions_table_present_is_reported_and_never_touched(): void {

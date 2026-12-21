@@ -2,16 +2,21 @@
 """Release upstream currentness — query authoritative release metadata.
 
 Compares certified WordPress/WooCommerce pins against the highest stable
-patch in each supported minor. Fail closed when upstream truth cannot be
-established (network/malformed). Never used in ordinary PR CI.
+patch in each supported minor, and fails closed when upstream has a stable
+minor line newer than the highest certified line (printed as
+`NEW_UPSTREAM_LINE wp 7.3` / `NEW_UPSTREAM_LINE wc 11.5`). Fail closed when
+upstream truth cannot be established (network/malformed, or a stable upstream
+version the tool cannot parse, such as a four-part `11.4.1.1`). Never used in
+ordinary PR CI.
 
 Usage:
   python3 scripts/check-release-upstream-currentness.py \
-    --wp-certified 6.9.11,7.0.8,7.1.4 \
-    --wc-certified 10.8.1,11.0.1,11.1.2 \
+    --wp-certified 6.9.12,7.0.9,7.1.5,7.2 \
+    --wc-certified 10.8.2,11.2.3,11.3.2,11.4.1 \
     [--offline-wp-file fixtures.json] [--offline-wc-file fixtures.json]
 
-Exit 0 CURRENT / 2 STALE_UPSTREAM_CERTIFICATION / 3 UNKNOWN_UPSTREAM / 64 usage
+Exit 0 CURRENT / 2 STALE_UPSTREAM_CERTIFICATION (a newer patch of a certified
+line, or a newer stable line) / 3 UNKNOWN_UPSTREAM / 64 usage
 """
 from __future__ import annotations
 
@@ -28,6 +33,9 @@ WC_RELEASES_API = (
 )
 # Prerelease markers that must never be treated as stable.
 PRERELEASE = re.compile(r"(alpha|beta|rc|dev|nightly)", re.IGNORECASE)
+# A WooCommerce core version starts with <major>.<minor>; the WooCommerce repository also
+# publishes releases of other packages (for example `purple-1.1.0`), which are not core.
+CORE_VERSION_LIKE = re.compile(r"^\d+\.\d+")
 
 
 def parse_version(v: str) -> tuple[int, ...]:
@@ -83,6 +91,25 @@ def wc_versions_from_payload(payload) -> list[str]:
     return out
 
 
+def unparsable_stable(versions: list[str], core_only: bool) -> list[str]:
+    """Stable (not prerelease-marked) versions that parse_version() rejects.
+
+    With core_only, only versions that look like a core version (`<major>.<minor>...`)
+    count; anything else in the payload is another package's release.
+    """
+    out = []
+    for v in versions:
+        if PRERELEASE.search(v):
+            continue
+        if core_only and not CORE_VERSION_LIKE.match(v.strip()):
+            continue
+        try:
+            parse_version(v)
+        except ValueError:
+            out.append(v)
+    return out
+
+
 def highest_stable_for_minor(versions: list[str], minor: tuple[int, int]) -> str | None:
     best = None
     best_key = None
@@ -99,6 +126,26 @@ def highest_stable_for_minor(versions: list[str], minor: tuple[int, int]) -> str
             best_key = key
             best = v
     return best
+
+
+def newer_stable_lines(versions: list[str], certified_lines: list[tuple[int, int]]) -> list[str]:
+    """Stable upstream minor lines above the highest certified line, ascending.
+
+    Prerelease-marked or unparsable versions never count as a stable line;
+    lines below the highest certified line are not new lines.
+    """
+    highest = max(certified_lines)
+    lines = set()
+    for v in versions:
+        if PRERELEASE.search(v):
+            continue
+        try:
+            key = parse_version(v)
+        except ValueError:
+            continue
+        if (key[0], key[1]) > highest:
+            lines.add((key[0], key[1]))
+    return [f"{major}.{minor}" for major, minor in sorted(lines)]
 
 
 def compare(certified: dict[str, str], current: dict[str, str]) -> tuple[str, list[str]]:
@@ -158,6 +205,15 @@ def main(argv: list[str]) -> int:
         print("UNKNOWN_UPSTREAM: malformed or empty upstream payload")
         return 3
 
+    # Fail closed: a stable version the tool cannot parse may be newer than the pins.
+    # The WordPress payload carries core versions only; the WooCommerce releases also
+    # carry other packages, so only core-looking tags count there.
+    unparsable = [f"wp {v}" for v in unparsable_stable(wp_versions, core_only=False)]
+    unparsable += [f"wc {v}" for v in unparsable_stable(wc_versions, core_only=True)]
+    if unparsable:
+        print("UNKNOWN_UPSTREAM: unparsable stable upstream version(s): " + ", ".join(unparsable))
+        return 3
+
     wp_current = {}
     wc_current = {}
     for minor in wp_branches:
@@ -179,6 +235,8 @@ def main(argv: list[str]) -> int:
     status_wp, diffs_wp = compare(wp_cert_map, wp_current)
     status_wc, diffs_wc = compare(wc_cert_map, wc_current)
     diffs = diffs_wp + diffs_wc
+    diffs += [f"NEW_UPSTREAM_LINE wp {line}" for line in newer_stable_lines(wp_versions, wp_branches)]
+    diffs += [f"NEW_UPSTREAM_LINE wc {line}" for line in newer_stable_lines(wc_versions, wc_branches)]
     if "UNKNOWN_UPSTREAM" in (status_wp, status_wc):
         print("UNKNOWN_UPSTREAM")
         for d in diffs:

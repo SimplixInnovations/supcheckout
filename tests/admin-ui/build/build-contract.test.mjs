@@ -252,7 +252,7 @@ test( 'the human-readable notices file ships next to the bundle', () => {
 test( 'Base UI is bundled, noticed and licensed', () => {
 	expect( readJson( 'assets/admin/build/third-party-notices.json' ) ).toEqual(
 		expect.arrayContaining( [
-			{ name: '@base-ui/react', version: '1.8.0', license: 'MIT' },
+			{ name: '@base-ui/react', version: '1.9.0', license: 'MIT' },
 		] )
 	);
 	expect(

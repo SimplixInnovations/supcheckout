@@ -2,7 +2,7 @@
  * Contract for the permanent Admin UI Certification workflow: the drift and
  * toolchain checks it must keep.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -61,13 +61,13 @@ test( 'the gate also needs the browser lane and fails on its skip or cancel', ()
 	expect( gate ).toContain( '"$BROWSER_RESULT" != success' );
 } );
 
-test( 'the browser lane runs real WordPress 6.9.11/WC 10.8.1 and 7.1.4/WC 11.1.2', () => {
+test( 'the browser lane runs real WordPress 6.9.12/WC 10.8.2 and 7.2/WC 11.4.1', () => {
 	const browser = job( 'browser' );
 	expect( browser ).toMatch(
-		/- wordpress: '6\.9\.11'\n\s+woocommerce: '10\.8\.1'/
+		/- wordpress: '6\.9\.12'\n\s+woocommerce: '10\.8\.2'/
 	);
 	expect( browser ).toMatch(
-		/- wordpress: '7\.1\.4'\n\s+woocommerce: '11\.1\.2'/
+		/- wordpress: '7\.2'\n\s+woocommerce: '11\.4\.1'/
 	);
 	expect( browser ).toContain( 'fail-fast: false' );
 	expect( browser ).toContain( "php-version: '8.3'" );
@@ -128,7 +128,7 @@ test( 'test:browser runs exactly the four browser projects', () => {
 	);
 } );
 
-test( 'the visual lane runs real WordPress 7.1.4/WC 11.1.2 on PHP 8.3 at the exact head', () => {
+test( 'the visual lane runs real WordPress 7.2/WC 11.4.1 on PHP 8.3 at the exact head', () => {
 	const visual = job( 'visual' );
 	// Baselines are Linux pixels of one OS image: moving it is a deliberate
 	// regeneration PR, never a silent runner-image update.
@@ -139,8 +139,8 @@ test( 'the visual lane runs real WordPress 7.1.4/WC 11.1.2 on PHP 8.3 at the exa
 	expect( visual ).toContain(
 		'test "$(git rev-parse HEAD)" = "$ADMIN_UI_SOURCE_SHA"'
 	);
-	expect( visual ).toContain( "SUP_UI_WP_VERSION: '7.1.4'" );
-	expect( visual ).toContain( "SUP_UI_WC_VERSION: '11.1.2'" );
+	expect( visual ).toContain( "SUP_UI_WP_VERSION: '7.2'" );
+	expect( visual ).toContain( "SUP_UI_WC_VERSION: '11.4.1'" );
 	expect( visual ).toContain( "php-version: '8.3'" );
 	expect( visual ).toContain(
 		'bash scripts/install-wp-test-environment.sh "$SUP_UI_WP_VERSION" "$SUP_UI_WC_VERSION"'
@@ -229,4 +229,33 @@ test( 'test:visual runs exactly the four visual projects', () => {
 	expect( pkg.scripts[ 'test:visual' ] ).toBe(
 		'playwright test --config tests/admin-ui/playwright.config.ts --project=visual-light-ltr --project=visual-dark-ltr --project=visual-light-rtl --project=visual-dark-rtl'
 	);
+} );
+
+test( 'every job that installs Playwright browsers runs on ubuntu-24.04', () => {
+	// Playwright refuses Chromium on newer runner images (ubuntu-latest moved to
+	// 26.04), so a browser install must never follow ubuntu-latest.
+	const dir = join( ROOT, '.github/workflows' );
+	const installers = [];
+	for ( const file of readdirSync( dir ).filter( ( f ) =>
+		f.endsWith( '.yml' )
+	) ) {
+		const text = readFileSync( join( dir, file ), 'utf8' );
+		const body = text.slice( text.indexOf( '\njobs:\n' ) );
+		for ( const block of body
+			.split( /\n(?=  [a-z0-9_-]+:\n)/ )
+			.slice( 1 ) ) {
+			if ( ! block.includes( 'playwright install' ) ) {
+				continue;
+			}
+			installers.push( `${ file }:${ block.split( ':' )[ 0 ].trim() }` );
+			expect(
+				`${ file } ${ block.match( /runs-on: (.+)/ )?.[ 1 ] }`
+			).toBe( `${ file } ubuntu-24.04` );
+		}
+	}
+	expect( installers.sort() ).toEqual( [
+		'admin-ui-certification.yml:browser',
+		'admin-ui-certification.yml:visual',
+		'r6-final-evidence.yml:browser-rtl-axe',
+	] );
 } );

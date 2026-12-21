@@ -499,6 +499,14 @@ final class FakeCopyStore implements FinalizeStore {
         return !empty($this->named_tables[$unprefixed]);
     }
 
+    public function users_with_meta($key) {
+        $users = 0;
+        foreach ($this->user_meta as $meta) {
+            $users += empty($meta[$key]) ? 0 : 1;
+        }
+        return $users;
+    }
+
     public function table_rows_updated_after($which, $since_gmt) {
         if (!$this->table_exists($which)) {
             return 0;

@@ -40,7 +40,7 @@ jobs:
           curl -fsSL https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar -o /tmp/wp-cli.phar
           echo 'ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c  /tmp/wp-cli.phar' | sha256sum -c -
           chmod +x /tmp/wp-cli.phar
-      - name: Install WordPress + WooCommerce 11.1.2
+      - name: Install WordPress + WooCommerce 11.4.1
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
           SUPCHECKOUT_DB_NAME: wordpress
@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           sudo service mysql start
           mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS wordpress;"
-          bash scripts/install-wp-test-environment.sh 7.1.4 11.1.2 "$RUNNER_TEMP/wordpress"
+          bash scripts/install-wp-test-environment.sh 7.2 11.4.1 "$RUNNER_TEMP/wordpress"
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
           if [[ "${{ matrix.storage }}" == "hpos" ]]; then
             /tmp/wp-cli.phar option update woocommerce_custom_orders_table_enabled yes --path="$RUNNER_TEMP/wordpress"
@@ -123,7 +123,7 @@ jobs:
           set -euo pipefail
           sudo service mysql start
           mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS wordpress;"
-          bash scripts/install-wp-test-environment.sh 7.1.4 11.1.2 "$RUNNER_TEMP/wordpress"
+          bash scripts/install-wp-test-environment.sh 7.2 11.4.1 "$RUNNER_TEMP/wordpress"
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
           /tmp/wp-cli.phar option update woocommerce_coming_soon no --path="$RUNNER_TEMP/wordpress"
       - name: Resolve fixture URLs and run proxy + DAST
@@ -144,7 +144,8 @@ jobs:
 
   browser-rtl-axe:
     name: Browser / RTL / Axe
-    runs-on: ubuntu-latest
+    # Playwright installs browsers only on images it supports; ubuntu-latest moved to 26.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
@@ -152,7 +153,7 @@ jobs:
           php-version: '8.3'
           extensions: mysqli, curl, mbstring, zip, intl
           coverage: none
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Install pinned wp-cli
@@ -171,7 +172,7 @@ jobs:
           set -euo pipefail
           sudo service mysql start
           mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS wordpress;"
-          bash scripts/install-wp-test-environment.sh 7.1.4 11.1.2 "$RUNNER_TEMP/wordpress"
+          bash scripts/install-wp-test-environment.sh 7.2 11.4.1 "$RUNNER_TEMP/wordpress"
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
           /tmp/wp-cli.phar option update woocommerce_coming_soon no --path="$RUNNER_TEMP/wordpress"
       - name: Install Playwright + axe

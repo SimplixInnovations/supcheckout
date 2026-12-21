@@ -1,6 +1,6 @@
 /**
  * Actions and form controls in real wp-admin (SP1 Task 5, Review Focus 3):
- * WordPress admin form CSS never reaches our controls on WP 6.9 or 7.1,
+ * WordPress admin form CSS never reaches our controls on WP 6.9 or 7.2,
  * targets are at least 24 px, the keyboard reaches every control in order
  * with a visible focus ring (also under forced colors), the controls follow
  * the inline direction in RTL, ThemeToggle drives the scoped roots, and the

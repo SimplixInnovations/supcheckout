@@ -36,6 +36,9 @@ final class Keys {
      * Keys::official_only()). Finalize removes the option but only reports the page.
      */
     public const OFFICIAL_BLOCK_CHECKOUT_PAGE_OPTION = 'upayments_block_checkout_page_id';
+    /** The official 3.1.2+ update checker (slug `woocommerce-upayments`): exact names. */
+    public const OFFICIAL_UPDATE_CHECKER_OPTION = 'external_updates-woocommerce-upayments';
+    public const OFFICIAL_UPDATE_CHECKER_CRON = 'puc_cron_check_updates-woocommerce-upayments';
 
     /**
      * Both gateway identities, for wc_get_orders(array('payment_method' => ...)) queries.
@@ -204,23 +207,58 @@ final class Keys {
      * Subscription\Manager listener, removed in 0b Task 7: nothing ever fired its hook).
      * Nothing copies them. Preflight reports them;
      * Finalize clears the options, transients and cron hooks, but only reports the
-     * tables and never drops them.
+     * user meta and the tables and never deletes them.
      *
-     * The update-checker names are prefixes: their suffix carries the official
-     * plugin's update-checker slug, which differs between releases.
+     * The update-checker names carry the official plugin's update-checker slug, which
+     * changed between releases. Up to 3.1.1 it is `upayments-V2.2.1`, a version-carrying
+     * suffix, so those names are version-agnostic prefixes that match only the bare prefix
+     * or the prefix plus `-V<version>` (is_official_update_checker_name()). Since 3.1.2
+     * (first tagged as 3.2.0) it is the fixed `woocommerce-upayments`, so those names are
+     * exact. Neither matches a sibling slug such as `woocommerce-upayments-kfast`, which
+     * another update-checker plugin may own.
      *
-     * @return array{options:list<string>,option_prefixes:list<string>,transients:list<string>,cron_hooks:list<string>,cron_hook_prefixes:list<string>,tables:list<string>}
+     * The user meta is customer data, not plumbing: official 3.2 stores a KFAST customer
+     * token derived from the billing phone in `customer_unique_token`. SUPCheckout never
+     * reads, copies or deletes it: Finalize keeps it (like the tables), because removing it
+     * would destroy the only copy of data the merchant may still need. The key is not
+     * namespaced, so Preflight and Finalize report the number of users holding it (never a
+     * value) only when other evidence of the official plugin exists.
+     *
+     * @return array{options:list<string>,option_prefixes:list<string>,transients:list<string>,cron_hooks:list<string>,cron_hook_prefixes:list<string>,user_meta:list<string>,tables:list<string>}
      */
     public static function official_only() {
         return array(
             'options' => array('your_gateway_version', self::OFFICIAL_BLOCK_CHECKOUT_PAGE_OPTION,
-                'woocommerce_upayments_enable_block_checkout', 'upayments_maat', 'upay_subscription_settings'),
+                'woocommerce_upayments_enable_block_checkout', 'upayments_maat', 'upay_subscription_settings',
+                self::OFFICIAL_UPDATE_CHECKER_OPTION),
             'option_prefixes' => array('external_updates-upayments'),
             'transients' => array('upayments_cron_lock'),
-            'cron_hooks' => array('upay_hourly_cron_job'),
+            'cron_hooks' => array('upay_hourly_cron_job', self::OFFICIAL_UPDATE_CHECKER_CRON),
             'cron_hook_prefixes' => array('puc_cron_check_updates-upayments'),
+            'user_meta' => array('customer_unique_token'),
             'tables' => array('upay_subscriptions'),
         );
+    }
+
+    /**
+     * Whether a name is an official update-checker name under one of the version-agnostic
+     * prefixes of official_only(): the bare prefix, or the prefix plus `-V<version>`.
+     *
+     * @param string       $name     Option name or cron hook.
+     * @param list<string> $prefixes official_only()['option_prefixes'] or ['cron_hook_prefixes'].
+     * @return bool
+     */
+    public static function is_official_update_checker_name($name, array $prefixes) {
+        $name = (string) $name;
+        foreach ($prefixes as $prefix) {
+            if ($name === $prefix) {
+                return true;
+            }
+            if (strpos($name, $prefix) === 0 && preg_match('/^-V[0-9]+(?:\.[0-9]+)*$/D', substr($name, strlen($prefix))) === 1) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

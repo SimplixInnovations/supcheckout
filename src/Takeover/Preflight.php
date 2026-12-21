@@ -66,6 +66,7 @@ final class Preflight {
     public const LEFTOVERS = 'leftovers';
     public const SETTINGS_TARGET_FOREIGN = 'settings_target_foreign';
     public const ORDERS_TO_COPY = 'orders_to_copy';
+    public const OFFICIAL_ONLY_USER_META = 'official_only_user_meta';
 
     public const BLOCKING = 'blocking';
     public const WARNING = 'warning';
@@ -137,6 +138,7 @@ final class Preflight {
             self::LEFTOVERS => self::FACT,
             self::SETTINGS_TARGET_FOREIGN => self::BLOCKING,
             self::ORDERS_TO_COPY => self::FACT,
+            self::OFFICIAL_ONLY_USER_META => self::FACT,
         );
     }
 
@@ -179,6 +181,7 @@ final class Preflight {
             self::callback_findings($probe),
             array(
                 self::official_only_names($official_names),
+                self::official_only_user_meta($env, $official_plugins !== array() || self::has_official_names($official_names)),
                 self::upay_subscriptions_table_present($env),
                 self::leftovers($env, $official_names),
             )
@@ -730,11 +733,10 @@ final class Preflight {
             $official['options'],
             self::CORE_PLUGIN_REGISTRY
         );
-        if (in_array($name, $exact, true)) {
+        if (in_array($name, $exact, true) || Keys::is_official_update_checker_name($name, $official['option_prefixes'])) {
             return true;
         }
         $prefixes = array_merge(
-            $official['option_prefixes'],
             array_keys(Keys::ephemeral_prefixes()),
             array_values(Keys::ephemeral_prefixes()),
             array(self::OWN_OPTION_PREFIX)
@@ -822,6 +824,39 @@ final class Preflight {
         return self::finding(self::FACT, self::OFFICIAL_ONLY_NAMES,
             __('Data written only by the official UPayments plugin was found. It is left in place until Finalize.', 'supcheckout'),
             $names);
+    }
+
+    /**
+     * Customer data the official plugin stored in user profiles: reported by user count,
+     * never read, copied or removed (Keys::official_only()). The key is not namespaced, so
+     * it is counted only when other evidence of the official plugin exists. The users
+     * table is shared by every site of a network, so on multisite the count is network-wide.
+     *
+     * @param Environment $env      Environment.
+     * @param bool        $evidence An official plugin is installed or official-only names exist.
+     * @return array{severity:string, code:string, message:string, data:array<string,mixed>}|null
+     */
+    private static function official_only_user_meta(Environment $env, $evidence) {
+        if (!$evidence) {
+            return null;
+        }
+        $counts = OfficialFootprint::user_meta($env);
+        if ($counts === array()) {
+            return null;
+        }
+        return self::finding(self::FACT, self::OFFICIAL_ONLY_USER_META,
+            __('User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept; SUPCheckout never reads or deletes it. The count covers every user of this WordPress installation (the whole network on multisite).', 'supcheckout'),
+            array('user_meta' => $counts));
+    }
+
+    /**
+     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>} $names OfficialFootprint::names().
+     * @return bool Any official-only name other than a shared one (FinalizeRemoval::SHARED_OPTIONS).
+     */
+    private static function has_official_names(array $names) {
+        return array_diff($names['options'], FinalizeRemoval::SHARED_OPTIONS) !== array()
+            || $names['transients'] !== array()
+            || $names['cron_hooks'] !== array();
     }
 
     /**

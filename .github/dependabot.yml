@@ -24,6 +24,15 @@ updates:
       timezone: Asia/Dubai
     open-pull-requests-limit: 3
     versioning-strategy: increase
+    ignore:
+      # The official stubs are pinned to the plugin floor (WordPress 6.9,
+      # WooCommerce 10.8) so PHPStan flags any symbol the floor lacks; the
+      # static-analysis and foundation harnesses assert that pin. Move them
+      # together with the floor (revisit at the next WP/WC floor raise).
+      - dependency-name: php-stubs/wordpress-stubs
+        versions: [">= 7.0"]
+      - dependency-name: php-stubs/woocommerce-stubs
+        versions: [">= 10.9"]
     groups:
       php-quality-tooling:
         dependency-type: development

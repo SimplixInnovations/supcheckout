@@ -37,9 +37,22 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_DONE = 'Hardening program (repository-executable fix loop) — **DONE / VERIFIED**';
     /** The hardening program evidence record. */
     private const HARDENING_EVIDENCE = 'docs/project/evidence/HARDENING-PROGRAM-2026-10-23.md';
-    /** Deterministic package at the batches 5 and 6 head with the WordPress 6.9.11 / 7.0.8 / 7.1.4 certification (built twice, byte-identical). */
+    /** Deterministic package at the batches 5 and 6 head with the WordPress 6.9.11 / 7.0.8 / 7.1.4 certification (built twice, byte-identical); the hardening program's record, historical since the 2026-12 maintenance. */
     private const HARDENING_PACKAGE_FILES = 233;
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
+    /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
+    private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
+    /** The current development package: the 2026-12 maintenance (dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 / 7.2 and WooCommerce 11.4, `Tested up to` in readme.txt only, the takeover official-name fix), built twice, byte-identical. */
+    private const CURRENT_PACKAGE_FILES = 233;
+    private const CURRENT_PACKAGE_SHA256 = '4696839b56ea13736ca368263a16ea196e2c8ea3e571a83d892efbcc46e9402f';
+    /** The first WordPress 7.2 and takeover package, superseded inside the same PR by the takeover review follow-up. */
+    private const SUPERSEDED_WP_7_2_PACKAGE_SHA256 = '9cd6ef4ac5675b2e823d25a2dd6c64226436e4c7b6a849db107645dada432aef';
+    /** The WooCommerce 11.4 maintenance package (WordPress 7.1.5 the newest certified), superseded inside the same PR by the WordPress 7.2 and takeover changes. */
+    private const SUPERSEDED_WC_11_4_PACKAGE_SHA256 = 'a53fe8dcdac5b8f36012f20c4fd7b283f58293f2d58f54abde20794ebc893f05';
+    /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
+    private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
+    /** The last commit of the 2026-12 maintenance that changes distributable bytes. */
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the takeover official-name fix of the 2026-12 maintenance PR (the official 3.1.2 update-checker names and the official customer-token user meta), with its review follow-up (exact update-checker names, the customer-token report only with other official evidence)';
     /** The batches 5 and 6 package before the WordPress point-release certification moved the admin-schemes provenance. */
     private const PRE_WP_POINT_RELEASE_PACKAGE_SHA256 = '1b7a5aca04ee09a79fae816cf2d18e34177c55f63a851bb95f0a113d9e91812f';
     /** The batch 4 package (#226); historical once batches 5 and 6 changed distributable bytes. */
@@ -79,10 +92,25 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The superseded Task 8 package; no living record may still present it as current. */
     private const SUPERSEDED_TASK_8_PACKAGE_SHA256 = '67beb72db5e829af5557a258db11c022312312589c11f156b6ce7665e0ed65ac';
     private const SUPERSEDED_GATE ='Current executable gate: **external certification & release readiness**.';
-    /** WordPress point releases certified by every runtime workflow cell (re-certified 2026-10-29). */
-    private const CERTIFIED_WP_POINT_RELEASES = array('6.9.11', '7.0.8', '7.1.4');
+    /**
+     * WordPress releases certified by the Compatibility matrix and the currentness gate (2026-12-21):
+     * the floor (6.9) plus the three newest lines (7.0, 7.1, 7.2), each at its latest patch. WordPress
+     * names a line's first release without a patch digit (`7.2`), and WP-CLI installs exactly that.
+     */
+    private const CERTIFIED_WP_POINT_RELEASES = array('6.9.12', '7.0.9', '7.1.5', '7.2');
     /** The superseded WordPress point releases; no workflow cell or currentness pin may still run them. */
-    private const SUPERSEDED_WP_POINT_RELEASES = array('6.9.10', '7.0.7', '7.1.3');
+    private const SUPERSEDED_WP_POINT_RELEASES = array('6.9.11', '7.0.8', '7.1.4');
+    /**
+     * WooCommerce releases certified by the Compatibility matrix and the currentness gate (2026-12-21):
+     * the floor (10.8) plus the three newest minor lines (11.2, 11.3, 11.4), each at its latest patch.
+     */
+    private const CERTIFIED_WC_RELEASES = array('10.8.2', '11.2.3', '11.3.2', '11.4.1');
+    /** The superseded WooCommerce pins; no workflow cell, currentness pin or living matrix may still run them. */
+    private const SUPERSEDED_WC_RELEASES = array('10.8.1', '11.1.2', '11.2.2', '11.3.1');
+    /** The WordPress series `readme.txt` claims (`Tested up to`); Plugin Check allows it in the readme only. */
+    private const WP_TESTED_UP_TO = '7.2';
+    /** The WooCommerce series the plugin header claims (`WC tested up to`). */
+    private const WC_TESTED_UP_TO = '11.4';
 
     /**
      * Canonical living records that a fresh chat/agent may use to establish the
@@ -293,7 +321,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('Current state (authoritative)', $road);
         $start = self::read_repository_file('docs/project/START-HERE.md');
         self::assertStringContainsString('external-certification-release-readiness', $start);
-        self::assertStringContainsString('**Last reconciled:** 2026-10-23', $status_hdr);
+        self::assertStringContainsString('**Last reconciled:** 2026-12-21', $status_hdr);
         self::assertStringContainsString('Plan: `docs/superpowers/plans/2026-09-26-external-certification-release-readiness.md`', $handoff);
         self::assertStringContainsString('Next release dependency: **fresh owner acceptance of a package containing PR #138**', $handoff);
         // Owner decision 2026-10-08: the account probe is an accepted resolution path, so every
@@ -644,12 +672,10 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             '## Admin UI build contract (Sub-project 1)',
             'git ls-files --eol',
             '### Dependency hygiene',
-            'serialize-javascript',
             'postcss-selector-parser',
             'js-yaml',
             'smol-toml',
             'katex',
-            'sockjs',
             'react-dom-19',
             '90 days',
             'audit:lock-age',
@@ -660,6 +686,16 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         ) as $rule) {
             self::assertStringContainsString($rule, $release, 'RELEASE-ENGINEERING.md missing: ' . $rule);
         }
+        // The override table names the live overrides only. The sockjs override died with webpack-dev-server 6 (no
+        // sockjs in the tree), and the serialize-javascript override met its exit condition in the 2026-12
+        // maintenance: copy-webpack-plugin 14 (inside @wordpress/scripts 37) requires ^7.0.3, a fixed release, and
+        // the lock keeps 7.1.4. Both are gone from package.json and the table; the removal is recorded.
+        self::assertStringNotContainsString('| `serialize-javascript`', $release);
+        self::assertStringContainsString('Removed overrides: `serialize-javascript`', $release);
+        self::assertStringNotContainsString('| `sockjs`', $release);
+        $package_json = self::read_repository_file('package.json');
+        self::assertStringNotContainsString('"serialize-javascript"', $package_json);
+        self::assertStringNotContainsString('"sockjs"', $package_json);
         $contributing = self::read_repository_file('CONTRIBUTING.md');
         foreach (array('npm_config_script_shell', 'Git Bash', 'NODE_ENV', 'BROWSERSLIST', 'Never hand-merge') as $rule) {
             self::assertStringContainsString($rule, $contributing, 'CONTRIBUTING.md missing: ' . $rule);
@@ -673,9 +709,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         }
         self::assertStringNotContainsString('| GHSA-gfr2-rv44-r23c |', $release, 'markdown-it was adopted in #208');
         self::assertStringNotContainsString('| GHSA-vfj7-8cjw-p6xm |', $release, 'the braces allow-list entry was removed');        foreach (array(
-            'Playwright 1.64.0',
-            'WP 6.9.11 / WC 10.8.1',
-            'WP 7.1.4 / WC 11.1.2',
+            'Playwright 1.65.2',
+            'WP 6.9.12 / WC 10.8.2',
+            'WP 7.2 / WC 11.4.1',
             'React 18.3.1',
             'React 19',
             'NVDA',
@@ -688,23 +724,101 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     }
 
     public function test_the_current_wordpress_point_releases_are_certified_everywhere(): void {
-        list($wp69, $wp70, $wp71) = self::CERTIFIED_WP_POINT_RELEASES;
+        list($wp69, $wp70, $wp71, $wp72) = self::CERTIFIED_WP_POINT_RELEASES;
+        $wp_certified = implode(',', self::CERTIFIED_WP_POINT_RELEASES);
+        list($wc108, $wc112, $wc113, $wc114) = self::CERTIFIED_WC_RELEASES;
+        $wc_certified = implode(',', self::CERTIFIED_WC_RELEASES);
         $pins = array(
-            '.github/workflows/compatibility-certification.yml' => array("wordpress: '$wp69'", "wordpress: '$wp70'", "wordpress: '$wp71'"),
-            '.github/workflows/ecosystem-certification.yml' => array('"' . $wp71 . '"'),
-            '.github/workflows/release-artifact.yml' => array("wordpress: '$wp69'", "wordpress: '$wp71'", "install-wp-test-environment.sh $wp71 11.1.2", "Packaged WP $wp71 / WC 11.1.2"),
-            '.github/workflows/admin-ui-certification.yml' => array("wordpress: '$wp69'", "wordpress: '$wp71'", "SUP_UI_WP_VERSION: '$wp71'", "WordPress $wp71 / WooCommerce 11.1.2"),
-            '.github/workflows/takeover-migration-matrix.yml' => array("WP_VERSION: '$wp71'"),
-            '.github/workflows/r6-final-evidence.yml' => array("install-wp-test-environment.sh $wp71 11.1.2"),
-            '.github/workflows/r6-large-store-benchmark.yml' => array("install-wp-test-environment.sh $wp71 11.1.2"),
-            '.github/workflows/release-upstream-currentness.yml' => array("--wp-certified $wp69,$wp70,$wp71"),
-            'scripts/check-release-upstream-currentness.sh' => array("CERTIFIED_WP=\"$wp69,$wp70,$wp71\""),
-            'scripts/check-release-upstream-currentness.py' => array("--wp-certified $wp69,$wp70,$wp71"),
-            'docs/COMPATIBILITY.md' => array("WP $wp69 / WC 10.8.1", "WP $wp71 / WC 11.1.2", "recorded at WP $wp71"),
-            'CONTRIBUTING.md' => array("WP $wp71 / WC 11.1.2"),
-            'UX-CONTRACT.md' => array("WP $wp69 and $wp71"),
-            'assets/admin/src/tokens/admin-schemes.tokens.json' => array("at WordPress $wp71", '"' . $wp69 . '": {'),
+            '.github/workflows/compatibility-certification.yml' => array(
+                "wordpress: '$wp69'", "wordpress: '$wp70'", "wordpress: '$wp71'", "wordpress: '$wp72'",
+                "woocommerce: '$wc108'", "woocommerce: '$wc112'", "woocommerce: '$wc113'", "woocommerce: '$wc114'",
+            ),
+            '.github/workflows/ecosystem-certification.yml' => array('"' . $wp72 . '"', '"' . $wc114 . '"'),
+            '.github/workflows/release-artifact.yml' => array("wordpress: '$wp69'", "wordpress: '$wp72'", "woocommerce: '$wc114'", "woocommerce: '$wc108'", "install-wp-test-environment.sh $wp72 $wc114", "Packaged WP $wp72 / WC $wc114"),
+            '.github/workflows/admin-ui-certification.yml' => array("wordpress: '$wp69'", "wordpress: '$wp72'", "woocommerce: '$wc108'", "woocommerce: '$wc114'", "SUP_UI_WP_VERSION: '$wp72'", "SUP_UI_WC_VERSION: '$wc114'", "WordPress $wp72 / WooCommerce $wc114"),
+            '.github/workflows/takeover-migration-matrix.yml' => array("WP_VERSION: '$wp72'", "WC_VERSION: '$wc114'"),
+            '.github/workflows/r6-final-evidence.yml' => array("install-wp-test-environment.sh $wp72 $wc114"),
+            '.github/workflows/r6-large-store-benchmark.yml' => array("install-wp-test-environment.sh $wp72 $wc114"),
+            '.github/workflows/release-upstream-currentness.yml' => array("--wp-certified $wp_certified", "--wc-certified $wc_certified"),
+            'scripts/check-release-upstream-currentness.sh' => array("CERTIFIED_WP=\"$wp_certified\"", "CERTIFIED_WC=\"$wc_certified\""),
+            'scripts/check-release-upstream-currentness.py' => array("--wp-certified $wp_certified", "--wc-certified $wc_certified"),
+            'docs/COMPATIBILITY.md' => array(
+                "WP $wp69 / WC $wc108", "WP $wp72 / WC $wc114", "recorded at WP $wp72",
+                "| $wp72 | $wc114 | 8.5 |", "| $wp72 | $wc114 | 8.4 |", "| $wp72 | $wc114 | 8.3 |", "| $wp72 | $wc114 | 8.2 |",
+                "| $wp70 | $wc113 | 8.3 |", "| $wp70 | $wc112 | 8.3 |", "| $wp70 | $wc108 | 8.3 |",
+                "| $wp71 | $wc114 | 8.3 |", "| $wp69 | $wc108 | 8.3 |", "| $wp69 | $wc108 | 7.4 |",
+                'the WordPress floor (6.9) plus the three newest WordPress minor lines, each at its latest patch',
+                'WooCommerce `WC tested up to`: **' . self::WC_TESTED_UP_TO . '**',
+                'the WooCommerce floor (10.8) plus the three newest WooCommerce minor lines, each at its latest patch',
+                'WooCommerce 11.0 and 11.1 are not verified rows',
+                'WooCommerce 11.4 requires WordPress 7.1+',
+                // No cell runs the newest WordPress lines with the WooCommerce floor.
+                'WordPress 7.1 and 7.2 with WooCommerce 10.8 are not verified rows either: WooCommerce 10.8.2 itself is tested only up to WordPress 7.0 upstream.',
+            ),
+            'README.md' => array(
+                'WooCommerce 10.8 through ' . self::WC_TESTED_UP_TO, 'WooCommerce-10.8%E2%80%93' . self::WC_TESTED_UP_TO, '10.8.x, 11.2.x, 11.3.x and 11.4.x cells',
+                'WordPress 6.9 through ' . self::WP_TESTED_UP_TO, 'WordPress-6.9%E2%80%93' . self::WP_TESTED_UP_TO, '6.9.x, 7.0.x, 7.1.x and 7.2 cells',
+            ),
+            'CONTRIBUTING.md' => array("WP $wp72 / WC $wc114"),
+            'UX-CONTRACT.md' => array("WP $wp69 and $wp72"),
+            'assets/admin/src/tokens/admin-schemes.tokens.json' => array("at WordPress $wp72", '"' . $wp69 . '": {'),
+            'supcheckout.php' => array(' * WC tested up to: ' . self::WC_TESTED_UP_TO . "\n", ' * WC requires at least: 10.8' . "\n"),
+            'readme.txt' => array("\nTested up to: " . self::WP_TESTED_UP_TO . "\n"),
+            'tests/integration/ReleaseMetadataTest.php' => array("'" . self::WC_TESTED_UP_TO . "' === $" . "headers['tested_wc']"),
         );
+        // RELEASE-ENGINEERING keeps historical records, so only the standing rules are pinned there.
+        foreach (array(
+            'the WooCommerce floor (10.8) plus the three newest WooCommerce minor lines, each at its latest patch',
+            'the WordPress floor (6.9) plus the three newest WordPress minor lines, each at its latest patch',
+        ) as $rule) {
+            self::assertStringContainsString($rule, self::read_repository_file('docs/project/RELEASE-ENGINEERING.md'));
+        }
+        // WordPress 7.2 is the latest pin everywhere; 7.1.5 stays a Compatibility matrix row only.
+        foreach (array(
+            '.github/workflows/ecosystem-certification.yml',
+            '.github/workflows/release-artifact.yml',
+            '.github/workflows/admin-ui-certification.yml',
+            '.github/workflows/takeover-migration-matrix.yml',
+            '.github/workflows/r6-final-evidence.yml',
+            '.github/workflows/r6-large-store-benchmark.yml',
+            'CONTRIBUTING.md',
+            'UX-CONTRACT.md',
+            'assets/admin/src/tokens/admin-schemes.tokens.json',
+        ) as $path) {
+            self::assertStringNotContainsString($wp71, self::read_repository_file($path), $path . ' must run the latest WordPress ' . $wp72 . ', not ' . $wp71);
+        }
+        // Every superseded WooCommerce patch is gone from every pinned workflow, tool and living matrix.
+        foreach (array(
+            '.github/workflows/compatibility-certification.yml',
+            '.github/workflows/ecosystem-certification.yml',
+            '.github/workflows/release-artifact.yml',
+            '.github/workflows/admin-ui-certification.yml',
+            '.github/workflows/takeover-migration-matrix.yml',
+            '.github/workflows/r6-final-evidence.yml',
+            '.github/workflows/r6-large-store-benchmark.yml',
+            '.github/workflows/release-upstream-currentness.yml',
+            'scripts/check-release-upstream-currentness.sh',
+            'scripts/check-release-upstream-currentness.py',
+            'CONTRIBUTING.md',
+            'UX-CONTRACT.md',
+        ) as $path) {
+            $content = self::read_repository_file($path);
+            foreach (self::SUPERSEDED_WC_RELEASES as $stale) {
+                self::assertStringNotContainsString($stale, $content, $path . ' still pins the superseded WooCommerce ' . $stale);
+            }
+        }
+        $compatibility_matrix = self::read_repository_file('.github/workflows/compatibility-certification.yml');
+        self::assertSame(5, substr_count($compatibility_matrix, "woocommerce: '$wc114'"), 'the four PHP rows and the WordPress 7.1 row run WooCommerce ' . $wc114);
+        self::assertSame(1, substr_count($compatibility_matrix, "woocommerce: '$wc113'"), 'only the previous row runs WooCommerce ' . $wc113);
+        self::assertSame(1, substr_count($compatibility_matrix, "woocommerce: '$wc112'"), 'only the floor-new-wc row runs WooCommerce ' . $wc112);
+        self::assertSame(3, substr_count($compatibility_matrix, "woocommerce: '$wc108'"), 'three floor rows run WooCommerce ' . $wc108);
+        self::assertSame(4, substr_count($compatibility_matrix, "wordpress: '$wp72'"), 'the four PHP rows run WordPress ' . $wp72);
+        self::assertSame(1, substr_count($compatibility_matrix, "wordpress: '$wp71'"), 'one row runs WordPress ' . $wp71);
+        self::assertSame(3, substr_count($compatibility_matrix, "wordpress: '$wp70'"), 'three rows run WordPress ' . $wp70);
+        self::assertSame(2, substr_count($compatibility_matrix, "wordpress: '$wp69'"), 'two floor rows run WordPress ' . $wp69);
+        foreach (array("woocommerce: '11.0.", "woocommerce: '11.1.") as $between) {
+            self::assertStringNotContainsString($between, $compatibility_matrix, 'WooCommerce 11.0 and 11.1 sit between verified lines and are not matrix rows');
+        }
         foreach ($pins as $path => $needles) {
             $content = self::read_repository_file($path);
             foreach ($needles as $needle) {
@@ -715,11 +829,43 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             }
         }
 
+        // Two cells keep their check names (they may be required checks) while running other rows; the workflow says what they run.
+        $compatibility_workflow = self::read_repository_file('.github/workflows/compatibility-certification.yml');
+        self::assertStringContainsString("since\n          # WordPress 7.2 it runs WordPress 7.0, two lines back, with WooCommerce 11.3.\n          - cell: previous", $compatibility_workflow);
+        self::assertStringContainsString("WooCommerce line (11.4), not an old WooCommerce.\n          - cell: cross-new-wp-old-wc", $compatibility_workflow);
+
         // The fail-closed currentness gate keeps every outcome; only the pins moved.
         $tool = self::read_repository_file('scripts/check-release-upstream-currentness.py');
-        foreach (array('STALE_UPSTREAM_CERTIFICATION', 'UNKNOWN_UPSTREAM', 'PRERELEASE') as $outcome) {
+        foreach (array('STALE_UPSTREAM_CERTIFICATION', 'UNKNOWN_UPSTREAM', 'PRERELEASE', 'NEW_UPSTREAM_LINE') as $outcome) {
             self::assertStringContainsString($outcome, $tool);
         }
+        // Maintenance 2026-12 tightening: a newer stable upstream line also fails closed.
+        self::assertStringContainsString(
+            'when upstream ships a stable WordPress or WooCommerce minor line newer than the highest certified line (`NEW_UPSTREAM_LINE wp 7.3` / `NEW_UPSTREAM_LINE wc 11.5`)',
+            self::read_repository_file('docs/project/RELEASE-ENGINEERING.md')
+        );
+        // A stable upstream version the tool cannot parse also fails closed (UNKNOWN, exit 3).
+        self::assertStringContainsString('unparsable_stable', $tool);
+        self::assertStringContainsString(
+            'a stable upstream version the tool cannot parse (such as a four-part `11.4.1.1`) also ends `UNKNOWN_UPSTREAM` (exit 3)',
+            self::read_repository_file('docs/project/RELEASE-ENGINEERING.md')
+        );
+    }
+
+    public function test_tested_up_to_is_declared_in_the_readme_only(): void {
+        // WordPress.org Plugin Check (plugin_header_tested_up_to_not_allowed) rejects a
+        // `Tested up to` line in the main plugin file: the readme is its only home.
+        $plugin = self::read_repository_file('supcheckout.php');
+        self::assertSame(0, preg_match('/^[ \t\/*#@]*Tested up to:/mi', $plugin), 'supcheckout.php must not declare Tested up to');
+        $readme = self::read_repository_file('readme.txt');
+        self::assertSame(1, preg_match_all('/^Tested up to: ' . preg_quote(self::WP_TESTED_UP_TO, '/') . '$/m', $readme), 'readme.txt declares Tested up to exactly once');
+        self::assertStringContainsString(
+            'WordPress `Tested up to` (declared in `readme.txt` only, as Plugin Check requires): **' . self::WP_TESTED_UP_TO . '**',
+            self::read_repository_file('docs/COMPATIBILITY.md')
+        );
+        $integration = self::read_repository_file('tests/integration/ReleaseMetadataTest.php');
+        self::assertStringContainsString("'' === $" . "headers['tested_wp']", $integration, 'the real-runtime metadata test asserts the header has no Tested up to');
+        self::assertStringContainsString("'" . self::WP_TESTED_UP_TO . "' === $" . "readme['tested_wp']", $integration, 'the real-runtime metadata test reads Tested up to from readme.txt');
     }
 
     public function test_the_onboarding_api_boundary_and_its_package_are_recorded(): void {
@@ -837,9 +983,10 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // The package record sits next to the historical ones; the SP1 record stays.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            'Hardening program (batches 5 and 6): **' . self::HARDENING_PACKAGE_FILES . ' files**, SHA-256 `' . self::HARDENING_PACKAGE_SHA256 . '`',
+            'Historical hardening batches 5 and 6 package (#228, superseded by the 2026-12 maintenance): **' . self::HARDENING_PACKAGE_FILES . ' files**, SHA-256 `' . self::HARDENING_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringNotContainsString('Hardening program (batches 5 and 6): **', $release);
         self::assertStringContainsString(
             'Historical hardening batch 4 package (#226, superseded by batches 5 and 6): **233 files**, SHA-256 `' . self::BATCH_4_PACKAGE_SHA256 . '`',
             $release
@@ -886,6 +1033,129 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    hardening_tooling_backlog: none', $contract);
         self::assertStringContainsString('    hardening_parked: none', $contract);
         self::assertStringNotContainsString('a2_02_https_only_live_redirect_waits_on_provider_question_12', $contract);
+    }
+
+    public function test_the_2026_12_maintenance_package_and_reconciled_living_records(): void {
+        $living = array('docs/project/START-HERE.md', 'docs/project/PROJECT-STATUS.md', 'docs/project/NEW-CHAT-HANDOFF.md', 'docs/project/OWNER-HANDOFF.md');
+        foreach ($living as $path) {
+            $content = self::read_repository_file($path);
+            // The current package is the maintenance build; batches 5 and 6 merged through #228.
+            self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $content, $path);
+            self::assertStringContainsString('#228', $content, $path);
+            self::assertStringContainsString(substr(self::BATCH_5_6_MERGED_MAIN, 0, 7), $content, $path);
+            self::assertStringContainsString('WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2', $content, $path);
+            self::assertStringNotContainsString('WordPress 6.9.12, 7.0.9 and 7.1.5', $content, $path);
+            self::assertStringContainsString('WooCommerce 11.4', $content, $path);
+            self::assertStringContainsString('readme.txt', $content, $path);
+            self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_PACKAGE_SHA256, $content, $path . ' still presents the superseded maintenance package');
+            self::assertStringNotContainsString(self::SUPERSEDED_WC_11_4_PACKAGE_SHA256, $content, $path . ' still presents the superseded WooCommerce 11.4 package');
+            self::assertStringNotContainsString(self::SUPERSEDED_WP_7_2_PACKAGE_SHA256, $content, $path . ' still presents the superseded first WordPress 7.2 package');
+            self::assertStringNotContainsString('WooCommerce 11.3 certified', $content, $path);
+            self::assertStringNotContainsString('`WC tested up to: 11.3`', $content, $path);
+            self::assertStringNotContainsString('Playwright 1.64.1', $content, $path);
+            self::assertStringNotContainsString('`@wordpress/scripts` 37.0.0', $content, $path);
+            self::assertStringNotContainsString('nine development-only', strtolower($content), $path);
+            self::assertStringNotContainsString('nine dev-only', strtolower($content), $path);
+            self::assertStringNotContainsString('one PR, open', $content, $path);
+            // The owner confirmed on 2026-10-27 that staging email is blocked on purpose, so the action is gone.
+            self::assertStringNotContainsString('confirm whether staging email', strtolower($content), $path);
+            self::assertStringContainsString('Current executable gate: **Revamp information architecture and branding from the owner (Sub-project 2+) — NEXT (owner input)**', $content, $path);
+        }
+        self::assertStringContainsString('we blocked everything so no one gets emails by mistake', self::read_repository_file('docs/project/PROJECT-STATUS.md'));
+
+        // The remaining owner-side items appear in every owner list.
+        foreach (array('docs/project/START-HERE.md', 'docs/project/PROJECT-STATUS.md', 'docs/project/OWNER-HANDOFF.md') as $path) {
+            $content = self::read_repository_file($path);
+            foreach (array(
+                'native Arabic review',
+                'UPayments support questions',
+                'UPayments support questions (reduced and reworded 2026-10-28)',
+                'LiteSpeed/Cloudflare purge',
+                'save-card, selected-card and subscription checkout',
+            ) as $item) {
+                self::assertStringContainsString($item, $content, $path . ' owner list missing: ' . $item);
+            }
+            self::assertStringNotContainsString('14 UPayments support questions', $content, $path);
+        }
+
+        // The release owner action queue names the current main package; #138's package stays history.
+        $start = self::read_repository_file('docs/project/START-HERE.md');
+        self::assertStringContainsString('### Release owner action queue (reconciled 2026-12-21)', $start);
+        self::assertStringNotContainsString('### Release owner action queue (reconciled 2026-10-13)', $start);
+        self::assertStringContainsString('961aa4727d030d317ec892e8d3ee47e10b209bbabfc53a8fbba8ee6ece8f3133', $start);
+        self::assertStringNotContainsString('with PR #138 the candidate package is', $start);
+
+        // Package record.
+        $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
+        self::assertStringContainsString(
+            '**Revamp development package (NOT owner accepted):** Maintenance 2026-12: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change that changes distributable bytes:** ' . self::CURRENT_PACKAGE_LAST_BYTE_CHANGE, $release);
+        self::assertStringContainsString('WordPress 6.9.12, 7.0.9, 7.1.5 and 7.2 and WooCommerce 11.4 certified', $release);
+        self::assertStringNotContainsString('WordPress 6.9.12, 7.0.9 and 7.1.5 and WooCommerce 11.4 certified', $release);
+        // The superseded package is history in the record, never the current line.
+        self::assertStringContainsString('superseded inside the same PR (233 files, SHA-256 `' . self::SUPERSEDED_WC_11_4_PACKAGE_SHA256 . '`)', $release);
+        self::assertStringContainsString('superseded inside the same PR by that review follow-up (233 files, SHA-256 `' . self::SUPERSEDED_WP_7_2_PACKAGE_SHA256 . '`)', $release);
+        // Branch commit SHAs are rewritten by the squash merge, so the record names changes, not branch SHAs.
+        foreach (array('d40a9e9', '7678984', '7876f64', '31f0ca6') as $branch_sha) {
+            self::assertStringNotContainsString($branch_sha, $release);
+        }
+        // Migration cells follow the release-artifact latest and floor pins.
+        self::assertStringContainsString('WordPress 7.2 / WooCommerce 11.4.1 / PHP 8.3', $release);
+        self::assertStringContainsString('WordPress 6.9.12 / WooCommerce 10.8.2 / PHP 8.3', $release);
+        self::assertStringNotContainsString('WordPress 7.1 / WooCommerce 11.1.0 / PHP 8.3', $release);
+        self::assertStringContainsString('2027-03-04', $release);
+        self::assertStringNotContainsString('expiring 2026-11-15', $release);
+        self::assertStringContainsString('`@wordpress/scripts` 37.3.0', $release);
+        // The aged cross-spawn 7.1.2 and minimatch 11.0.10 fixes removed their entries; css-what is allow-listed.
+        $allowlist = json_decode(self::read_repository_file('tools/admin-ui/audit/audit-allowlist.json'), true);
+        self::assertIsArray($allowlist);
+        $allowlisted = array_column($allowlist, 'package', 'id');
+        foreach (array('GHSA-ghv9-86vm-4v8m', 'GHSA-m6qr-m48x-3xhh', 'GHSA-w3gc-668g-rf8f', 'GHSA-3924-r96c-gp9w') as $resolved) {
+            self::assertArrayNotHasKey($resolved, $allowlisted, $resolved . ' is resolved and must leave the allow-list');
+            self::assertStringNotContainsString('| ' . $resolved . ' |', $release, $resolved . ' must leave the current-entries table');
+        }
+        foreach (array('GHSA-4x64-245j-54h4', 'GHSA-2xp8-p559-r942', 'GHSA-9j36-46c5-8qff') as $css_what) {
+            self::assertSame('css-what', $allowlisted[$css_what] ?? null, $css_what . ' is allow-listed for css-what');
+            self::assertStringContainsString('| ' . $css_what . ' |', $release, $css_what . ' is in the current-entries table');
+        }
+        foreach ($allowlist as $entry) {
+            self::assertStringContainsString('| ' . $entry['id'] . ' |', $release, 'every allow-list entry has a current-entries row: ' . $entry['id']);
+        }
+        self::assertStringContainsString('PHPStan 2.3.4', $release);
+
+        $contract = self::read_repository_file('.ai-architect/architecture-contract.yaml');
+        self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
+        self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    maintenance_2026_12_certified_wordpress: 6.9.12, 7.0.9, 7.1.5, 7.2', $contract);
+        self::assertStringContainsString("    maintenance_2026_12_wp_tested_up_to: '7.2'", $contract);
+        self::assertStringContainsString('    maintenance_2026_12_certified_woocommerce: 10.8.2, 11.2.3, 11.3.2, 11.4.1', $contract);
+        self::assertStringContainsString("    maintenance_2026_12_wc_tested_up_to: '11.4'", $contract);
+        self::assertStringContainsString('    maintenance_2026_12_tested_up_to_in_readme_only: true', $contract);
+        foreach (array('AGENTS.md', '.ai-architect/implementation-plan.md', '.ai-architect/project-context.md') as $path) {
+            self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_PACKAGE_SHA256, self::read_repository_file($path), $path);
+            self::assertStringNotContainsString(self::SUPERSEDED_WC_11_4_PACKAGE_SHA256, self::read_repository_file($path), $path);
+            self::assertStringNotContainsString(self::SUPERSEDED_WP_7_2_PACKAGE_SHA256, self::read_repository_file($path), $path);
+            self::assertStringContainsString('WooCommerce 11.4', self::read_repository_file($path), $path);
+        }
+        self::assertStringContainsString('    hardening_batch_5_6_merged_main: ' . self::BATCH_5_6_MERGED_MAIN, $contract);
+        self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, self::read_repository_file('.ai-architect/implementation-plan.md'));
+        $agents = self::read_repository_file('AGENTS.md');
+        self::assertStringContainsString('Maintenance 2026-12', $agents);
+        self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $agents);
+        $project_context = self::read_repository_file('.ai-architect/project-context.md');
+        self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $project_context);
+        self::assertStringContainsString('Current state (2026-12-21)', $project_context);
+        self::assertStringNotContainsString('Current state (2026-10-23)', $project_context);
+
+        // WPML/WCML: bounded owner-run evidence on one store, not CI certification.
+        $compatibility = self::read_repository_file('docs/COMPATIBILITY.md');
+        self::assertStringNotContainsString('which is in progress and not yet evidence', $compatibility);
+        self::assertStringContainsString('TAKEOVER-REHEARSAL-2026-10-18.md', $compatibility);
+        self::assertStringContainsString('OWNER-STAGING-VERIFICATION-HARDENED-2026-10-24.md', $compatibility);
+        self::assertStringContainsString('not CI certification', $compatibility);
     }
 
     public function test_the_threat_model_census_names_every_current_entry_point(): void {

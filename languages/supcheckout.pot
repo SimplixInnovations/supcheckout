@@ -1279,6 +1279,10 @@ msgstr ""
 msgid "Data written only by the official UPayments plugin was found. It is left in place until Finalize."
 msgstr ""
 
+#: src/Takeover/Preflight.php:848
+msgid "User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept; SUPCheckout never reads or deletes it. The count covers every user of this WordPress installation (the whole network on multisite)."
+msgstr ""
+
 #: src/Takeover/Preflight.php:837
 msgid "An unused UPayments subscriptions table exists. It is reported only and never changed."
 msgstr ""
@@ -1351,7 +1355,7 @@ msgid "Ctrl"
 msgstr ""
 
 #: assets/admin/build/app.js:1
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "Search commands"
 msgstr ""
 
@@ -1388,22 +1392,22 @@ msgstr ""
 msgid "The SUPCheckout dashboard arrives in a later update. Until then, manage UPayments in the WooCommerce payment settings."
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "Commands"
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "Type a command or search…"
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "No commands yet"
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "No matching commands"
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.a159e014.js:1
+#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
 msgid "Use the arrow keys to choose a command, then press Enter."
 msgstr ""

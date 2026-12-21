@@ -104,7 +104,7 @@ final class OfficialFootprint {
             $transient = self::transient_of($name, $official['transients']);
             if ($transient !== null) {
                 $transients[$transient] = true;
-            } elseif (in_array($name, $official['options'], true) || self::has_prefix($name, $official['option_prefixes'])) {
+            } elseif (in_array($name, $official['options'], true) || Keys::is_official_update_checker_name($name, $official['option_prefixes'])) {
                 $options[$name] = true;
             }
         }
@@ -119,6 +119,31 @@ final class OfficialFootprint {
             'transients' => self::sorted_keys($transients),
             'cron_hooks' => self::sorted_keys(self::cron_hooks($env, $official)),
         );
+    }
+
+    /**
+     * How many users hold each Keys::official_only() user meta key (customer data the
+     * official plugin wrote; counted, never read).
+     *
+     * @param Environment $env Environment.
+     * @return array<string, int> Meta key => users, only keys at least one user holds.
+     */
+    public static function user_meta(Environment $env) {
+        $table = $env->table('usermeta');
+        if ($table === '') {
+            return array();
+        }
+        $counts = array();
+        foreach (Keys::official_only()['user_meta'] as $key) {
+            $users = (int) $env->select_var(
+                'SELECT COUNT(DISTINCT user_id) AS official_user_meta FROM %i WHERE meta_key = %s',
+                array($table, $key)
+            );
+            if ($users > 0) {
+                $counts[$key] = $users;
+            }
+        }
+        return $counts;
     }
 
     /**
@@ -160,10 +185,12 @@ final class OfficialFootprint {
         }
         $update_checker = false;
         foreach ($names['options'] as $name) {
-            $update_checker = $update_checker || self::has_prefix($name, $official['option_prefixes']);
+            $update_checker = $update_checker || $name === Keys::OFFICIAL_UPDATE_CHECKER_OPTION
+                || Keys::is_official_update_checker_name($name, $official['option_prefixes']);
         }
         foreach ($names['cron_hooks'] as $hook) {
-            $update_checker = $update_checker || self::has_prefix($hook, $official['cron_hook_prefixes']);
+            $update_checker = $update_checker || $hook === Keys::OFFICIAL_UPDATE_CHECKER_CRON
+                || Keys::is_official_update_checker_name($hook, $official['cron_hook_prefixes']);
         }
         return array(
             'block_checkout_page' => $page,
@@ -203,7 +230,7 @@ final class OfficialFootprint {
             }
             foreach (array_keys($events) as $hook) {
                 $hook = (string) $hook;
-                if (in_array($hook, $official['cron_hooks'], true) || self::has_prefix($hook, $official['cron_hook_prefixes'])) {
+                if (in_array($hook, $official['cron_hooks'], true) || Keys::is_official_update_checker_name($hook, $official['cron_hook_prefixes'])) {
                     $hooks[$hook] = true;
                 }
             }
@@ -223,20 +250,6 @@ final class OfficialFootprint {
             }
         }
         return null;
-    }
-
-    /**
-     * @param string       $name     Name.
-     * @param list<string> $prefixes Prefixes.
-     * @return bool
-     */
-    private static function has_prefix($name, array $prefixes) {
-        foreach ($prefixes as $prefix) {
-            if (strpos($name, $prefix) === 0) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

@@ -62,6 +62,12 @@ interface FinalizeStore extends RollbackStore {
     public function named_table_exists($unprefixed);
 
     /**
+     * @param string $key User meta key (a Keys::official_only() one).
+     * @return int How many users hold it (reported, never touched; values are never read).
+     */
+    public function users_with_meta($key);
+
+    /**
      * @param string $which     CopyStore::TABLE_LEGACY or CopyStore::TABLE_NEW.
      * @param string $since_gmt MySQL DATETIME in UTC.
      * @return int|null Rows whose updated_gmt is after $since_gmt (0 when the table does not

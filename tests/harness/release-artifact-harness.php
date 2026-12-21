@@ -288,7 +288,7 @@ if ($version !== '') {
                 // A4-01 (U7): the bundled translations the Domain Path header names.
                 $language_files = array('supcheckout.pot', 'supcheckout-ar.po', 'supcheckout-ar.mo');
                 // The admin script translations, named by md5 of each script's package path.
-                foreach (array('assets/admin/build/app.js', 'assets/admin/build/chunks/command-palette.a159e014.js') as $translated_script) {
+                foreach (array('assets/admin/build/app.js', 'assets/admin/build/chunks/command-palette.5850d7b4.js') as $translated_script) {
                     $language_files[] = 'supcheckout-ar-' . md5($translated_script) . '.json';
                 }
                 foreach ($language_files as $language_file) {
