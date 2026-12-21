@@ -280,14 +280,17 @@ if ($version !== '') {
                 release_assert(in_array($prefix . 'readme.txt', $names, true), 'canonical package contains WordPress.org readme');
                 release_assert(!in_array($prefix . 'composer.json', $names, true), 'canonical package excludes Composer controls');
                 // A4-01 (U7): the bundled translations the Domain Path header names.
-                $language_files = array('supcheckout.pot', 'supcheckout-ar.po', 'supcheckout-ar.mo');
-                // The admin script translations, named by md5 of each script's package path.
-                foreach (array('assets/admin/build/app.js', 'assets/admin/build/chunks/command-palette.5850d7b4.js') as $translated_script) {
-                    $language_files[] = 'supcheckout-ar-' . md5($translated_script) . '.json';
-                }
-                foreach ($language_files as $language_file) {
+                foreach (array('supcheckout.pot', 'supcheckout-ar.po', 'supcheckout-ar.mo') as $language_file) {
                     release_assert(in_array($prefix . 'languages/' . $language_file, $names, true), 'canonical package ships the bundled translation file: ' . $language_file);
                 }
+                // S6: the admin bundle is not shipped, so neither are its script translations.
+                $script_translations = array();
+                foreach ($names as $name) {
+                    if (preg_match('#^' . preg_quote($prefix, '#') . 'languages/supcheckout-[a-z_A-Z]+-[0-9a-f]{32}\.json$#', $name) === 1) {
+                        $script_translations[] = $name;
+                    }
+                }
+                release_assert($script_translations === array(), 'canonical package ships no admin script translation JSON (S6)');
 
                 $contains_screenshots = false;
                 foreach ($names as $name) {
@@ -298,10 +301,16 @@ if ($version !== '') {
                 }
                 release_assert(!$contains_screenshots, 'canonical package excludes WordPress.org screenshot source material');
 
-                foreach (array('app.js', 'app.asset.json', 'app.css', 'app-rtl.css', 'THIRD-PARTY-NOTICES.txt') as $admin_build_file) {
-                    release_assert(in_array($prefix . 'assets/admin/build/' . $admin_build_file, $names, true), 'canonical package ships the committed admin build: ' . $admin_build_file);
+                // S6 (WordPress.org readiness): the admin React bundle is not wired into any screen
+                // until Sub-project 2, so neither its build nor its source ships. Admin UI
+                // certification still builds and tests it from the repository.
+                $admin_entries = array();
+                foreach ($names as $name) {
+                    if (strpos($name, $prefix . 'assets/admin/') === 0) {
+                        $admin_entries[] = $name;
+                    }
                 }
-                release_assert(in_array($prefix . 'assets/admin/src/app/index.tsx', $names, true), 'canonical package ships the human-readable admin source');
+                release_assert($admin_entries === array(), 'canonical package ships nothing under assets/admin/ (S6)');
                 $admin_dev_entries = array();
                 foreach ($names as $name) {
                     $rel = substr($name, strlen($prefix));
