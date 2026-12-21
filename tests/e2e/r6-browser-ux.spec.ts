@@ -129,7 +129,7 @@ for (const vp of viewports) {
       // No sensitive tokens / user ids in DOM.
       const body = await page.content();
       expect(body).not.toMatch(/sk_live_[A-Za-z0-9]{8,}/);
-      expect(body).not.toMatch(/upayments_token_identity_secret/);
+      expect(body).not.toMatch(/(?:upayments|supcheckout)_token_identity_secret/);
 
       // First-party console errors and plugin-owned network assets.
       expect(errors.filter(classifyConsoleError)).toEqual([]);
