@@ -18,6 +18,18 @@ function sanitize_text_field($value) {
     return trim(strip_tags((string) $value));
 }
 
+function sanitize_textarea_field($value) {
+    // WordPress keeps line breaks here; the stub mirrors that.
+    return trim(strip_tags((string) $value));
+}
+
+if (!function_exists('esc_url_raw')) {
+    function esc_url_raw($url) {
+        // The route bytes of a relative REST URI pass through unchanged, as in WordPress.
+        return (string) $url;
+    }
+}
+
 function wc_clean($value) {
     return sanitize_text_field($value);
 }

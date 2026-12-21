@@ -36,23 +36,27 @@ final class MigrationAdmin {
             'resume' => 'no',
         );
 
-        $request_method = '';
-        if (isset($_SERVER['REQUEST_METHOD']) && is_string($_SERVER['REQUEST_METHOD'])) {
-            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Server method bytes must remain exact for the fail-closed allowlist.
-            $request_method = $_SERVER['REQUEST_METHOD'];
-        }
+        // The method is only compared, byte for byte, so a non-canonical method can never
+        // enter the POST path (S5: compare, never use raw).
+        $request_method = isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST' ? 'POST' : '';
         if ($request_method === 'POST') {
             check_admin_referer(self::NONCE_ACTION, self::NONCE_FIELD);
-            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The strict ID parser must reject, not normalize, malformed input.
-            $form['user_ids'] = isset($_POST['user_ids']) && is_string($_POST['user_ids']) ? wp_unslash($_POST['user_ids']) : '';
-            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- strictInt() validates canonical decimal input without lossy normalization.
-            $form['offset'] = isset($_POST['offset']) && is_string($_POST['offset']) ? wp_unslash($_POST['offset']) : '0';
-            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- strictInt() validates canonical decimal input without lossy normalization.
-            $form['limit'] = isset($_POST['limit']) && is_string($_POST['limit']) ? wp_unslash($_POST['limit']) : (string) MigrationBatch::DEFAULT_LIMIT;
+            // S5: sanitized first; parseForm()'s strict parsers and allowlist still reject
+            // anything that is not canonical after sanitization.
+            $form['user_ids'] = isset($_POST['user_ids']) && is_string($_POST['user_ids']) ? sanitize_textarea_field(wp_unslash($_POST['user_ids'])) : '';
+            $form['offset'] = isset($_POST['offset']) && is_string($_POST['offset']) ? sanitize_text_field(wp_unslash($_POST['offset'])) : '0';
+            $form['limit'] = isset($_POST['limit']) && is_string($_POST['limit']) ? sanitize_text_field(wp_unslash($_POST['limit'])) : (string) MigrationBatch::DEFAULT_LIMIT;
             $form['migration_action'] = 'preflight';
-            if (isset($_POST['migration_action']) && is_string($_POST['migration_action'])) {
-                // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- parseForm() applies an exact preflight/execute allowlist.
-                $form['migration_action'] = wp_unslash($_POST['migration_action']);
+            if (isset($_POST['migration_action'])) {
+                // Compared byte for byte against the allowlist, never normalized: anything
+                // else stays invalid and parseForm() rejects it (action_invalid).
+                if ($_POST['migration_action'] === 'execute') {
+                    $form['migration_action'] = 'execute';
+                } elseif ($_POST['migration_action'] === 'preflight') {
+                    $form['migration_action'] = 'preflight';
+                } else {
+                    $form['migration_action'] = 'invalid';
+                }
             }
             $form['resume'] = isset($_POST['resume']) && $_POST['resume'] === 'yes' ? 'yes' : 'no';
 

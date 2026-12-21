@@ -1058,14 +1058,14 @@ class CheckoutPayload {
         if (!defined('REST_REQUEST') || !REST_REQUEST) {
             return false;
         }
-        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The raw URI is parsed and exact-route allowlisted below; text sanitization would alter route bytes.
-        $uri = isset($_SERVER['REQUEST_URI']) ? (string) $_SERVER['REQUEST_URI'] : '';
+        // S5: sanitized as a URL first; the route is then parsed and exact-route allowlisted.
+        $uri = isset($_SERVER['REQUEST_URI']) ? esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'])) : '';
         if ($uri === '') {
             return false;
         }
         $route = self::normalize_store_api_route($uri);
-        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The method is accepted only by the exact POST classifier below.
-        $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : '';
+        // S5: sanitized first; only the exact POST classifier below accepts it.
+        $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper(sanitize_text_field(wp_unslash($_SERVER['REQUEST_METHOD']))) : '';
         return self::classify_checkout_request_context(true, $route, $method);
     }
 

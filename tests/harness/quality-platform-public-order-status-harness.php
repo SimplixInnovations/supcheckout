@@ -71,7 +71,9 @@ q7_assert(q7_contains($fixture, 'function wc_get_order('), 'fixture provides det
 q7_assert(q7_contains($fixture, 'function is_user_logged_in('), 'fixture provides deterministic login state');
 q7_assert(q7_contains($fixture, 'function wp_send_json('), 'fixture captures WordPress JSON dispatch');
 q7_assert(q7_contains($phpstan, '- vendor/php-stubs/wordpress-stubs/wordpress-stubs.php'), 'PHPStan scans the official WordPress stubs, which declare sanitize_text_field() and wp_send_json() (A6-06 retired the wordpress-option hand stub)');
-q7_assert(q7_contains($source, '$sanitized_method === $raw_method'), 'malformed request methods cannot become GET through sanitation');
+// S5 (WordPress.org readiness): the method is compared byte for byte and never sanitized
+// into GET; the exact comparison keeps the fail-closed intent without a raw read.
+q7_assert(q7_contains($source, "\$_SERVER['REQUEST_METHOD'] === 'GET'") && !q7_contains($source, "sanitize_text_field(wp_unslash(\$_SERVER['REQUEST_METHOD']))"), 'malformed request methods cannot become GET through sanitation');
 q7_assert(q7_contains($tests, "'G\\\\ET'"), 'authorized-order regression covers backslash method normalization bypass');
 q7_assert(q7_contains($phpstan, '- vendor/php-stubs/woocommerce-stubs/woocommerce-stubs.php'), 'PHPStan scans the official WooCommerce stubs, which declare wc_get_order() (A6-06)');
 

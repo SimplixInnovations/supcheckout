@@ -138,6 +138,26 @@ wporg_assert(
         && substr_count($license, 'Permission is hereby granted, free of charge') === 2,
     'LICENSE carries the upstream MIT copyright and permission notice (B4)'
 );
+// S5: request input is sanitized (or only compared) before use; no shipped file silences the
+// sanitization sniffs, which the directory's scanner does not accept as "validated later".
+$s5_offenders = array();
+$s5_iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/src', FilesystemIterator::SKIP_DOTS));
+$s5_files = array($root . '/supcheckout.php', $root . '/uninstall.php');
+foreach ($s5_iterator as $s5_file) {
+    if ($s5_file->isFile() && strtolower($s5_file->getExtension()) === 'php') {
+        $s5_files[] = $s5_file->getPathname();
+    }
+}
+foreach (glob($root . '/templates/*.php') ?: array() as $s5_template) {
+    $s5_files[] = $s5_template;
+}
+foreach ($s5_files as $s5_path) {
+    $s5_source = (string) file_get_contents($s5_path);
+    if (preg_match('/ValidatedSanitizedInput\.(?:InputNotSanitized|MissingUnslash)/', $s5_source) === 1) {
+        $s5_offenders[] = str_replace('\\', '/', substr($s5_path, strlen($root) + 1));
+    }
+}
+wporg_assert($s5_offenders === array(), 'no shipped file ignores InputNotSanitized or MissingUnslash (S5): ' . implode(', ', $s5_offenders));
 // S3: WordPress resolves the WooCommerce dependency itself (6.5+).
 wporg_assert(preg_match('/^ \* Requires Plugins: woocommerce$/m', $plugin) === 1, 'plugin header declares Requires Plugins: woocommerce (S3)');
 

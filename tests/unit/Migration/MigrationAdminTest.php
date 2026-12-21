@@ -114,7 +114,7 @@ final class MigrationAdminTest extends TestCase {
     public function test_post_requires_exact_nonce_and_escapes_rejected_form_values(): void {
         $_SERVER['REQUEST_METHOD'] = 'POST';
         $_POST = array(
-            'user_ids' => '1<script>alert(1)</script>',
+            'user_ids' => '1<script>alert(1)</script> "x"&',
             'offset' => '0',
             'limit' => '20',
             'migration_action' => 'preflight',
@@ -126,8 +126,10 @@ final class MigrationAdminTest extends TestCase {
 
         self::assertSame(array(array(MigrationAdmin::NONCE_ACTION, MigrationAdmin::NONCE_FIELD)), $GLOBALS['supcheckout_test_migration_admin']['nonce_checks']);
         self::assertStringContainsString('Migration request rejected: user_id_invalid', $output);
+        // S5: the input is sanitized on read (tags stripped), and what is echoed back is escaped.
         self::assertStringNotContainsString('<script>', $output);
-        self::assertStringContainsString('&lt;script&gt;', $output);
+        self::assertStringNotContainsString('&lt;script', $output);
+        self::assertStringContainsString('1alert(1) &quot;x&quot;&amp;', $output);
     }
 
     public function test_invalid_nonce_terminates_before_form_or_settings_processing(): void {

@@ -201,7 +201,7 @@ class Fields
      */
     private static function checkout_post(): array
     {
-        // phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- WooCommerce owns checkout nonce verification; consumers unslash and strictly allowlist exact fields.
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- WooCommerce owns checkout nonce verification; consumers unslash and strictly allowlist exact fields.
         return $_POST;
     }
 

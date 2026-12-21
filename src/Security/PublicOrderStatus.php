@@ -34,14 +34,8 @@ final class PublicOrderStatus {
      * @return void
      */
     public static function handle() {
-        if (isset($_SERVER['REQUEST_METHOD']) && is_string($_SERVER['REQUEST_METHOD'])) {
-            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Server method is not slashed; intact bytes are compared with the sanitized copy before use.
-            $raw_method = $_SERVER['REQUEST_METHOD'];
-        } else {
-            $raw_method = null;
-        }
-        $sanitized_method = $raw_method !== null ? sanitize_text_field($raw_method) : '';
-        $method = $sanitized_method === $raw_method ? strtoupper($sanitized_method) : '';
+        // S5: the method is only compared, byte for byte; anything but exactly GET fails closed.
+        $method = isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'GET' ? 'GET' : '';
         if ($method !== 'GET') {
             self::send_unavailable();
         }
