@@ -1141,11 +1141,11 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('2027-03-04', $release);
         self::assertStringNotContainsString('expiring 2026-11-15', $release);
         self::assertStringContainsString('`@wordpress/scripts` 37.3.0', $release);
-        // The aged cross-spawn 7.1.2 and minimatch 11.0.10 fixes removed their entries; css-what is allow-listed.
+        // The aged cross-spawn 7.1.2 and minimatch 11.0.10 fixes removed their entries, npm audit no longer reports GHSA-c6wh-w8c3-cv3g; css-what is allow-listed.
         $allowlist = json_decode(self::read_repository_file('tools/admin-ui/audit/audit-allowlist.json'), true);
         self::assertIsArray($allowlist);
         $allowlisted = array_column($allowlist, 'package', 'id');
-        foreach (array('GHSA-ghv9-86vm-4v8m', 'GHSA-m6qr-m48x-3xhh', 'GHSA-w3gc-668g-rf8f', 'GHSA-3924-r96c-gp9w') as $resolved) {
+        foreach (array('GHSA-ghv9-86vm-4v8m', 'GHSA-m6qr-m48x-3xhh', 'GHSA-w3gc-668g-rf8f', 'GHSA-3924-r96c-gp9w', 'GHSA-c6wh-w8c3-cv3g') as $resolved) {
             self::assertArrayNotHasKey($resolved, $allowlisted, $resolved . ' is resolved and must leave the allow-list');
             self::assertStringNotContainsString('| ' . $resolved . ' |', $release, $resolved . ' must leave the current-entries table');
         }

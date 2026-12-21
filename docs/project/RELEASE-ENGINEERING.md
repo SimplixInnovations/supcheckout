@@ -89,7 +89,6 @@ The React admin app (`assets/admin/`) is built with npm, but the release builder
 |---|---|---|---|---|
 | GHSA-3g3m-2fjr-6pw4 | glob 10.5.0 | moderate | 2027-03-04 | `test-exclude` requires `^10.4.1`; the fix is only in 13.0.7. Remove when it accepts a fixed glob |
 | GHSA-qxr8-q827-836c | glob 13.0.7 | moderate | 2027-03-04 | The advisory behind the failed 2026-12-01 Dependabot glob security update. The only fix is the 14.0.6 major, outside jest's `^13.0.6`, and glob 14 changes pattern and ignore matching. Remove when jest accepts it |
-| GHSA-c6wh-w8c3-cv3g | glob ≤ 14.0.5 (13.0.7, 10.5.0, 7.2.3) | moderate | 2027-03-04 | Fix only in the 14.0.6 major; same exit |
 | GHSA-g3hv-75wg-m249 | minimatch 10.2.6 / 9.0.9 | moderate | 2027-03-04 | Fix only in 11.0.1 or later, outside the dependents' `^9` and `^10` ranges. Remove when they accept it |
 | GHSA-c859-jr93-m5j4 | minimatch 10.2.6 / 9.0.9 | moderate | 2027-03-04 | Fix only in 11.0.8 or later; same exit |
 | GHSA-4x64-245j-54h4 | css-what 6.2.2 | moderate | 2027-03-21 | `svgo` 3.3.5 and its `css-select` 5.2.2 (inside `@wordpress/scripts`) require `^6.1.0`; the fix is only in the 8.1.0 major. Remove when they accept it |
