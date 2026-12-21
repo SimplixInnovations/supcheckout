@@ -523,6 +523,11 @@ if ($phase === 'finalize') {
         wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'puc_cron_check_updates-woocommerce-upayments');
     }
     update_user_meta(1, 'customer_unique_token', '12345678');
+    // A sibling update-checker slug (another plugin, such as a UPayments add-on): never touched.
+    update_option('external_updates-woocommerce-upayments-kfast', array('lastCheck' => 1), false);
+    if (wp_next_scheduled('puc_cron_check_updates-woocommerce-upayments-kfast') === false) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'puc_cron_check_updates-woocommerce-upayments-kfast');
+    }
     $before = $snapshot();
     supcheckout_cert_assert(strpos($before, '_transient_timeout_upayments_cron_lock') !== false, 'the snapshot covers the expired official transient');
     supcheckout_cert_assert(strpos($before, 'external_updates-woocommerce-upayments') !== false && strpos($before, 'customer_unique_token') !== false, 'the snapshot covers the official 3.1.2 update checker and the official customer token');
@@ -611,13 +616,13 @@ if ($phase === 'finalized') {
     foreach ($crons as $hooks) {
         foreach (array_keys((array) $hooks) as $hook) {
             supcheckout_cert_assert(!in_array($hook, Keys::official_only()['cron_hooks'], true), 'no official cron event is left: ' . $hook);
-            foreach (Keys::official_only()['cron_hook_prefixes'] as $prefix) {
-                supcheckout_cert_assert(strpos((string) $hook, $prefix) !== 0, 'no official update-checker cron event is left: ' . $hook);
-            }
+            supcheckout_cert_assert(!Keys::is_official_update_checker_name((string) $hook, Keys::official_only()['cron_hook_prefixes']), 'no official update-checker cron event is left: ' . $hook);
         }
     }
     supcheckout_cert_assert(get_option('external_updates-woocommerce-upayments', 'absent') === 'absent', 'the official 3.1.2 update-checker option is removed');
     supcheckout_cert_assert(get_user_meta(1, 'customer_unique_token', true) === '12345678', 'the official customer token is customer data: never removed');
+    supcheckout_cert_assert(get_option('external_updates-woocommerce-upayments-kfast', 'absent') === array('lastCheck' => 1), 'a sibling update-checker option is kept');
+    supcheckout_cert_assert(wp_next_scheduled('puc_cron_check_updates-woocommerce-upayments-kfast') !== false, 'a sibling update-checker cron event is kept');
     foreach (array('rollback --yes', 'abort --yes', 'run --yes') as $command) {
         $refused = supcheckout_takeover_cert_wp('supcheckout takeover ' . $command);
         supcheckout_cert_assert($refused->return_code === CliCommands::STATE, $command . ' is refused after finalize (exit 6): ' . $refused->stdout . $refused->stderr);

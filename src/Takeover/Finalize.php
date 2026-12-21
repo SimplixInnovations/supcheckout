@@ -359,12 +359,15 @@ final class Finalize {
                 $tables[] = $table;
             }
         }
-        // Customer data the official plugin wrote (Keys::official_only()): kept, counted only.
+        // Customer data the official plugin wrote (Keys::official_only()): kept, counted only,
+        // and only when other evidence of the official plugin exists (the key is not namespaced).
         $user_meta = array();
-        foreach (Keys::official_only()['user_meta'] as $key) {
-            $users = $this->store->users_with_meta($key);
-            if ($users > 0) {
-                $user_meta[$key] = $users;
+        if (FinalizeRemoval::has_official_footprint($this->store, $this->system, TakeoverState::get())) {
+            foreach (Keys::official_only()['user_meta'] as $key) {
+                $users = $this->store->users_with_meta($key);
+                if ($users > 0) {
+                    $user_meta[$key] = $users;
+                }
             }
         }
         $shared = array();

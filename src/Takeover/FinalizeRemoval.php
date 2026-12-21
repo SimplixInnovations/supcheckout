@@ -244,12 +244,68 @@ final class FinalizeRemoval {
         if (in_array($hook, $official['cron_hooks'], true)) {
             return true;
         }
-        foreach ($official['cron_hook_prefixes'] as $prefix) {
-            if (strpos($hook, $prefix) === 0) {
+        return Keys::is_official_update_checker_name($hook, $official['cron_hook_prefixes']);
+    }
+
+    /**
+     * Whether anything shows the official plugin ran on this store: the takeover recorded
+     * deactivating it, or an official-only option (other than a shared one), transient or
+     * cron event exists. Reads only.
+     *
+     * @param FinalizeStore        $store  Store.
+     * @param CutoverSystem        $system Cron.
+     * @param array<string, mixed> $state  TakeoverState::get().
+     * @return bool
+     */
+    public static function has_official_footprint(FinalizeStore $store, CutoverSystem $system, array $state) {
+        if (isset($state[Rollback::OFFICIAL_RECORD]) && is_string($state[Rollback::OFFICIAL_RECORD]) && $state[Rollback::OFFICIAL_RECORD] !== '') {
+            return true;
+        }
+        if (self::official_option_names($store) !== array()) {
+            return true;
+        }
+        foreach (Keys::official_only()['transients'] as $transient) {
+            if ($store->transient_exists($transient)) {
+                return true;
+            }
+        }
+        foreach ($system->cron_events() as $event) {
+            if (self::is_official_cron($event['hook'])) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * The official-only option rows that exist (shared options excluded; update-checker
+     * prefixes matched exactly through Keys::is_official_update_checker_name()).
+     *
+     * @param FinalizeStore $store Store.
+     * @return list<string>
+     */
+    private static function official_option_names(FinalizeStore $store) {
+        $official = Keys::official_only();
+        $missing = new \stdClass();
+        $names = array();
+        foreach (array_diff($official['options'], self::SHARED_OPTIONS) as $name) {
+            if (get_option($name, $missing) !== $missing) {
+                $names[] = $name;
+            }
+        }
+        foreach ($official['option_prefixes'] as $prefix) {
+            $after = '';
+            do {
+                $batch = $store->option_names_with_prefix($prefix, $after, self::OPTION_BATCH);
+                foreach ($batch as $name) {
+                    if (Keys::is_official_update_checker_name($name, $official['option_prefixes'])) {
+                        $names[] = $name;
+                    }
+                }
+                $after = $batch === array() ? $after : (string) end($batch);
+            } while (count($batch) === self::OPTION_BATCH);
+        }
+        return array_values(array_unique($names));
     }
 
     /**
@@ -525,22 +581,7 @@ final class FinalizeRemoval {
             ++$result['removed']['official_cron'];
         }
         $official = Keys::official_only();
-        $missing = new \stdClass();
-        $names = array();
-        foreach (array_diff($official['options'], self::SHARED_OPTIONS) as $name) {
-            if (get_option($name, $missing) !== $missing) {
-                $names[] = $name;
-            }
-        }
-        foreach ($official['option_prefixes'] as $prefix) {
-            $after = '';
-            do {
-                $batch = $store->option_names_with_prefix($prefix, $after, self::OPTION_BATCH);
-                $names = array_merge($names, $batch);
-                $after = $batch === array() ? $after : (string) end($batch);
-            } while (count($batch) === self::OPTION_BATCH);
-        }
-        foreach (array_values(array_unique($names)) as $name) {
+        foreach (self::official_option_names($store) as $name) {
             if ($apply && !self::delete_option_row($name, get_option($name, null))) {
                 return self::result(self::FAILED, self::PHASE_OFFICIAL, '');
             }

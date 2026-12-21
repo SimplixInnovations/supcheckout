@@ -1279,8 +1279,8 @@ msgstr ""
 msgid "Data written only by the official UPayments plugin was found. It is left in place until Finalize."
 msgstr ""
 
-#: src/Takeover/Preflight.php:843
-msgid "The official UPayments plugin stored customer data in user profiles (a payment token derived from the billing phone). SUPCheckout never copies or removes it; delete it yourself if you no longer need it."
+#: src/Takeover/Preflight.php:848
+msgid "User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept; SUPCheckout never reads or deletes it. The count covers every user of this WordPress installation (the whole network on multisite)."
 msgstr ""
 
 #: src/Takeover/Preflight.php:837

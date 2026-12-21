@@ -20,7 +20,7 @@ final class LinesTest extends TestCase {
         self::assertSame(array(
             'reported (never removed): the official "Checkout (Block)" page 12 (publish); delete it yourself if unused',
             'reported (never removed): table upay_subscriptions',
-            'reported (never removed): official customer data, user meta customer_unique_token on 2 user(s); delete it yourself if unused',
+            'reported (never removed): user meta customer_unique_token (written by the official UPayments plugin 3.2+) on 2 user(s), counted network-wide on multisite; SUPCheckout never reads or deletes it',
             'kept forever: the legacy callback route wc_upayments',
         ), $lines);
     }

@@ -73,7 +73,7 @@ final class Lines {
             $lines[] = 'reported (never removed): table ' . (string) $table;
         }
         foreach (isset($reported['official_user_meta']) && is_array($reported['official_user_meta']) ? $reported['official_user_meta'] : array() as $key => $users) {
-            $lines[] = 'reported (never removed): official customer data, user meta ' . (string) $key . ' on ' . (int) $users . ' user(s); delete it yourself if unused';
+            $lines[] = 'reported (never removed): user meta ' . (string) $key . ' (written by the official UPayments plugin 3.2+) on ' . (int) $users . ' user(s), counted network-wide on multisite; SUPCheckout never reads or deletes it';
         }
         if (isset($reported['callback_route'])) {
             $lines[] = 'kept forever: the legacy callback route ' . (string) $reported['callback_route'];

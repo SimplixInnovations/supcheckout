@@ -81,9 +81,12 @@ final class FinalizeTest extends TestCase {
         $options['upayments_block_checkout_page_id'] = self::PAGE_ID;
         $options['upay_subscription_settings'] = array('x' => 1);
         $options['external_updates-upayments'] = array('checked' => 1);
-        $options['external_updates-upayments-woocommerce'] = array('checked' => 2);
+        $options['external_updates-upayments-V2.2.1'] = array('checked' => 2);
         // Official 3.1.2 and later: update-checker slug woocommerce-upayments.
         $options['external_updates-woocommerce-upayments'] = array('checked' => 4);
+        // Sibling slugs (another update-checker plugin, such as a UPayments add-on): never touched.
+        $options['external_updates-woocommerce-upayments-kfast'] = array('checked' => 5);
+        $options['external_updates-upayments-kfast'] = array('checked' => 6);
         $options['_transient_upayments_cron_lock'] = '1';
         $options['_transient_timeout_upayments_cron_lock'] = self::T0 + 60;
         $options['simplixpay_upay_order_lock_v1_99'] = '1800000999:' . str_repeat('a', 32);
@@ -105,6 +108,8 @@ final class FinalizeTest extends TestCase {
         $this->store->user_meta[41]['customer_unique_token'] = array('12345678');
         $this->store->user_meta[42]['customer_unique_token'] = array('87654321');
         $this->system->events[] = array('timestamp' => self::T0 + 180, 'hook' => 'other_plugin_cron', 'args' => array(), 'schedule' => 'daily');
+        $this->system->events[] = array('timestamp' => self::T0 + 190, 'hook' => 'puc_cron_check_updates-woocommerce-upayments-kfast', 'args' => array(), 'schedule' => 'daily');
+        $this->system->events[] = array('timestamp' => self::T0 + 195, 'hook' => 'puc_cron_check_updates-upayments-kfast', 'args' => array(), 'schedule' => 'daily');
     }
 
     /** Move cut_over_at back by $days, as if the store had been cut over that long ago. */
@@ -790,13 +795,17 @@ final class FinalizeTest extends TestCase {
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         foreach (array('upayments_block_checkout_page_id', 'upay_subscription_settings', 'external_updates-upayments',
-            'external_updates-upayments-woocommerce', 'external_updates-woocommerce-upayments', '_transient_upayments_cron_lock', '_transient_timeout_upayments_cron_lock',
+            'external_updates-upayments-V2.2.1', 'external_updates-woocommerce-upayments', '_transient_upayments_cron_lock', '_transient_timeout_upayments_cron_lock',
             'simplixpay_upay_order_lock_v1_99', 'simplixpay_upay_status_v1_0123456789abcdef_bucket', 'upayments_payment_methods_rate_gate_live',
             '_transient_upay_pm_v3_0123456789abcdef', '_transient_timeout_upay_pm_v3_0123456789abcdef', '_transient_timeout_upay_pm_v3_fedcba9876543210') as $name) {
             self::assertArrayNotHasKey($name, $GLOBALS['supcheckout_test_options'], $name . ' removed');
         }
         self::assertSame('1800000999:' . str_repeat('b', 32), get_option('supcheckout_order_lock_v1_99'), 'new-name lock kept');
         self::assertSame(array('checked' => 3), get_option('external_updates-other-plugin'), 'another plugin\'s update checker kept');
+        self::assertSame(array('checked' => 5), get_option('external_updates-woocommerce-upayments-kfast'), 'a sibling slug\'s update checker kept');
+        self::assertSame(array('checked' => 6), get_option('external_updates-upayments-kfast'), 'a sibling slug\'s update checker kept');
+        self::assertContains('puc_cron_check_updates-woocommerce-upayments-kfast', $this->hooks(), 'a sibling slug\'s cron event kept');
+        self::assertContains('puc_cron_check_updates-upayments-kfast', $this->hooks(), 'a sibling slug\'s cron event kept');
         self::assertSame('kept', get_option('some_other_plugin_option'));
         self::assertSame($translated, get_option('woocommerce_gateway_order'), 'the translated third-party value is kept');
         self::assertNotContains('upay_hourly_cron_job', $this->hooks());
@@ -820,6 +829,38 @@ final class FinalizeTest extends TestCase {
         self::assertSame(array('87654321'), $this->store->user_meta[42]['customer_unique_token']);
         // Only user 3's two copied legacy keys are removed (seed_cut_over()).
         self::assertSame(2, $result['removed']['user_meta']);
+    }
+
+    public function test_the_customer_token_user_meta_is_reported_only_with_other_official_evidence(): void {
+        // customer_unique_token is not a namespaced key: on a store with no other trace of
+        // the official plugin it may belong to another plugin, so Finalize does not report it.
+        $this->seed_cut_over();
+        $GLOBALS['supcheckout_test_options']['your_gateway_version'] = '3.0.0';
+        $GLOBALS['supcheckout_test_options']['external_updates-woocommerce-upayments-kfast'] = array('checked' => 5);
+        $this->store->user_meta[41]['customer_unique_token'] = array('12345678');
+        self::age(31);
+
+        $result = $this->finalize()->run(true);
+
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertSame(array(), $result['reported']['official_user_meta']);
+        self::assertSame(array('12345678'), $this->store->user_meta[41]['customer_unique_token'], 'never removed either way');
+    }
+
+    public function test_an_official_deactivation_recorded_by_the_takeover_is_evidence(): void {
+        $this->seed_cut_over();
+        $state = json_decode((string) $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION], true);
+        $state[Rollback::OFFICIAL_RECORD] = 'upayments/UPayments.php';
+        $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode($state);
+        TakeoverState::flush_cache();
+        $this->store->user_meta[41]['customer_unique_token'] = array('12345678');
+        self::age(31);
+
+        $result = $this->finalize()->run(true);
+
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertSame(array('customer_unique_token' => 1), $result['reported']['official_user_meta']);
+        self::assertSame(array('12345678'), $this->store->user_meta[41]['customer_unique_token']);
     }
 
     public function test_the_takeover_backups_are_removed_but_the_legacy_settings_stay(): void {
