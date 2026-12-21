@@ -216,9 +216,12 @@ wp i18n make-pot . languages/supcheckout.pot --slug=supcheckout --domain=supchec
   --headers='{"Report-Msgid-Bugs-To":"https://github.com/SimplixInnovations/supcheckout/issues"}'
 # 2. Merge the template into the Arabic catalogue, then translate the new or changed entries.
 wp i18n update-po languages/supcheckout.pot languages/supcheckout-ar.po
-# 3. Admin script JSON. The shipped .po must keep its script strings, so never purge it.
-#    WP-CLI purges by default (2.12.0 included: `wp i18n make-json --help`), so always pass --no-purge.
-wp i18n make-json languages/supcheckout-ar.po languages/ --no-purge
+# 3. Admin script JSON. The shipped .po must keep its script strings, so never let make-json
+#    touch it: make-json removes the JavaScript entries from the .po it reads, and the bundled
+#    WP-CLI 2.12.0 make-json has no option to keep them (it rejects --no-purge). Run it on a
+#    scratch copy; the JSON is written to languages/ and the shipped .po stays as it is.
+mkdir -p "$TMP/json" && cp languages/supcheckout-ar.po "$TMP/json/supcheckout-ar.po"
+wp i18n make-json "$TMP/json/supcheckout-ar.po" languages/
 # 4. The .mo holds only the entries used from PHP: compile it from a copy merged with a PHP-only template.
 wp i18n make-pot . "$TMP/supcheckout-php.pot" --slug=supcheckout --domain=supcheckout \
   --exclude="$EXCLUDE,assets/admin/build" --skip-audit
