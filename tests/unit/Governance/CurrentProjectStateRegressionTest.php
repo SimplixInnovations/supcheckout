@@ -42,11 +42,13 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: the 2026-12 maintenance (dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 and WooCommerce 11.3), built twice, byte-identical. */
+    /** The current development package: the 2026-12 maintenance (dependencies, audit, WordPress 6.9.12 / 7.0.9 / 7.1.5 and WooCommerce 11.4, `Tested up to` in readme.txt only), built twice, byte-identical. */
     private const CURRENT_PACKAGE_FILES = 233;
-    private const CURRENT_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
+    private const CURRENT_PACKAGE_SHA256 = 'a53fe8dcdac5b8f36012f20c4fd7b283f58293f2d58f54abde20794ebc893f05';
+    /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
+    private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last commit of the 2026-12 maintenance that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the WordPress 6.9.12/7.0.9/7.1.5 and WooCommerce 11.2/11.3 certification change of the 2026-12 maintenance PR (header `WC tested up to: 11.3`)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the WooCommerce 11.4 certification change of the 2026-12 maintenance PR (header `WC tested up to: 11.4`)';
     /** The batches 5 and 6 package before the WordPress point-release certification moved the admin-schemes provenance. */
     private const PRE_WP_POINT_RELEASE_PACKAGE_SHA256 = '1b7a5aca04ee09a79fae816cf2d18e34177c55f63a851bb95f0a113d9e91812f';
     /** The batch 4 package (#226); historical once batches 5 and 6 changed distributable bytes. */
@@ -311,7 +313,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('Current state (authoritative)', $road);
         $start = self::read_repository_file('docs/project/START-HERE.md');
         self::assertStringContainsString('external-certification-release-readiness', $start);
-        self::assertStringContainsString('**Last reconciled:** 2026-12-05', $status_hdr);
+        self::assertStringContainsString('**Last reconciled:** 2026-12-21', $status_hdr);
         self::assertStringContainsString('Plan: `docs/superpowers/plans/2026-09-26-external-certification-release-readiness.md`', $handoff);
         self::assertStringContainsString('Next release dependency: **fresh owner acceptance of a package containing PR #138**', $handoff);
         // Owner decision 2026-10-08: the account probe is an accepted resolution path, so every
@@ -989,7 +991,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             self::assertStringContainsString('#228', $content, $path);
             self::assertStringContainsString(substr(self::BATCH_5_6_MERGED_MAIN, 0, 7), $content, $path);
             self::assertStringContainsString('WordPress 6.9.12, 7.0.9 and 7.1.5', $content, $path);
-            self::assertStringContainsString('WooCommerce 11.3', $content, $path);
+            self::assertStringContainsString('WooCommerce 11.4', $content, $path);
+            self::assertStringContainsString('readme.txt', $content, $path);
+            self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_PACKAGE_SHA256, $content, $path . ' still presents the superseded maintenance package');
+            self::assertStringNotContainsString('WooCommerce 11.3 certified', $content, $path);
+            self::assertStringNotContainsString('`WC tested up to: 11.3`', $content, $path);
+            self::assertStringNotContainsString('Playwright 1.64.1', $content, $path);
+            self::assertStringNotContainsString('`@wordpress/scripts` 37.0.0', $content, $path);
+            self::assertStringNotContainsString('nine development-only', strtolower($content), $path);
+            self::assertStringNotContainsString('nine dev-only', strtolower($content), $path);
             self::assertStringNotContainsString('one PR, open', $content, $path);
             // The owner confirmed on 2026-10-27 that staging email is blocked on purpose, so the action is gone.
             self::assertStringNotContainsString('confirm whether staging email', strtolower($content), $path);
@@ -1014,7 +1024,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
 
         // The release owner action queue names the current main package; #138's package stays history.
         $start = self::read_repository_file('docs/project/START-HERE.md');
-        self::assertStringContainsString('### Release owner action queue (reconciled 2026-12-05)', $start);
+        self::assertStringContainsString('### Release owner action queue (reconciled 2026-12-21)', $start);
         self::assertStringNotContainsString('### Release owner action queue (reconciled 2026-10-13)', $start);
         self::assertStringContainsString('961aa4727d030d317ec892e8d3ee47e10b209bbabfc53a8fbba8ee6ece8f3133', $start);
         self::assertStringNotContainsString('with PR #138 the candidate package is', $start);
@@ -1058,6 +1068,13 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    maintenance_2026_12_certified_woocommerce: 10.8.2, 11.2.3, 11.3.2, 11.4.1', $contract);
+        self::assertStringContainsString("    maintenance_2026_12_wc_tested_up_to: '11.4'", $contract);
+        self::assertStringContainsString('    maintenance_2026_12_tested_up_to_in_readme_only: true', $contract);
+        foreach (array('AGENTS.md', '.ai-architect/implementation-plan.md', '.ai-architect/project-context.md') as $path) {
+            self::assertStringNotContainsString(self::SUPERSEDED_MAINTENANCE_PACKAGE_SHA256, self::read_repository_file($path), $path);
+            self::assertStringContainsString('WooCommerce 11.4', self::read_repository_file($path), $path);
+        }
         self::assertStringContainsString('    hardening_batch_5_6_merged_main: ' . self::BATCH_5_6_MERGED_MAIN, $contract);
         self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, self::read_repository_file('.ai-architect/implementation-plan.md'));
         $agents = self::read_repository_file('AGENTS.md');
@@ -1065,7 +1082,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $agents);
         $project_context = self::read_repository_file('.ai-architect/project-context.md');
         self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $project_context);
-        self::assertStringContainsString('Current state (2026-12-05)', $project_context);
+        self::assertStringContainsString('Current state (2026-12-21)', $project_context);
         self::assertStringNotContainsString('Current state (2026-10-23)', $project_context);
 
         // WPML/WCML: bounded owner-run evidence on one store, not CI certification.
