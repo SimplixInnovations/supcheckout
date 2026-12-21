@@ -77,6 +77,10 @@ wporg_assert(
 wporg_assert(stripos($readme, 'guaranteed PCI') === false && stripos($readme, 'PCI compliant plugin') === false, 'readme makes no plugin-level PCI compliance guarantee');
 
 wporg_assert(strpos($plugin, 'Plugin Name: SUPCheckout for UPayments') !== false, 'plugin header uses canonical product name');
+wporg_assert(
+    preg_match('/^[ \t\/*#@]*Tested up to:/mi', $plugin) === 0,
+    'plugin header leaves Tested up to to readme.txt (Plugin Check plugin_header_tested_up_to_not_allowed)'
+);
 wporg_assert(strpos($distignore, '/NOTICE.md') !== false, 'WordPress.org package excludes source-only NOTICE markdown');
 wporg_assert(strpos($distignore, '/assets/screenshots/') !== false, 'installable package excludes WordPress.org screenshot source material');
 wporg_assert(strpos($plugin, 'Text Domain: supcheckout') !== false, 'plugin header uses canonical WordPress.org text domain');

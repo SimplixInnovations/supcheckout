@@ -48,7 +48,7 @@ WooCommerce 11.1, 11.2 and 11.3 require WordPress 7.0+, so WordPress 6.9 with an
 Public metadata derived from this matrix:
 
 - WordPress `Requires at least`: **6.9**;
-- WordPress `Tested up to`: **7.1**;
+- WordPress `Tested up to` (declared in `readme.txt` only, as Plugin Check requires): **7.1**;
 - WooCommerce `WC requires at least`: **10.8**;
 - WooCommerce `WC tested up to`: **11.3**;
 - PHP minimum: **7.4**;

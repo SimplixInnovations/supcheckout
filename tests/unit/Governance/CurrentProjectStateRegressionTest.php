@@ -94,6 +94,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const CERTIFIED_WC_RELEASES = array('10.8.1', '11.1.2', '11.2.2', '11.3.1');
     /** The superseded "latest" WooCommerce pin; only the Compatibility floor-new-wc row may still run 11.1.2. */
     private const SUPERSEDED_WC_LATEST = '11.1.2';
+    /** The WordPress series `readme.txt` claims (`Tested up to`); Plugin Check allows it in the readme only. */
+    private const WP_TESTED_UP_TO = '7.1';
     /** The WooCommerce series the plugin header claims (`WC tested up to`). */
     private const WC_TESTED_UP_TO = '11.3';
 
@@ -734,7 +736,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             'CONTRIBUTING.md' => array("WP $wp71 / WC $wc113"),
             'UX-CONTRACT.md' => array("WP $wp69 and $wp71"),
             'assets/admin/src/tokens/admin-schemes.tokens.json' => array("at WordPress $wp71", '"' . $wp69 . '": {'),
-            'supcheckout.php' => array(' * WC tested up to: ' . self::WC_TESTED_UP_TO . "\n", ' * Tested up to: 7.1' . "\n", ' * WC requires at least: 10.8' . "\n"),
+            'supcheckout.php' => array(' * WC tested up to: ' . self::WC_TESTED_UP_TO . "\n", ' * WC requires at least: 10.8' . "\n"),
+            'readme.txt' => array("\nTested up to: " . self::WP_TESTED_UP_TO . "\n"),
             'tests/integration/ReleaseMetadataTest.php' => array("'" . self::WC_TESTED_UP_TO . "' === $" . "headers['tested_wc']"),
         );
         // Only the Compatibility floor-new-wc row still runs WooCommerce 11.1.2; every "latest" pin moved to 11.3.1.
@@ -768,6 +771,22 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         foreach (array('STALE_UPSTREAM_CERTIFICATION', 'UNKNOWN_UPSTREAM', 'PRERELEASE') as $outcome) {
             self::assertStringContainsString($outcome, $tool);
         }
+    }
+
+    public function test_tested_up_to_is_declared_in_the_readme_only(): void {
+        // WordPress.org Plugin Check (plugin_header_tested_up_to_not_allowed) rejects a
+        // `Tested up to` line in the main plugin file: the readme is its only home.
+        $plugin = self::read_repository_file('supcheckout.php');
+        self::assertSame(0, preg_match('/^[ \t\/*#@]*Tested up to:/mi', $plugin), 'supcheckout.php must not declare Tested up to');
+        $readme = self::read_repository_file('readme.txt');
+        self::assertSame(1, preg_match_all('/^Tested up to: ' . preg_quote(self::WP_TESTED_UP_TO, '/') . '$/m', $readme), 'readme.txt declares Tested up to exactly once');
+        self::assertStringContainsString(
+            'WordPress `Tested up to` (declared in `readme.txt` only, as Plugin Check requires): **' . self::WP_TESTED_UP_TO . '**',
+            self::read_repository_file('docs/COMPATIBILITY.md')
+        );
+        $integration = self::read_repository_file('tests/integration/ReleaseMetadataTest.php');
+        self::assertStringContainsString("'' === $" . "headers['tested_wp']", $integration, 'the real-runtime metadata test asserts the header has no Tested up to');
+        self::assertStringContainsString("'" . self::WP_TESTED_UP_TO . "' === $" . "readme['tested_wp']", $integration, 'the real-runtime metadata test reads Tested up to from readme.txt');
     }
 
     public function test_the_onboarding_api_boundary_and_its_package_are_recorded(): void {
