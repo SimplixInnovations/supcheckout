@@ -648,6 +648,22 @@
         "contexts": "admin cli frontend"
     },
     {
+        "kind": "filter",
+        "hook": "wp_privacy_personal_data_erasers",
+        "priority": 10,
+        "accepted_args": 1,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "filter",
+        "hook": "wp_privacy_personal_data_exporters",
+        "priority": 10,
+        "accepted_args": 1,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
         "kind": "gateway",
         "id": "upayments",
         "has_fields": true,
@@ -1473,6 +1489,22 @@
         "hook": "woocommerce_rest_prepare_payment_gateway",
         "priority": 10,
         "accepted_args": 2,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
+        "hook": "wp_privacy_personal_data_erasers",
+        "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
+        "hook": "wp_privacy_personal_data_exporters",
+        "priority": 10,
+        "accepted_args": 1,
         "contexts": "static"
     },
     {

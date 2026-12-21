@@ -291,6 +291,9 @@ jobs:
           SUPCHECKOUT_CERT_PHASE: final
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/OperationsRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
+      - name: Verify personal data exporter and eraser on real WooCommerce storage
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/PersonalDataTest.php" --path="$RUNNER_TEMP/wordpress"
+
       # Last: the staging sanitizer scrubs this disposable runtime.
       - name: Verify staging sanitizer on real WooCommerce storage
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/StagingSanitizerTest.php" --path="$RUNNER_TEMP/wordpress"

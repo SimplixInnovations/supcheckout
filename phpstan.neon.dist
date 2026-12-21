@@ -65,6 +65,9 @@ parameters:
         - src/Provider/RequestSigner.php
         - src/Provider/SigningDiagnostics.php
         - src/Provider/SigningSecret.php
+        - src/Privacy/PersonalData.php
+        - src/Privacy/PersonalDataStore.php
+        - src/Privacy/WordPressPersonalDataStore.php
         - src/Release/Identity.php
         - src/Rest/OnboardingController.php
         - src/Rest/RequestGuard.php
