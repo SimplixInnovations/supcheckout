@@ -70,15 +70,15 @@ Uninstall keeps your settings, orders, saved-card tokens and subscription data. 
 
 == External services ==
 
-SUPCheckout connects to the UPayments payment API, operated by UPayments (Kuwait), to create and verify payments. It is required: the payment method cannot work without it. Nothing is sent on activation, and nothing is sent until an administrator saves UPayments credentials and enables the payment method.
+SUPCheckout connects to the UPayments payment API, operated by UPayments (Kuwait), to create and verify payments. It is required: the payment method cannot work without it. Nothing is sent on activation, and nothing is sent until an administrator saves UPayments credentials and enables the payment method, or starts the switch from the UPayments plugin.
 
 Hosts: https://apiv2api.upayments.com/api/v1/ (live) and https://sandboxapi.upayments.com/api/v1/ (Test Mode). Every request carries the merchant's API Key and is signed with the merchant's Secret Key (HMAC) in the X-Signature and X-Timestamp headers.
 
 When data is sent, and what:
 
 * Checkout page shown, at most about once a minute per store (check-payment-button-status): which payment methods the merchant account has enabled. Sent: the API Key only.
-* Place order (charge): the payment is created. Sent: the order ID and description, amount and currency, line item names, prices and quantities, the shopper's name, email and phone, the store's return, cancel and notification URLs, the selected payment method, the order language, and, when the shopper saves or uses a card, the customer token and card token. With multi-merchant on, the additional merchant's IBAN and commissions.
-* Saved cards, logged-in shoppers only, when saved cards are on (create-customer-unique-token, retrieve-customer-cards): a random customer token is registered with UPayments, and that shopper's saved cards are listed. Sent: the customer token.
+* Place order (charge): the payment is created. Sent: the order ID (also as the payment reference ID) and description, amount and currency, line item names, prices and quantities, the shopper's name, email and phone, a customer ID made of the billing phone number and the WordPress user ID (customer.uniqueId), the store's return, cancel and notification URLs, the selected payment method, the order language, and, when the shopper saves or uses a card or buys a subscription, the customer token and card token. With multi-merchant on, the additional merchant's IBAN and commissions.
+* Saved cards and subscriptions, logged-in shoppers only (create-customer-unique-token, retrieve-customer-cards): when a shopper saves a card (with saved cards on) or buys a subscription, a random customer token is registered with UPayments, and that shopper's saved cards are listed. Sent: the customer token.
 * Payment status (get-payment-status/{track ID}): when the shopper returns from UPayments, when UPayments notifies the store, again after 1, 2, 4 and 8 minutes when an answer is unclear, and hourly for unpaid UPayments orders up to 48 hours old. Sent: the UPayments track ID.
 * Administrator checks: the switch from the UPayments plugin runs the same payment-method check (check-payment-button-status) with the saved credentials.
 * Subscription renewals (auto-deduct): paused, nothing is sent. When a future version enables them, a renewal sends the amount, the customer and card tokens, and the shopper's name, email and phone.
@@ -88,7 +88,7 @@ UPayments publishes no separate privacy policy page; its privacy terms are part 
 
 == Privacy ==
 
-SUPCheckout adds no analytics, tracking or advertising, and never stores card numbers. It stores the UPayments references of each order and, for shoppers who save a card or buy a subscription, the UPayments customer token and card token. WordPress' personal data tools (Tools > Export Personal Data and Erase Personal Data) include them, with tokens shown masked. The erase tool keeps a token an active subscription still needs and an order's payment references, and its report says why.
+SUPCheckout adds no analytics, tracking or advertising, and never stores card numbers. It stores the UPayments references of each order (such as the UPayments order and track IDs) and, for shoppers who save a card or buy a subscription, the UPayments customer token and card token. WordPress' personal data tools (Tools > Export Personal Data and Erase Personal Data) export the customer and card tokens, shown masked, and erase them. The order references are not exported by SUPCheckout and are kept by the erase tool, as the payment record of the order; the erase tool also keeps a token an active subscription still needs. Its report says what it kept and why.
 
 == Credits ==
 
