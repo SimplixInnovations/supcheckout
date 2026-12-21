@@ -82,6 +82,8 @@ final class FinalizeTest extends TestCase {
         $options['upay_subscription_settings'] = array('x' => 1);
         $options['external_updates-upayments'] = array('checked' => 1);
         $options['external_updates-upayments-woocommerce'] = array('checked' => 2);
+        // Official 3.1.2 and later: update-checker slug woocommerce-upayments.
+        $options['external_updates-woocommerce-upayments'] = array('checked' => 4);
         $options['_transient_upayments_cron_lock'] = '1';
         $options['_transient_timeout_upayments_cron_lock'] = self::T0 + 60;
         $options['simplixpay_upay_order_lock_v1_99'] = '1800000999:' . str_repeat('a', 32);
@@ -98,6 +100,10 @@ final class FinalizeTest extends TestCase {
         $this->store->named_tables['upay_subscriptions'] = true;
         $this->system->events[] = array('timestamp' => self::T0 + 60, 'hook' => 'upay_hourly_cron_job', 'args' => array(), 'schedule' => 'hourly');
         $this->system->events[] = array('timestamp' => self::T0 + 120, 'hook' => 'puc_cron_check_updates-upayments', 'args' => array(), 'schedule' => 'daily');
+        $this->system->events[] = array('timestamp' => self::T0 + 150, 'hook' => 'puc_cron_check_updates-woocommerce-upayments', 'args' => array(), 'schedule' => 'daily');
+        // Official 3.2 customer data: a phone-derived KFAST token on two customers.
+        $this->store->user_meta[41]['customer_unique_token'] = array('12345678');
+        $this->store->user_meta[42]['customer_unique_token'] = array('87654321');
         $this->system->events[] = array('timestamp' => self::T0 + 180, 'hook' => 'other_plugin_cron', 'args' => array(), 'schedule' => 'daily');
     }
 
@@ -784,7 +790,7 @@ final class FinalizeTest extends TestCase {
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         foreach (array('upayments_block_checkout_page_id', 'upay_subscription_settings', 'external_updates-upayments',
-            'external_updates-upayments-woocommerce', '_transient_upayments_cron_lock', '_transient_timeout_upayments_cron_lock',
+            'external_updates-upayments-woocommerce', 'external_updates-woocommerce-upayments', '_transient_upayments_cron_lock', '_transient_timeout_upayments_cron_lock',
             'simplixpay_upay_order_lock_v1_99', 'simplixpay_upay_status_v1_0123456789abcdef_bucket', 'upayments_payment_methods_rate_gate_live',
             '_transient_upay_pm_v3_0123456789abcdef', '_transient_timeout_upay_pm_v3_0123456789abcdef', '_transient_timeout_upay_pm_v3_fedcba9876543210') as $name) {
             self::assertArrayNotHasKey($name, $GLOBALS['supcheckout_test_options'], $name . ' removed');
@@ -795,18 +801,25 @@ final class FinalizeTest extends TestCase {
         self::assertSame($translated, get_option('woocommerce_gateway_order'), 'the translated third-party value is kept');
         self::assertNotContains('upay_hourly_cron_job', $this->hooks());
         self::assertNotContains('puc_cron_check_updates-upayments', $this->hooks());
+        self::assertNotContains('puc_cron_check_updates-woocommerce-upayments', $this->hooks());
         self::assertContains('other_plugin_cron', $this->hooks());
-        self::assertSame(4, $result['removed']['official_options']);
+        self::assertSame(5, $result['removed']['official_options']);
         self::assertSame('3.0.0', get_option('your_gateway_version'), 'a generic gateway-template option name another plugin may own: never deleted');
         self::assertSame(array('your_gateway_version'), $result['reported']['shared_options']);
         self::assertSame(1, $result['removed']['official_transients']);
-        self::assertSame(2, $result['removed']['official_cron']);
+        self::assertSame(3, $result['removed']['official_cron']);
         self::assertSame(3, $result['removed']['ephemeral_options']);
         self::assertSame(2, $result['removed']['ephemeral_transients']);
         // Reported, never removed.
         self::assertSame(array('page_id' => self::PAGE_ID, 'status' => 'publish'), $result['reported']['block_checkout_page']);
         self::assertSame(array('upay_subscriptions'), $result['reported']['official_tables']);
         self::assertSame(Keys::CALLBACK_ROUTE_LEGACY, $result['reported']['callback_route']);
+        // Customer data the official plugin wrote: never copied, never removed, reported by user count.
+        self::assertSame(array('customer_unique_token' => 2), $result['reported']['official_user_meta']);
+        self::assertSame(array('12345678'), $this->store->user_meta[41]['customer_unique_token']);
+        self::assertSame(array('87654321'), $this->store->user_meta[42]['customer_unique_token']);
+        // Only user 3's two copied legacy keys are removed (seed_cut_over()).
+        self::assertSame(2, $result['removed']['user_meta']);
     }
 
     public function test_the_takeover_backups_are_removed_but_the_legacy_settings_stay(): void {

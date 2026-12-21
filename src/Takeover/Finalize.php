@@ -344,7 +344,7 @@ final class Finalize {
     /**
      * Reported, never removed (read before the removal deletes the page's option).
      *
-     * @return array{block_checkout_page: array{page_id:int, status:string}|null, official_tables: list<string>, shared_options: list<string>, callback_route: string}
+     * @return array{block_checkout_page: array{page_id:int, status:string}|null, official_tables: list<string>, official_user_meta: array<string, int>, shared_options: list<string>, callback_route: string}
      */
     private function capture_reported() {
         $page = null;
@@ -359,13 +359,21 @@ final class Finalize {
                 $tables[] = $table;
             }
         }
+        // Customer data the official plugin wrote (Keys::official_only()): kept, counted only.
+        $user_meta = array();
+        foreach (Keys::official_only()['user_meta'] as $key) {
+            $users = $this->store->users_with_meta($key);
+            if ($users > 0) {
+                $user_meta[$key] = $users;
+            }
+        }
         $shared = array();
         foreach (FinalizeRemoval::SHARED_OPTIONS as $name) {
             if (get_option($name, null) !== null) {
                 $shared[] = $name;
             }
         }
-        return array('block_checkout_page' => $page, 'official_tables' => $tables, 'shared_options' => $shared, 'callback_route' => Keys::CALLBACK_ROUTE_LEGACY);
+        return array('block_checkout_page' => $page, 'official_tables' => $tables, 'official_user_meta' => $user_meta, 'shared_options' => $shared, 'callback_route' => Keys::CALLBACK_ROUTE_LEGACY);
     }
 
     /**

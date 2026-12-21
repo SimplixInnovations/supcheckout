@@ -54,7 +54,7 @@ All versions write through WooCommerce CRUD, but **read through `get_post_meta`*
 
 ## 3. Customer tokens, options and transients
 
-**Customer token (saved cards).** No official version stores user meta. The token is derived from the billing phone on every request, and the cards live only at UPayments.
+**Customer token (saved cards).** No official version up to 3.1.1 stores user meta (3.2 does: see the 2026-12-21 addendum). The token is derived from the billing phone on every request, and the cards live only at UPayments.
 
 | Version | Customer token formula |
 |---|---|
@@ -78,7 +78,7 @@ Retrieval in 3.0.0 and 2.2.1 uses the phone only.
   - forces `woocommerce_checkout_phone_field=required` on every `init`;
   - activation may overwrite the checkout page content;
   - uninstall references a never-created `upay_subscription_settings` option and `{prefix}upay_subscriptions` table.
-- **3.x update checker:** option `external_updates-upayments-V2.2.1` and cron `puc_cron_check_updates-upayments-V2.2.1`.
+- **3.x update checker:** option `external_updates-upayments-V2.2.1` and cron `puc_cron_check_updates-upayments-V2.2.1` (3.1.2 and later: `external_updates-woocommerce-upayments` / `puc_cron_check_updates-woocommerce-upayments`; see the addendum).
 
 **Sx-owned names that also move:**
 
@@ -153,3 +153,11 @@ There is no WCML, WPML, FunnelKit, CartFlows or Polylang code in any version. En
 9. **Translated item-meta key.** `Special Feature` is matched per locale.
 10. **Historical payment method.** Orders keep `payment_method=upayments`, so every lookup by gateway includes the legacy ID.
 11. **Sx's own mixed prefixes** (`upay_`, `upayments_`, `simplixpay_`, `supcheckout_`) are part of the rename set.
+
+## Addendum 2026-12-21: official 3.1.2 and 3.2
+
+Source reading of the official 3.2 releases (main file `UPayments.php`). It changes two entries above; `Keys::official_only()` follows it.
+
+- **Update checker slug.** Since 3.1.2 the plugin builds its update checker with the slug `woocommerce-upayments`, so it writes the option `external_updates-woocommerce-upayments` and the cron hook `puc_cron_check_updates-woocommerce-upayments`. Neither starts with the older `external_updates-upayments` / `puc_cron_check_updates-upayments` prefixes, so both prefixes are now listed. Preflight reports them and Finalize clears them, like the older names.
+- **Customer token user meta.** On a logged-in customer's KNET payment whose cleaned billing phone is exactly eight digits, the plugin stores that phone (a leading `0` turned into `1`) in the user meta `customer_unique_token` for KFAST. It is personal data. SUPCheckout never reads or copies it. Preflight reports how many users hold it (`official_only_user_meta`, a fact). Finalize keeps it and reports the same count, as it does for the official tables: it is customer data, not plugin plumbing, and deleting the only copy is irreversible. The merchant can delete it after Finalize.
+- **Gateway settings.** The new settings fields `hmac_signature_key` and `upayments_payment_language` live inside `woocommerce_upayments_settings`. SettingsCopier copies that whole array verbatim, so they reach `woocommerce_supcheckout_settings` unchanged.

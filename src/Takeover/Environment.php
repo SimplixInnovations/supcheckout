@@ -228,8 +228,9 @@ final class Environment {
     }
 
     /**
-     * @param string $name One of prefix, options, posts, postmeta, orders, orders_meta,
-     *                     icl_strings, icl_string_translations.
+     * @param string $name One of prefix, options, posts, postmeta, usermeta, orders,
+     *                     orders_meta, icl_strings, icl_string_translations.
+     *                     usermeta is '' when the database object does not name it.
      * @return string Table name ('' without a database).
      */
     public function table($name) {
@@ -494,6 +495,9 @@ final class Environment {
             'options' => (string) $db->options,
             'posts' => (string) $db->posts,
             'postmeta' => (string) $db->postmeta,
+            // Network-wide on multisite ($wpdb->usermeta has no blog prefix).
+            'usermeta' => isset($db->usermeta) && is_string($db->usermeta) && preg_match(self::IDENTIFIER, $db->usermeta) === 1
+                ? $db->usermeta : '',
             'orders' => $prefix . 'wc_orders',
             'orders_meta' => $prefix . 'wc_orders_meta',
             // WPML String Translation; may not exist (Checks::multilingual() checks first).

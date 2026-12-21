@@ -66,6 +66,7 @@ final class Preflight {
     public const LEFTOVERS = 'leftovers';
     public const SETTINGS_TARGET_FOREIGN = 'settings_target_foreign';
     public const ORDERS_TO_COPY = 'orders_to_copy';
+    public const OFFICIAL_ONLY_USER_META = 'official_only_user_meta';
 
     public const BLOCKING = 'blocking';
     public const WARNING = 'warning';
@@ -137,6 +138,7 @@ final class Preflight {
             self::LEFTOVERS => self::FACT,
             self::SETTINGS_TARGET_FOREIGN => self::BLOCKING,
             self::ORDERS_TO_COPY => self::FACT,
+            self::OFFICIAL_ONLY_USER_META => self::FACT,
         );
     }
 
@@ -179,6 +181,7 @@ final class Preflight {
             self::callback_findings($probe),
             array(
                 self::official_only_names($official_names),
+                self::official_only_user_meta($env),
                 self::upay_subscriptions_table_present($env),
                 self::leftovers($env, $official_names),
             )
@@ -822,6 +825,23 @@ final class Preflight {
         return self::finding(self::FACT, self::OFFICIAL_ONLY_NAMES,
             __('Data written only by the official UPayments plugin was found. It is left in place until Finalize.', 'supcheckout'),
             $names);
+    }
+
+    /**
+     * Customer data the official plugin stored in user profiles: reported by user count,
+     * never copied and never removed (Keys::official_only()).
+     *
+     * @param Environment $env Environment.
+     * @return array{severity:string, code:string, message:string, data:array<string,mixed>}|null
+     */
+    private static function official_only_user_meta(Environment $env) {
+        $counts = OfficialFootprint::user_meta($env);
+        if ($counts === array()) {
+            return null;
+        }
+        return self::finding(self::FACT, self::OFFICIAL_ONLY_USER_META,
+            __('The official UPayments plugin stored customer data in user profiles (a payment token derived from the billing phone). SUPCheckout never copies or removes it; delete it yourself if you no longer need it.', 'supcheckout'),
+            array('user_meta' => $counts));
     }
 
     /**

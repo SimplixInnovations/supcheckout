@@ -204,21 +204,29 @@ final class Keys {
      * Subscription\Manager listener, removed in 0b Task 7: nothing ever fired its hook).
      * Nothing copies them. Preflight reports them;
      * Finalize clears the options, transients and cron hooks, but only reports the
-     * tables and never drops them.
+     * user meta and the tables and never deletes them.
      *
      * The update-checker names are prefixes: their suffix carries the official
-     * plugin's update-checker slug, which differs between releases.
+     * plugin's update-checker slug, which differs between releases (`upayments…` up to
+     * 3.1.1, `woocommerce-upayments` since 3.1.2).
      *
-     * @return array{options:list<string>,option_prefixes:list<string>,transients:list<string>,cron_hooks:list<string>,cron_hook_prefixes:list<string>,tables:list<string>}
+     * The user meta is customer data, not plumbing: official 3.2 stores a KFAST customer
+     * token derived from the billing phone in `customer_unique_token`. SUPCheckout never
+     * reads or copies it, and Finalize keeps it (like the tables), because removing it
+     * would destroy the only copy of data the merchant may still need; Preflight and
+     * Finalize report the number of users holding it, never a value.
+     *
+     * @return array{options:list<string>,option_prefixes:list<string>,transients:list<string>,cron_hooks:list<string>,cron_hook_prefixes:list<string>,user_meta:list<string>,tables:list<string>}
      */
     public static function official_only() {
         return array(
             'options' => array('your_gateway_version', self::OFFICIAL_BLOCK_CHECKOUT_PAGE_OPTION,
                 'woocommerce_upayments_enable_block_checkout', 'upayments_maat', 'upay_subscription_settings'),
-            'option_prefixes' => array('external_updates-upayments'),
+            'option_prefixes' => array('external_updates-upayments', 'external_updates-woocommerce-upayments'),
             'transients' => array('upayments_cron_lock'),
             'cron_hooks' => array('upay_hourly_cron_job'),
-            'cron_hook_prefixes' => array('puc_cron_check_updates-upayments'),
+            'cron_hook_prefixes' => array('puc_cron_check_updates-upayments', 'puc_cron_check_updates-woocommerce-upayments'),
+            'user_meta' => array('customer_unique_token'),
             'tables' => array('upay_subscriptions'),
         );
     }

@@ -18,6 +18,8 @@ final class PreflightFakeDb {
     public $posts = 'wp_posts';
     /** @var string */
     public $postmeta = 'wp_postmeta';
+    /** @var string */
+    public $usermeta = 'wp_usermeta';
 
     /** @var array<string, mixed> template substring => result (or callable(array $args): mixed) */
     public $handlers = array();

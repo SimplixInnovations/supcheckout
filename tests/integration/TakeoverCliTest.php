@@ -474,7 +474,7 @@ if ($phase === 'finalize') {
                 . str_repeat(' OR option_name LIKE %s', count($likes)) . ' ORDER BY option_name',
             array_merge(array($wpdb->options), $names, $likes)
         ), ARRAY_A);
-        $user_keys = array_merge(array_keys(Keys::user_meta()), array_values(Keys::user_meta()));
+        $user_keys = array_merge(array_keys(Keys::user_meta()), array_values(Keys::user_meta()), $official['user_meta']);
         $user_likes = array();
         foreach (Keys::user_meta_prefixes() as $legacy_prefix => $new_prefix) {
             $user_likes[] = $wpdb->esc_like($legacy_prefix) . '%';
@@ -515,8 +515,17 @@ if ($phase === 'finalize') {
     // that read it that way would write.
     update_option('_transient_timeout_upayments_cron_lock', time() - 60, false);
     update_option('_transient_upayments_cron_lock', '1', false);
+    // Official 3.1.2 and later: the update checker's slug is woocommerce-upayments (Finalize
+    // clears its option and cron event). Official 3.2: a phone-derived customer token in
+    // user meta (Finalize keeps it and reports the user count).
+    update_option('external_updates-woocommerce-upayments', array('lastCheck' => time()), false);
+    if (wp_next_scheduled('puc_cron_check_updates-woocommerce-upayments') === false) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS, 'daily', 'puc_cron_check_updates-woocommerce-upayments');
+    }
+    update_user_meta(1, 'customer_unique_token', '12345678');
     $before = $snapshot();
     supcheckout_cert_assert(strpos($before, '_transient_timeout_upayments_cron_lock') !== false, 'the snapshot covers the expired official transient');
+    supcheckout_cert_assert(strpos($before, 'external_updates-woocommerce-upayments') !== false && strpos($before, 'customer_unique_token') !== false, 'the snapshot covers the official 3.1.2 update checker and the official customer token');
     $dry = supcheckout_takeover_cert_wp('supcheckout takeover finalize --dry-run --format=json');
     $plan = json_decode(trim($dry->stdout), true);
     supcheckout_cert_note('dry-run plan: ' . $dry->stdout . $dry->stderr);
@@ -535,6 +544,7 @@ if ($phase === 'finalize') {
     supcheckout_cert_assert($equal >= 2, 'the seeded orders hold at least their two verified-equal payment IDs (' . $equal . '): ' . wp_json_encode($diagnosis) . ' all-orders=' . wp_json_encode(wc_get_orders(array('limit' => -1, 'return' => 'ids', 'type' => 'shop_order'))));
     supcheckout_cert_assert($dry->return_code === CliCommands::OK && is_array($plan) && $plan['would_refuse'] === array('too_early') && $plan['removed']['order_meta'] === $equal, 'the dry run predicts exactly the ' . $equal . ' verified-equal legacy order keys (and still exits 0): ' . $dry->stdout . $dry->stderr);
     supcheckout_cert_assert($snapshot() === $before, 'the dry run wrote nothing (takeover, official, ephemeral and cron options, user, product and order meta, both billing tables)');
+    supcheckout_cert_assert(is_array($plan) && ($plan['reported']['official_user_meta'] ?? null) === array('customer_unique_token' => 1), 'the dry run reports the official customer token by user count: ' . wp_json_encode($plan['reported'] ?? null));
     supcheckout_cert_note('dry-run plan: ' . $dry->stdout);
 
     // Deterministic outcome: exactly what the dry run predicted for this cell.
@@ -601,8 +611,13 @@ if ($phase === 'finalized') {
     foreach ($crons as $hooks) {
         foreach (array_keys((array) $hooks) as $hook) {
             supcheckout_cert_assert(!in_array($hook, Keys::official_only()['cron_hooks'], true), 'no official cron event is left: ' . $hook);
+            foreach (Keys::official_only()['cron_hook_prefixes'] as $prefix) {
+                supcheckout_cert_assert(strpos((string) $hook, $prefix) !== 0, 'no official update-checker cron event is left: ' . $hook);
+            }
         }
     }
+    supcheckout_cert_assert(get_option('external_updates-woocommerce-upayments', 'absent') === 'absent', 'the official 3.1.2 update-checker option is removed');
+    supcheckout_cert_assert(get_user_meta(1, 'customer_unique_token', true) === '12345678', 'the official customer token is customer data: never removed');
     foreach (array('rollback --yes', 'abort --yes', 'run --yes') as $command) {
         $refused = supcheckout_takeover_cert_wp('supcheckout takeover ' . $command);
         supcheckout_cert_assert($refused->return_code === CliCommands::STATE, $command . ' is refused after finalize (exit 6): ' . $refused->stdout . $refused->stderr);

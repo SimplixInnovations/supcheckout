@@ -122,6 +122,31 @@ final class OfficialFootprint {
     }
 
     /**
+     * How many users hold each Keys::official_only() user meta key (customer data the
+     * official plugin wrote; counted, never read).
+     *
+     * @param Environment $env Environment.
+     * @return array<string, int> Meta key => users, only keys at least one user holds.
+     */
+    public static function user_meta(Environment $env) {
+        $table = $env->table('usermeta');
+        if ($table === '') {
+            return array();
+        }
+        $counts = array();
+        foreach (Keys::official_only()['user_meta'] as $key) {
+            $users = (int) $env->select_var(
+                'SELECT COUNT(DISTINCT user_id) AS official_user_meta FROM %i WHERE meta_key = %s',
+                array($table, $key)
+            );
+            if ($users > 0) {
+                $counts[$key] = $users;
+            }
+        }
+        return $counts;
+    }
+
+    /**
      * @param Environment $env Environment.
      * @return string|null The prefixed upay_subscriptions table name when it exists.
      */

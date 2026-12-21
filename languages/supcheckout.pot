@@ -1279,6 +1279,10 @@ msgstr ""
 msgid "Data written only by the official UPayments plugin was found. It is left in place until Finalize."
 msgstr ""
 
+#: src/Takeover/Preflight.php:843
+msgid "The official UPayments plugin stored customer data in user profiles (a payment token derived from the billing phone). SUPCheckout never copies or removes it; delete it yourself if you no longer need it."
+msgstr ""
+
 #: src/Takeover/Preflight.php:837
 msgid "An unused UPayments subscriptions table exists. It is reported only and never changed."
 msgstr ""

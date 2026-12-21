@@ -539,6 +539,13 @@ final class WordPressCopyStore implements FinalizeStore {
         return $wpdb->get_var($prepared) === $table;
     }
 
+    public function users_with_meta($key) {
+        global $wpdb;
+        $prepared = $wpdb->prepare('SELECT COUNT(DISTINCT user_id) FROM %i WHERE meta_key = %s', $wpdb->usermeta, (string) $key);
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; Finalize reports a live count.
+        return (int) $wpdb->get_var($prepared);
+    }
+
     public function table_rows_updated_after($which, $since_gmt) {
         global $wpdb;
         if (!$this->table_exists($which)) {

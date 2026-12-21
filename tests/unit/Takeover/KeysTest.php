@@ -98,7 +98,7 @@ final class KeysTest extends TestCase {
         $copied = array_merge(...array_map('array_keys', self::copied_maps()));
         $official = Keys::official_only();
         self::assertSame(
-            array('options', 'option_prefixes', 'transients', 'cron_hooks', 'cron_hook_prefixes', 'tables'),
+            array('options', 'option_prefixes', 'transients', 'cron_hooks', 'cron_hook_prefixes', 'user_meta', 'tables'),
             array_keys($official)
         );
         foreach (array_merge(Keys::settings_sources(), ...array_values($official)) as $name) {
@@ -116,14 +116,34 @@ final class KeysTest extends TestCase {
 
     public function test_update_checker_names_are_version_agnostic_prefixes(): void {
         $official = Keys::official_only();
-        foreach (array('external_updates-upayments-V2.2.1', 'external_updates-upayments') as $option) {
+        // Official 3.1.2 and later build the update checker with the slug woocommerce-upayments.
+        foreach (array('external_updates-upayments-V2.2.1', 'external_updates-upayments', 'external_updates-woocommerce-upayments') as $option) {
             self::assertTrue(self::starts_with_any($option, $official['option_prefixes']), $option);
         }
-        foreach (array('puc_cron_check_updates-upayments-V2.2.1', 'puc_cron_check_updates-upayments-V3.1.1') as $hook) {
+        foreach (array('puc_cron_check_updates-upayments-V2.2.1', 'puc_cron_check_updates-upayments-V3.1.1', 'puc_cron_check_updates-woocommerce-upayments') as $hook) {
             self::assertTrue(self::starts_with_any($hook, $official['cron_hook_prefixes']), $hook);
+        }
+        // Other plugins' update checkers never match.
+        foreach (array('external_updates-woocommerce-payments', 'external_updates-other-plugin', 'external_updates-woocommerce') as $option) {
+            self::assertFalse(self::starts_with_any($option, $official['option_prefixes']), $option);
+        }
+        foreach (array('puc_cron_check_updates-woocommerce-payments', 'puc_cron_check_updates-woocommerce') as $hook) {
+            self::assertFalse(self::starts_with_any($hook, $official['cron_hook_prefixes']), $hook);
         }
         self::assertNotContains('external_updates-upayments-V2.2.1', $official['options']);
         self::assertNotContains('puc_cron_check_updates-upayments-V2.2.1', $official['cron_hooks']);
+    }
+
+    public function test_the_official_customer_token_user_meta_is_official_only_and_never_copied(): void {
+        // Official 3.2 stores a KFAST customer token derived from the billing phone (personal data).
+        $official = Keys::official_only();
+        self::assertSame(array('customer_unique_token'), $official['user_meta']);
+        self::assertNull(Keys::legacy_for('customer_unique_token'));
+        self::assertArrayNotHasKey('customer_unique_token', Keys::user_meta());
+        self::assertNotContains('customer_unique_token', Keys::user_meta());
+        foreach (array_keys(Keys::user_meta_prefixes()) as $prefix) {
+            self::assertStringStartsNotWith($prefix, 'customer_unique_token');
+        }
     }
 
     public function test_gateway_and_route_identities(): void {
