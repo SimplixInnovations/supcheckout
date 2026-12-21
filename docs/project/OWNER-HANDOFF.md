@@ -78,8 +78,8 @@ Technical contracts:
 - namespace: `Simplixi\SUPCheckout`;
 - package root: `supcheckout/`;
 - main file: `supcheckout/supcheckout.php` (a header-less transitional `supcheckout/UPayments.php` shim moves pre-rename installs automatically, except through the classic non-JavaScript single-plugin Update-now flow, which ends deactivated with data unchanged);
-- gateway/payment/Blocks ID: `upayments` (`supcheckout` only after a store runs the takeover's cutover);
-- callback: `wc_upayments` (served permanently; the takeover adds the `supcheckout` route).
+- gateway/payment/Blocks ID: `upayments` on an existing store (`supcheckout` after it runs the takeover's cutover); `supcheckout` from the start on a fresh install (a store with no legacy footprint, WordPress.org readiness B3);
+- callback: `wc_upayments` (served permanently on every store; the takeover and fresh installs add the `supcheckout` route).
 
 Do not mechanically rename persisted/provider IDs, `_upay_*` metadata, `UPayments_order_id`, token/provenance state, subscription/billing-attempt state, historical payment-method values, frozen Phase 9I IDs, `getAPIUrlForRetreiveCards()` or `whitelabled`.
 

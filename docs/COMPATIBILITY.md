@@ -66,11 +66,11 @@ Public metadata derived from this matrix:
 | PHP namespace | `Simplixi\SUPCheckout` |
 | Physical main file | `supcheckout.php` (renamed from `UPayments.php` in Sub-project 0a) |
 | Canonical package basename | `supcheckout/supcheckout.php` |
-| Gateway/payment ID | `upayments` preserved |
-| Settings option | `woocommerce_upayments_settings` preserved |
-| Blocks / Store API ID | `upayments` preserved |
-| Callback | `wc_upayments` preserved |
-| Historical payment/meta/token/subscription identities | preserved |
+| Gateway/payment ID | `upayments` preserved on existing stores; `supcheckout` on fresh installs |
+| Settings option | `woocommerce_upayments_settings` preserved on existing stores; `woocommerce_supcheckout_settings` on fresh installs |
+| Blocks / Store API ID | `upayments` preserved on existing stores; `supcheckout` on fresh installs |
+| Callback | `wc_upayments` served on every store; fresh installs build their callback URLs on `supcheckout` |
+| Historical payment/meta/token/subscription identities | preserved on existing stores; fresh installs write the `supcheckout` names |
 
 The main file is `supcheckout.php` since Sub-project 0a (owner decision 2026-10-16, pre-release). A header-less transitional `supcheckout/UPayments.php` shim moves pre-rename installs' active entry to `supcheckout/supcheckout.php` on their next load, without reactivation or data changes. The Release Artifact `in-place-main-file-update` cells exercise the in-place update on real WordPress, single-site and network-activated, through WP-CLI, the Plugins screen, the upload installer and the bulk / one-click upgrader. Pre-rename installs: update by zip upload ("Replace current with uploaded"), WP-CLI, or the Plugins-screen / Updates-screen one-click and bulk updates (`bulk_upgrade()`). These keep the stored `supcheckout/UPayments.php` entry, and the shim moves it on the next request. The classic single-plugin Update-now flow (`wp-admin/update.php?action=upgrade-plugin`, `Plugin_Upgrader::upgrade()`, used without JavaScript) deactivates the plugin before installing and then reactivates it by the old basename. Validation rejects the header-less shim, so the install ends **deactivated**: no SUPCheckout code runs, merchant data is unchanged, and one activation of `supcheckout/supcheckout.php` recovers it. Any future update channel must key updates to `supcheckout/supcheckout.php`.
 
@@ -82,7 +82,13 @@ Third-party `remove_action()` / `remove_filter()` calls that name these function
 
 The gateway object no longer has the unused public methods `encrypt()`, `decrypt()` and `getApiKey()` (Sub-project 0a Task 7). The public compatibility wrapper `getAPIUrlForRetreiveCards()` is unchanged.
 
-SUPCheckout no longer defines the constants `UP_PLUGIN_URL`, `UP_PLUGIN_PATH` and `UPAYMENTS_PLUGIN_FILE` (Sub-project 0b Task 2); the official UPayments plugin defines the same names. Its own are `SUPCHECKOUT_PLUGIN_URL`, `SUPCHECKOUT_PLUGIN_PATH` and `SUPCHECKOUT_PLUGIN_FILE`. Theme overrides of `templates/new-design-form.php` or `templates/old-design-form.php` that print `UP_PLUGIN_URL` must switch to `SUPCHECKOUT_PLUGIN_URL`. The gateway, settings, Blocks and callback identities in the table above are unchanged until the store runs the takeover's cutover.
+SUPCheckout no longer defines the constants `UP_PLUGIN_URL`, `UP_PLUGIN_PATH` and `UPAYMENTS_PLUGIN_FILE` (Sub-project 0b Task 2); the official UPayments plugin defines the same names. Its own are `SUPCHECKOUT_PLUGIN_URL`, `SUPCHECKOUT_PLUGIN_PATH` and `SUPCHECKOUT_PLUGIN_FILE`. Theme overrides of `templates/new-design-form.php` or `templates/old-design-form.php` that print `UP_PLUGIN_URL` must switch to `SUPCHECKOUT_PLUGIN_URL`. The gateway, settings, Blocks and callback identities in the table above are unchanged on an existing store until it runs the takeover's cutover.
+
+### Fresh installs (WordPress.org readiness B3)
+
+A store with no legacy footprint starts in the SUPCheckout namespace. The first boot (`src/Takeover/FreshInstall.php`) classifies the site once and records it in the takeover state: `finalized` with `fresh_install: true` and no cutover, so the gateway, Blocks / Store API method, settings, callback route, options, cron hooks, billing table, meta and the subscription product type (`supcheckout_subscription`) use their `supcheckout` names from the start, and there is nothing to roll back or finalize. The `wc_upayments` callback route is still served. Any legacy footprint (the official UPayments plugin's files or data, SUPCheckout's own legacy names, a `custom_type` subscription product, a saved `upayments` card or an `upayments` order) records the `idle` state and keeps every legacy identity; a classification check that cannot answer records nothing, keeps the legacy names and is retried after 15 minutes. Activation never changes existing data either way.
+
+The clean-store cells of Ecosystem Certification, R6 Final Evidence and the R6 large-store benchmark activate SUPCheckout on a clean store and so run the fresh-install path, pinned with `SUPCHECKOUT_CERT_STORE=fresh`; Ecosystem Certification also runs `tests/integration/FreshInstallRuntimeTest.php` there. Every Compatibility cell seeds legacy gateway settings before activation and runs the same test for the legacy result; Release Artifact and the Takeover Migration Matrix seed legacy state before SUPCheckout activates.
 
 ### Takeover boundary (Sub-project 0b)
 

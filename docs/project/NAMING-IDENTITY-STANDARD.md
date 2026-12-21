@@ -100,7 +100,19 @@ Never perform a blind repository-wide replacement of provider/persisted compatib
 
 Provider API request/response fields, endpoint paths, provider payment-method names and schema terminology retain UPayments' exact contract.
 
-The approved migration for these identifiers is the Sub-project 0b takeover (`src/Takeover/`, `wp supcheckout takeover`, real-WordPress matrix `.github/workflows/takeover-migration-matrix.yml`). It copies, never moves, each identifier that `Keys` maps to its `supcheckout` name, keeps every legacy name until Finalize, never rewrites historical order `payment_method`, and serves `wc_upayments` permanently. Until a store runs its cutover, the values in the table above stay in use unchanged. `AGENTS.md` "Protected compatibility identities" is the authoritative contract, including the identifiers the takeover never migrates.
+The approved migration for these identifiers is the Sub-project 0b takeover (`src/Takeover/`, `wp supcheckout takeover`, real-WordPress matrix `.github/workflows/takeover-migration-matrix.yml`). It copies, never moves, each identifier that `Keys` maps to its `supcheckout` name, keeps every legacy name until Finalize, never rewrites historical order `payment_method`, and serves `wc_upayments` permanently. On an existing store, until it runs its cutover, the values in the table above stay in use unchanged. `AGENTS.md` "Protected compatibility identities" is the authoritative contract, including the identifiers the takeover never migrates.
+
+### Fresh installs (WordPress.org readiness B3)
+
+The first boot on a site with no takeover-state record classifies the site once (`src/Takeover/FreshInstall.php`), and records the result in `supcheckout_takeover_state_v1`:
+
+| Site | Record | Identities in use |
+|---|---|---|
+| No legacy footprint | `finalized`, `fresh_install: true`, `cut_over_at: 0` | `supcheckout` gateway/Blocks/Store API ID and callback route, `woocommerce_supcheckout_settings`, `supcheckout_*` options and cron hooks, `{$wpdb->prefix}supcheckout_billing_attempts`, `_supcheckout_*` meta, product type `supcheckout_subscription`; `wc_upayments` is still served |
+| Any legacy footprint | `idle` | the protected values in the table above, until the store runs the takeover |
+| A check could not answer | none (retry marker `supcheckout_fresh_install_retry_at`, 15 minutes, not autoloaded) | the protected values above; the next boot after the marker classifies again |
+
+The footprint is fail-closed toward the legacy names: an official UPayments plugin directory, a legacy option or official-only option, a legacy or official cron hook, the legacy billing or official subscriptions table, `_upay_*` / `UPayments_*` / `simplixpay_upayments_*` meta or any `Keys`-mapped legacy meta, the `custom_type` product-type term, a legacy Action Scheduler action, the official network update-checker option, a saved payment token or an order of the `upayments` gateway. A fresh install has nothing to roll back or finalize. The generic subscription-note meta `_custom_field_id` is never a migrated identity: legacy stores keep it, fresh stores write `_supcheckout_subscription_note`, and readers accept the other name only on subscription products.
 
 ## New first-party identifiers
 
