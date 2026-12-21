@@ -854,10 +854,16 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             self::read_repository_file('docs/project/RELEASE-ENGINEERING.md')
         );
         // A stable upstream version the tool cannot parse also fails closed (UNKNOWN, exit 3).
+        // WordPress.org readiness R2: a four-part build of a certified line is parsed and is stale.
         self::assertStringContainsString('unparsable_stable', $tool);
+        $release_engineering = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            'a stable upstream version the tool cannot parse (such as a four-part `11.4.1.1`) also ends `UNKNOWN_UPSTREAM` (exit 3)',
-            self::read_repository_file('docs/project/RELEASE-ENGINEERING.md')
+            'a four-part build of a certified line (such as WooCommerce `11.4.1.1`, or a WordPress `7.2.0.1` security build) is newer than its three-part pin and is `STALE_UPSTREAM_CERTIFICATION`',
+            $release_engineering
+        );
+        self::assertStringContainsString(
+            'a stable upstream version the tool still cannot parse (such as a five-part version) ends `UNKNOWN_UPSTREAM` (exit 3)',
+            $release_engineering
         );
     }
 
