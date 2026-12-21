@@ -40,6 +40,10 @@ update_user_meta($customer_id, '_upay_customer_unique_token', 'cus_real_token');
 // The official plugin 3.2+ keeps the billing phone in this non-namespaced user meta. The
 // scheduled upay_hourly_cron_job below is the official-plugin evidence Preflight requires.
 update_user_meta($customer_id, 'customer_unique_token', '96599999999');
+// SUPCheckout's H12 customer-token records (the raw provider token), under both prefixes.
+$h12_record = array('token' => '96599999999' . $customer_id, 'provenance' => 'legacy_compat', 'established_at_gmt' => time());
+update_user_meta($customer_id, '_upay_customer_token_v2_b1_live', $h12_record);
+update_user_meta($customer_id, '_supcheckout_customer_token_v2_b1_live', $h12_record);
 
 $product = new WC_Product_Simple();
 $product->set_name('Sanitizer Product');
@@ -91,6 +95,7 @@ update_option('woocommerce_supcheckout_settings', array(
     'title' => 'SUPCheckout',
 ));
 update_option('upayments_token_identity_secret_v2', 'copied-secret');
+update_option('supcheckout_token_identity_secret_v2', 'copied-secret');
 // Per-order UPayments jobs carry arguments; wp_clear_scheduled_hook() alone would miss them.
 wp_schedule_single_event(time() + 3600, 'simplixpay_upayments_reconcile_order', array($order_id));
 wp_schedule_single_event(time() + 7200, 'simplixpay_upayments_reconcile_secondary', array($order_id));
@@ -146,7 +151,7 @@ $review_id = wp_insert_comment(array(
 // ---- Dry run changes nothing ----
 $dry = supcheckout_sanitizer_run(false);
 supcheckout_cert_note('dry run: ' . wp_json_encode($dry));
-foreach (array('gateway_secret_settings', 'token_identity_secret', 'upayments_cron_hooks', 'woocommerce_webhooks', 'token_meta_rows', 'official_customer_token_meta_rows', 'data_table_rows', 'orders_anonymized', 'users_anonymized', 'comment_authors') as $step) {
+foreach (array('gateway_secret_settings', 'token_identity_secret', 'upayments_cron_hooks', 'woocommerce_webhooks', 'token_meta_rows', 'token_record_meta_rows', 'official_customer_token_meta_rows', 'data_table_rows', 'orders_anonymized', 'users_anonymized', 'comment_authors') as $step) {
     supcheckout_cert_assert((int) $dry[$step] > 0, "dry run reports pending work for $step");
 }
 wp_cache_flush();
@@ -202,6 +207,10 @@ supcheckout_cert_assert('yes' === $switched_settings['test_mode'] && 'SUPCheckou
 supcheckout_cert_assert('yes' === $settings['test_mode'] && 'no' === $settings['enable_multimerchant'], 'gateway forced to test mode without multi-merchant');
 supcheckout_cert_assert('UPayments' === $settings['title'], 'non-secret gateway settings kept for the upgrade test');
 supcheckout_cert_assert(false === get_option('upayments_token_identity_secret_v2', false), 'copied token identity secret removed');
+supcheckout_cert_assert(false === get_option('supcheckout_token_identity_secret_v2', false), 'copied supcheckout token identity secret removed');
+supcheckout_cert_assert('' === get_user_meta($customer_id, '_upay_customer_token_v2_b1_live', true), 'legacy H12 customer-token record removed');
+supcheckout_cert_assert('' === get_user_meta($customer_id, '_supcheckout_customer_token_v2_b1_live', true), 'supcheckout H12 customer-token record removed');
+supcheckout_cert_assert(2 === (int) $dry['token_identity_secret'], 'dry run reports both token identity secret names');
 supcheckout_cert_assert(false === wp_next_scheduled('simplixpay_upayments_reconcile_order', array($order_id)), 'per-order reconciliation job with arguments removed');
 supcheckout_cert_assert(false === wp_next_scheduled('simplixpay_upayments_reconcile_secondary', array($order_id)), 'per-order secondary reconciliation job with arguments removed');
 supcheckout_cert_assert(false !== wp_next_scheduled('upay_hourly_cron_job'), 'self-recreating official-plugin hourly job is left alone, not counted as remaining work');

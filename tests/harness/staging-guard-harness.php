@@ -194,6 +194,23 @@ sg_ok(
         && '_supcheckout_customer_token' === $sg_keys_order['_upay_customer_unique_token'],
     'the SUPCheckout token names match Keys::order_meta()'
 );
+// Fix round 1 (F2): SUPCheckout's own H12 customer-token records (raw provider customer tokens,
+// possibly phone-derived) under the legacy and the supcheckout prefix, and both names of the
+// token identity secret, are removed. They are SUPCheckout's identities, so no official-plugin
+// evidence gate applies.
+sg_ok(function_exists('supcheckout_sanitizer_token_record_prefixes'), 'sanitizer lists the H12 customer-token record prefixes');
+sg_ok(function_exists('supcheckout_sanitizer_token_identity_secret_names'), 'sanitizer lists both token identity secret names');
+sg_ok(function_exists('supcheckout_sanitizer_token_records'), 'sanitizer removes the H12 customer-token records');
+if (function_exists('supcheckout_sanitizer_token_record_prefixes') && function_exists('supcheckout_sanitizer_token_identity_secret_names')) {
+    $sg_prefixes = \Simplixi\SUPCheckout\Takeover\Keys::user_meta_prefixes();
+    sg_ok(array('_upay_customer_token_v2_b', '_supcheckout_customer_token_v2_b') === supcheckout_sanitizer_token_record_prefixes(), 'both H12 record prefixes are removed');
+    sg_ok(array_merge(array_keys($sg_prefixes), array_values($sg_prefixes)) === SUPCHECKOUT_SANITIZER_TOKEN_RECORD_PREFIXES, 'the fallback prefix list equals Keys::user_meta_prefixes()');
+    sg_ok(array('upayments_token_identity_secret_v2', 'supcheckout_token_identity_secret_v2') === supcheckout_sanitizer_token_identity_secret_names(), 'both token identity secret names are removed');
+    sg_ok(\Simplixi\SUPCheckout\Takeover\Keys::options()['upayments_token_identity_secret_v2'] === SUPCHECKOUT_SANITIZER_TOKEN_IDENTITY_SECRETS[1], 'the fallback secret names equal Keys::options()');
+}
+$sg_sanitizer_source = (string) file_get_contents(__DIR__ . '/../staging/lib/staging-sanitizer.php');
+sg_ok(strpos($sg_sanitizer_source, "esc_like(\$prefix) . '%'") !== false, 'the H12 prefixes are matched with an escaped LIKE');
+sg_ok(strpos($sg_sanitizer_source, "\$report['token_record_meta_rows'] = supcheckout_sanitizer_token_records(\$apply);") !== false, 'the run reports the H12 record rows');
 
 $child = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' active';
 exec($child, $child_output, $child_rc);
