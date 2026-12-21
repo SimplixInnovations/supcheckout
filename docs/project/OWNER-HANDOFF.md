@@ -77,7 +77,7 @@ Technical contracts:
 - slug/text domain: `supcheckout`;
 - namespace: `Simplixi\SUPCheckout`;
 - package root: `supcheckout/`;
-- main file: `supcheckout/supcheckout.php` (a header-less transitional `supcheckout/UPayments.php` shim moves pre-rename installs automatically, except through the classic non-JavaScript single-plugin Update-now flow, which ends deactivated with data unchanged);
+- main file: `supcheckout/supcheckout.php` (the transitional `supcheckout/UPayments.php` shim is removed, WordPress.org readiness S2: a pre-rename install that takes the package ends deactivated with data unchanged, and one activation recovers it);
 - gateway/payment/Blocks ID: `upayments` on an existing store (`supcheckout` after it runs the takeover's cutover); `supcheckout` from the start on a fresh install (a store with no legacy footprint, WordPress.org readiness B3);
 - callback: `wc_upayments` (served permanently on every store; the takeover and fresh installs add the `supcheckout` route).
 
@@ -174,7 +174,7 @@ Required:
 - checksum matches the sidecar;
 - Linux/Windows/canonical artifacts for one exact Git tree are byte-identical;
 - package has one `supcheckout/` root;
-- package contains `supcheckout/supcheckout.php`, the header-less `supcheckout/UPayments.php` shim and `readme.txt`;
+- package contains `supcheckout/supcheckout.php` and `readme.txt`, and no file named `UPayments.php` (S2) and no `assets/admin/` (S6);
 - development/tests/CI/docs/tooling/secrets/local artifacts are absent.
 
 Install only into disposable/staging WordPress first.
