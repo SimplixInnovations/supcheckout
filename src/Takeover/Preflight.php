@@ -40,7 +40,7 @@ defined('ABSPATH') || exit;
  * settings_target_foreign (A5-04) is SettingsCopier's own plan, run read-only: a target
  * Cutover would refuse (a gateway-settings copy kept by a `settings_diverged` rollback,
  * or a copied option that differs from the takeover's last write) blocks here, before
- * the copy and before the official plugin is deactivated. The option values come from
+ * the copy and before the switch asks for the official plugin to be inactive. The option values come from
  * Environment, the journal from Journal::entries() (a read); it is not checked once the
  * store is cut over, when the new names are authoritative and edits to them are expected.
  * orders_to_copy (A5-03) discloses that each UPayments order is saved once by the copy
@@ -272,7 +272,7 @@ final class Preflight {
             return null;
         }
         return self::finding(self::FACT, self::OFFICIAL_PLUGIN_ACTIVE,
-            __('The official UPayments plugin is active. SUPCheckout stays paused until the switch deactivates it.', 'supcheckout'),
+            __('The official UPayments plugin is active. SUPCheckout stays paused until UPayments is deactivated on the Plugins screen; the switch stops before its last step until then.', 'supcheckout'),
             array('plugins' => $active));
     }
 
@@ -359,7 +359,7 @@ final class Preflight {
             ? __('The takeover journal cannot be read, so the switch cannot tell its own earlier copies from other values. Nothing was changed. Restore the journal options (supcheckout_takeover_journal_v1*) from a backup before switching.', 'supcheckout')
             : sprintf(
                 /* translators: %s: comma-separated option names. */
-                __('SUPCheckout options kept from an earlier switch differ from the UPayments values the switch would copy: %s. The switch would stop at the last step, after copying every order and deactivating the official plugin, so it is blocked now; nothing was changed. Before switching nothing reads these options: reconcile the UPayments gateway settings first if you want to keep a change made after the earlier switch, then delete each listed option (for example: wp option delete woocommerce_supcheckout_settings) and run the preflight again.', 'supcheckout'),
+                __('SUPCheckout options kept from an earlier switch differ from the UPayments values the switch would copy: %s. The switch would stop at the last step, after copying every order, so it is blocked now; nothing was changed. Before switching nothing reads these options: reconcile the UPayments gateway settings first if you want to keep a change made after the earlier switch, then delete each listed option (for example: wp option delete woocommerce_supcheckout_settings) and run the preflight again.', 'supcheckout'),
                 implode(', ', $targets)
             );
         return self::finding(self::BLOCKING, self::SETTINGS_TARGET_FOREIGN, $message,

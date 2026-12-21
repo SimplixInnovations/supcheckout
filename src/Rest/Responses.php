@@ -16,8 +16,12 @@ defined('ABSPATH') || exit;
  *   server turns it into a response, so Routes::no_store() sets the header again on every
  *   dispatched supcheckout/v1 response.
  * - An Outcome is mapped by its exit code (CliCommands' table): 0 → 200; 8 and 9 → 200 with
- *   a `conflicts` / `official_not_reactivated` warning; any other code → a WP_Error whose
- *   data is `{status, exit_code, reason, hint?, days_left?}`.
+ *   a `conflicts` / `official_not_reactivated` warning (9 is retired and no longer
+ *   returned); any other code → a WP_Error whose data is `{status, exit_code, reason,
+ *   hint?, days_left?, plugins_url?, official_plugin?}`. WordPress.org B1: an
+ *   `official_active` / `official_still_active` refusal carries the Plugins screen,
+ *   filtered to UPayments, and what to do there; a rollback that leaves an installed
+ *   UPayments inactive carries `official_inactive`, `plugins_url` and `hint`.
  * - Outcome::data() is never sent wholesale: its `result` and `report` are raw engine
  *   results. Only OUTCOME_FIELDS are projected.
  * - cap() bounds a document before Bounded::document() in one linear pass: at most
@@ -46,7 +50,10 @@ final class Responses {
     );
 
     /** The Outcome::data() keys a response may carry: names, states, counts and times only. */
-    private const OUTCOME_FIELDS = array('status', 'next', 'mode', 'resuming', 'retire_official', 'due_at', 'days_left', 'released', 'skipped', 'official_plugin', 'deactivated', 'resume_at');
+    private const OUTCOME_FIELDS = array('status', 'next', 'mode', 'resuming', 'requires_official_inactive', 'due_at', 'days_left', 'released', 'skipped', 'official_plugin', 'official_inactive', 'plugins_url', 'hint', 'resume_at');
+
+    /** String Outcome::data() keys an error may carry: the Plugins screen and the official basename. */
+    private const ERROR_FIELDS = array('plugins_url', 'official_plugin');
 
     /**
      * @param array<string, mixed> $data     Payload.
@@ -88,9 +95,16 @@ final class Responses {
         $error_data = array('exit_code' => $code, 'reason' => $outcome->reason());
         if (isset($extra['hint']) && is_string($extra['hint'])) {
             $error_data['hint'] = $extra['hint'];
+        } elseif (isset($data['hint']) && is_string($data['hint'])) {
+            $error_data['hint'] = $data['hint'];
         }
         if (isset($data['days_left']) && is_int($data['days_left'])) {
             $error_data['days_left'] = $data['days_left'];
+        }
+        foreach (self::ERROR_FIELDS as $key) {
+            if (isset($data[$key]) && is_string($data[$key]) && $data[$key] !== '') {
+                $error_data[$key] = $data[$key];
+            }
         }
         return self::error($error, $outcome->message(), $status, $error_data);
     }

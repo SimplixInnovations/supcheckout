@@ -15,6 +15,10 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * 0b Task 9: `wp supcheckout takeover` orchestration and exit codes, on the real
  * TakeoverState, CopyRunner, Cutover, Journal and Quiesce with an in-memory CopyStore,
  * CutoverSystem and stale-claim table, and a faked Preflight report.
+ *
+ * WordPress.org B1: the commands never deactivate or activate the official plugin. Unless a
+ * test says otherwise the administrator already deactivated it on the Plugins screen; a
+ * test that plays them changing it sets `$this->system->official` itself.
  */
 final class CliCommandsTest extends TestCase {
     /** @var FakeCopyStore */
@@ -46,6 +50,8 @@ final class CliCommandsTest extends TestCase {
         $this->store = new FakeCopyStore();
         $this->system = new FakeCutoverSystem();
         $this->claims = new FakeStaleClaimStore();
+        // The administrator deactivated UPayments on the Plugins screen before the run.
+        $this->system->official = null;
         $this->report = array('blocking' => array(), 'warnings' => array(), 'facts' => array(
             array('code' => 'official_plugin_active', 'message' => 'Official plugin active.', 'data' => array('version' => '3.1.1')),
         ));
@@ -137,11 +143,10 @@ final class CliCommandsTest extends TestCase {
         $orders = $this->seed();
         $this->blocking();
 
-        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true));
 
         self::assertSame(TakeoverState::IDLE, TakeoverState::get()['status']);
         self::assertSame(0, $orders[0]->saves);
-        self::assertSame(array(), $this->system->deactivated);
         self::assertStringContainsString('callback_unreachable', $this->printed());
     }
 
@@ -149,17 +154,17 @@ final class CliCommandsTest extends TestCase {
         $this->seed();
         $this->answer = false;
 
-        self::assertSame(CliCommands::ERROR, $this->cli()->run(false, true));
+        self::assertSame(CliCommands::ERROR, $this->cli()->run(false));
 
         self::assertCount(1, $this->questions);
         self::assertSame(TakeoverState::IDLE, TakeoverState::get()['status']);
-        self::assertSame(array(), $this->system->deactivated);
+        self::assertSame('Copy every UPayments record and switch the store to SUPCheckout?', $this->questions[0]);
     }
 
-    public function test_run_yes_copies_verifies_cuts_over_and_deactivates_the_official_plugin(): void {
+    public function test_run_yes_copies_verifies_and_cuts_over(): void {
         $orders = $this->seed();
 
-        $code = $this->cli()->run(true, true);
+        $code = $this->cli()->run(true);
 
         self::assertSame(CliCommands::OK, $code, $this->printed());
         self::assertSame(array(), $this->questions, '--yes asks nothing');
@@ -170,100 +175,53 @@ final class CliCommandsTest extends TestCase {
             self::assertSame('upayments', $order->get_payment_method());
         }
         self::assertSame(get_option('woocommerce_upayments_settings'), get_option(Keys::SETTINGS_OPTION));
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated);
         self::assertStringContainsString('phase=', $this->printed(), 'copy progress is shown');
-        self::assertStringContainsString('official plugin deactivated', $this->printed());
+        self::assertStringNotContainsString('official plugin deactivated', $this->printed());
     }
 
-    public function test_the_official_plugin_is_deactivated_after_copy_verifies_and_before_the_final_verify(): void {
-        $this->seed();
-        $at_deactivation = array();
-        $this->system->on_deactivate = function () use (&$at_deactivation) {
-            TakeoverState::refresh();
-            $at_deactivation = array(
-                'status' => TakeoverState::get()['status'],
-                'quiesced' => Quiesce::is_active($this->system->now),
-                'steps' => $this->steps,
-            );
-        };
+    /**
+     * WordPress.org B1: with the official plugin active the run copies and verifies, then
+     * stops before Cutover takes the lease with exit 2 and the Plugins-screen instruction;
+     * nothing deactivates it. The administrator deactivates it, reruns, and the rerun
+     * continues from `verified` and cuts over with the official plugin inactive throughout.
+     */
+    public function test_run_with_the_official_plugin_active_stops_before_cutover_and_the_rerun_continues(): void {
+        $orders = $this->seed();
+        $this->system->official = 'upayments/UPayments.php';
+
+        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true));
+
+        self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status'], 'copying may proceed; cutover never happens');
+        self::assertSame(array('pay-1'), $orders[0]->persisted_values('_supcheckout_payment_id'));
+        self::assertFalse(get_option(Keys::SETTINGS_OPTION, false), 'Cutover never ran');
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
+        self::assertStringContainsString('Deactivate UPayments on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $this->printed());
+        self::assertStringNotContainsString('--deactivate-official', $this->printed());
+        self::assertFalse(Quiesce::is_active($this->system->now), 'before Cutover takes the lease');
+
         $official_during = array();
         $this->system->on_step = function ($step) use (&$official_during) {
             $this->steps[] = $step;
             $official_during[$step] = $this->system->official;
         };
+        $this->system->official = null;
+        $this->out = array();
 
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true), $this->printed());
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), $this->printed());
 
-        self::assertSame(TakeoverState::VERIFIED, $at_deactivation['status'], 'deactivated once the copy verified');
-        self::assertFalse($at_deactivation['quiesced'], 'before Cutover takes the lease');
-        self::assertSame(array(), $at_deactivation['steps'], 'before any Cutover step');
+        self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
         self::assertNull($official_during['quiesced'], 'the final verify runs with the official plugin inactive');
         self::assertNull($official_during['verified_objects']);
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated, 'exactly once');
-        self::assertNotContains('official_deactivated', $this->steps, 'nothing left for the post-cutover tail');
     }
 
-    public function test_run_without_consent_while_the_official_plugin_is_active_copies_but_refuses_to_cut_over(): void {
-        $orders = $this->seed();
-
-        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true, false));
-
-        self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status'], 'copying may proceed; cutover never happens');
-        self::assertSame(array('pay-1'), $orders[0]->persisted_values('_supcheckout_payment_id'));
-        self::assertFalse(get_option(Keys::SETTINGS_OPTION, false), 'Cutover never ran');
-        self::assertSame(array(), $this->system->deactivated);
-        self::assertStringContainsString('--deactivate-official', $this->printed());
-    }
-
-    public function test_run_without_consent_cuts_over_when_the_official_plugin_is_inactive(): void {
-        $this->seed();
-        $this->system->official = null;
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, false));
-        self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
-        self::assertSame(array(), $this->system->deactivated);
-    }
-
-    public function test_a_failed_deactivation_before_cutover_cuts_nothing_over(): void {
-        $this->seed();
-        $this->system->deactivate_fails = true;
-
-        self::assertSame(CliCommands::ERROR, $this->cli()->run(true, true));
-
-        self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
-        self::assertFalse(get_option(Keys::SETTINGS_OPTION, false), 'Cutover never ran');
-    }
-
-    public function test_a_run_killed_after_deactivation_and_before_cutover_resumes_on_rerun(): void {
-        $this->seed();
-        $this->system->on_deactivate = static function () {
-            throw new \RuntimeException('process killed after deactivation');
-        };
-        try {
-            $this->cli()->run(true, true);
-            self::fail('the run must die right after the deactivation');
-        } catch (\RuntimeException $e) {
-            self::assertSame('process killed after deactivation', $e->getMessage());
-        }
-        self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
-        self::assertNull($this->system->official, 'the official plugin is inactive; SUPCheckout serves the store in verified state');
-        $this->system->on_deactivate = null;
-
-        // Rerun without the flag: the official plugin is already inactive, nothing blocks.
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, false), $this->printed());
-
-        self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated, 'never deactivated twice');
-    }
-
-    public function test_the_cutover_path_triggers_no_hook_of_the_still_loaded_official_plugin_in_process(): void {
-        // After deactivate_plugins() the official plugin's callbacks are still registered in
-        // this process. Every write the cutover path makes goes through the CopyStore,
-        // options and the CutoverSystem; none of them may fire an official hook, and no
-        // billing claim or cron callback may run here.
+    public function test_the_cutover_path_triggers_no_hook_and_runs_no_claim_or_cron_in_process(): void {
+        // Every write the cutover path makes goes through the CopyStore, options and the
+        // CutoverSystem; none of them may fire another plugin's hook, and no billing claim
+        // or cron callback may run here.
         $this->seed();
         $events_before = count($this->system->events);
 
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true), $this->printed());
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), $this->printed());
 
         self::assertFalse(class_exists('Simplixi\\SUPCheckout\\Subscription\\Cron\\CycleClaim', false) && $this->claims->released !== array(), 'no claim is taken or released in process');
         self::assertSame(array(), $this->claims->released);
@@ -280,10 +238,9 @@ final class CliCommandsTest extends TestCase {
             '_supcheckout_customer_token_v2_b1_' . str_repeat('a', 32) => array('foreign'),
         );
 
-        self::assertSame(CliCommands::MISMATCH, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::MISMATCH, $this->cli()->run(true));
 
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
-        self::assertSame(array(), $this->system->deactivated);
         self::assertStringContainsString('users', $this->printed());
     }
 
@@ -298,7 +255,7 @@ final class CliCommandsTest extends TestCase {
         };
 
         try {
-            $this->cli()->run(true, true);
+            $this->cli()->run(true);
             self::fail('the run must die at order 3');
         } catch (\RuntimeException $e) {
             self::assertSame('process killed', $e->getMessage());
@@ -308,7 +265,7 @@ final class CliCommandsTest extends TestCase {
         // The dead process's runner lock expires after LOCK_TTL.
         $this->system->now += CopyRunner::LOCK_TTL + 1;
 
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true), $this->printed());
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), $this->printed());
 
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
         foreach ($orders as $i => $order) {
@@ -324,29 +281,28 @@ final class CliCommandsTest extends TestCase {
                 throw new \RuntimeException('killed in cutover');
             }
         };
-        self::assertSame(CliCommands::ERROR, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::ERROR, $this->cli()->run(true));
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
         self::assertFalse(Quiesce::is_active($this->system->now), 'the lease is released');
 
         $this->system->on_step = null;
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true), $this->printed());
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), $this->printed());
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated);
     }
 
-    public function test_a_store_already_cut_over_only_retries_the_deactivation(): void {
+    public function test_a_store_already_cut_over_has_nothing_to_do(): void {
         $this->seed();
         CutoverTest::state('cut_over');
 
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
 
         self::assertSame(0, $this->preflights, 'no preflight after cutover');
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated);
+        self::assertStringContainsString('already cut over; nothing to do', $this->printed());
     }
 
     public function test_an_official_plugin_reactivated_during_cutover_refuses_the_switch_with_exit_2(): void {
         $this->seed();
-        // Someone reactivates it after the pre-cutover deactivation: Cutover refuses to
+        // Someone activates it on the Plugins screen during the cutover: Cutover refuses to
         // switch (official_active) and the store stays verified for a rerun.
         $system = $this->system;
         $this->system->on_step = static function ($step) use ($system) {
@@ -355,40 +311,31 @@ final class CliCommandsTest extends TestCase {
             }
         };
 
-        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true));
 
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
         self::assertStringContainsString('official_active', $this->printed());
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated, 'only the pre-cutover deactivation');
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
 
         $this->system->on_step = null;
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true), 'the rerun deactivates it again and switches');
+        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true), 'still active: the rerun stops before Cutover');
+        $this->system->official = null;
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), 'deactivated on the Plugins screen: the rerun switches');
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
-    }
-
-    public function test_a_cut_over_store_whose_official_plugin_cannot_be_deactivated_exits_7(): void {
-        $this->seed();
-        CutoverTest::state('cut_over');
-        $this->system->deactivate_fails = true;
-
-        self::assertSame(CliCommands::OFFICIAL_STILL_ACTIVE, $this->cli()->run(true, true));
-
-        self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
-        self::assertStringContainsString('official_still_active', $this->printed());
     }
 
     public function test_a_stale_claim_exits_5_and_a_held_lease_exits_4(): void {
         $this->seed();
         $this->store->add_legacy_row(array('cycle_key' => str_repeat('6', 64), 'parent_order_id' => 1, 'owner_token' => 'o', 'state' => 'claimed', 'payment_id' => null, 'updated_gmt' => gmdate('Y-m-d H:i:s', 1800000000 - 3600)));
-        self::assertSame(CliCommands::STALE_CLAIMS, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::STALE_CLAIMS, $this->cli()->run(true));
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
         self::assertStringContainsString('release-stale-claims', $this->printed());
 
         unset($this->store->tables['legacy'][str_repeat('6', 64)]);
         $held = Quiesce::acquire($this->system->now);
-        self::assertSame(CliCommands::BUSY, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::BUSY, $this->cli()->run(true));
         Quiesce::release($held);
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
     }
 
     public function test_a_copy_runner_held_by_another_process_waits_bounded_then_exits_4(): void {
@@ -396,7 +343,7 @@ final class CliCommandsTest extends TestCase {
         CutoverTest::state('copying');
         $GLOBALS['supcheckout_test_options'][CopyRunner::LOCK_OPTION] = ($this->system->now + 100000) . ':' . str_repeat('a', 32);
 
-        self::assertSame(CliCommands::BUSY, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::BUSY, $this->cli()->run(true));
 
         self::assertGreaterThan(0, $this->system->sleeps);
         self::assertLessThanOrEqual(1800000000 + CliCommands::MAX_WAIT + CliCommands::WAIT_POLL, $this->system->now, 'the wait is bounded');
@@ -415,12 +362,11 @@ final class CliCommandsTest extends TestCase {
             return CopyRunner::STOPPED;
         };
 
-        self::assertSame(CliCommands::ERROR, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::ERROR, $this->cli()->run(true));
 
         self::assertSame(CliCommands::MAX_STOPPED, $calls, 'capped at consecutive stops without progress');
         self::assertSame(CliCommands::MAX_STOPPED - 1, $this->system->sleeps, 'it backs off between stops');
         self::assertSame(TakeoverState::COPYING, TakeoverState::get()['status'], 'resumable');
-        self::assertSame(array(), $this->system->deactivated);
         self::assertStringContainsString('stopped', $this->printed());
     }
 
@@ -444,41 +390,42 @@ final class CliCommandsTest extends TestCase {
             return $next;
         };
 
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true), $this->printed());
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), $this->printed());
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
     }
 
-    public function test_a_cut_over_store_with_the_official_plugin_active_again_exits_7_without_consent(): void {
+    public function test_a_cut_over_store_with_the_official_plugin_active_again_exits_7(): void {
         $this->seed();
         CutoverTest::state('cut_over');
+        $this->system->official = 'upayments/UPayments.php';
 
-        self::assertSame(CliCommands::OFFICIAL_STILL_ACTIVE, $this->cli()->run(true, false));
+        self::assertSame(CliCommands::OFFICIAL_STILL_ACTIVE, $this->cli()->run(true));
 
-        self::assertSame(array(), $this->system->deactivated);
-        self::assertStringContainsString('--deactivate-official', $this->printed());
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
+        self::assertStringContainsString('Deactivate UPayments on the Plugins screen', $this->printed());
+        self::assertStringNotContainsString('--deactivate-official', $this->printed());
         self::assertStringNotContainsString('Success', $this->printed());
 
         $this->system->official = null;
         $this->out = array();
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, false), 'nothing to do once it is inactive');
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), 'nothing to do once it is inactive');
     }
 
     public function test_states_run_cannot_continue_from_exit_6(): void {
         foreach (array('rolled_back', 'finalized') as $status) {
             CutoverTest::state($status);
-            self::assertSame(CliCommands::STATE, $this->cli()->run(true, true), $status);
+            self::assertSame(CliCommands::STATE, $this->cli()->run(true), $status);
         }
         $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = 'not json';
         TakeoverState::flush_cache();
-        self::assertSame(CliCommands::STATE, $this->cli()->run(true, true), 'invalid');
-        self::assertSame(array(), $this->system->deactivated);
+        self::assertSame(CliCommands::STATE, $this->cli()->run(true), 'invalid');
     }
 
     // --- status. ---
 
     public function test_status_reports_state_progress_journal_warnings_and_stale_claims(): void {
         $this->seed();
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $this->system->official = 'upayments/UPayments.php';
         $this->claims->add(str_repeat('a', 64), 'claimed', 'owner-a', $this->system->now - 3600);
         $this->claims->add(str_repeat('b', 64), 'dispatching', 'owner-b', $this->system->now - 3600);
@@ -506,136 +453,142 @@ final class CliCommandsTest extends TestCase {
 
     // --- rollback and abort (Task 10). ---
 
-    public function test_rollback_after_run_restores_the_store_and_reactivates_the_official_plugin(): void {
+    public function test_rollback_after_run_restores_the_store_and_points_to_the_plugins_screen(): void {
         $orders = $this->seed();
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $this->out = array();
 
-        self::assertSame(CliCommands::OK, $this->cli()->rollback(true, true), $this->printed());
+        self::assertSame(CliCommands::OK, $this->cli()->rollback(true), $this->printed());
 
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
-        self::assertSame(array('upayments/UPayments.php'), $this->system->activated);
+        self::assertNull($this->system->official, 'WordPress.org B1: never activated');
         self::assertSame(array(), $orders[0]->persisted_values('_supcheckout_payment_id'));
         self::assertSame(array('pay-1'), $orders[0]->persisted_values('UPayments_PaymentID'));
         self::assertFalse(get_option(Keys::SETTINGS_OPTION, false));
         self::assertStringContainsString('Success: rolled back', $this->printed());
-        self::assertStringContainsString('official_reactivated', $this->printed());
+        self::assertStringContainsString('next: To let UPayments process payments again, activate it on the Plugins screen. (https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments)', $this->printed());
+        self::assertStringNotContainsString('official_reactivated', $this->printed());
     }
 
     public function test_rollback_asks_for_confirmation_and_a_no_changes_nothing(): void {
         $this->seed();
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $this->answer = false;
 
-        self::assertSame(CliCommands::ERROR, $this->cli()->rollback(false, true));
+        self::assertSame(CliCommands::ERROR, $this->cli()->rollback(false));
 
         self::assertCount(1, $this->questions);
-        self::assertStringContainsString('reactivate the official UPayments plugin', $this->questions[0]);
+        self::assertStringNotContainsString('reactivate', $this->questions[0]);
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
     }
 
     public function test_rollback_with_a_later_edit_exits_8_and_prints_the_conflict(): void {
         $this->seed();
         $GLOBALS['supcheckout_test_options']['woocommerce_gateway_order'] = array('bacs' => 0, 'upayments' => 1);
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $GLOBALS['supcheckout_test_options']['woocommerce_gateway_order'] = array('supcheckout' => 0, 'bacs' => 1, 'upayments' => 2);
         $this->out = array();
 
-        self::assertSame(CliCommands::CONFLICTS, $this->cli()->rollback(true, false));
+        self::assertSame(CliCommands::CONFLICTS, $this->cli()->rollback(true));
 
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status'], 'rolled back regardless');
         self::assertMatchesRegularExpression('/conflict: seq [0-9]+ option woocommerce_gateway_order/', $this->printed());
     }
 
-    public function test_rollback_exit_codes_for_state_busy_and_reactivation(): void {
-        self::assertSame(CliCommands::STATE, $this->cli()->rollback(true, false), 'idle');
+    public function test_rollback_exit_codes_for_state_and_busy(): void {
+        self::assertSame(CliCommands::STATE, $this->cli()->rollback(true), 'idle');
         $this->seed();
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $lease = Quiesce::acquire($this->system->now);
-        self::assertSame(CliCommands::BUSY, $this->cli()->rollback(true, false));
+        self::assertSame(CliCommands::BUSY, $this->cli()->rollback(true));
         Quiesce::release($lease);
-        self::assertSame(CliCommands::STATE, $this->cli()->abort(true, false), 'abort needs verified');
+        self::assertSame(CliCommands::STATE, $this->cli()->abort(true), 'abort needs verified');
         $this->system->installed = array();
-        self::assertSame(CliCommands::OFFICIAL_NOT_REACTIVATED, $this->cli()->rollback(true, true), 'nothing installed to reactivate');
+        self::assertSame(CliCommands::OK, $this->cli()->rollback(true), 'exit 9 is retired: nothing is ever reactivated');
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
+        self::assertStringNotContainsString('next: ', $this->printed(), 'no official install: no Plugins-screen pointer');
     }
 
-    public function test_rollback_refuses_an_active_official_plugin_without_consent_and_deactivates_it_with(): void {
+    public function test_rollback_refuses_an_active_official_plugin_and_the_rerun_continues_once_it_is_deactivated(): void {
         $this->seed();
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $this->system->official = 'upayments/UPayments.php';
-        $this->system->deactivated = array();
 
-        self::assertSame(CliCommands::BLOCKED, $this->cli()->rollback(true, false));
+        self::assertSame(CliCommands::BLOCKED, $this->cli()->rollback(true));
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
-        self::assertStringContainsString('--deactivate-official', $this->printed());
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
+        self::assertStringContainsString('nothing was rolled back. Deactivate UPayments on the Plugins screen', $this->printed());
+        self::assertStringNotContainsString('--deactivate-official', $this->printed());
 
+        $this->system->official = null;
         $this->out = array();
-        self::assertSame(CliCommands::OK, $this->cli()->rollback(true, true, true), $this->printed());
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated, 'deactivated before the lease');
-        self::assertSame(array('upayments/UPayments.php'), $this->system->activated, 'and the recorded install reactivated afterwards');
+        self::assertSame(CliCommands::OK, $this->cli()->rollback(true), $this->printed());
+        self::assertNull($this->system->official, 'and never activated afterwards');
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
     }
 
-    public function test_run_records_the_official_install_it_deactivated(): void {
+    public function test_run_records_no_official_deactivation(): void {
         $this->seed();
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
-        self::assertSame('upayments/UPayments.php', TakeoverState::get()['official_deactivated']);
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
+        self::assertArrayNotHasKey('official_deactivated', array_filter(TakeoverState::get()));
     }
 
-    public function test_a_conflict_still_prints_the_reactivation_warning_before_exit_8(): void {
+    public function test_a_conflict_still_prints_the_plugins_screen_pointer_before_exit_8(): void {
         $this->seed();
         $GLOBALS['supcheckout_test_options']['woocommerce_gateway_order'] = array('bacs' => 0, 'upayments' => 1);
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $GLOBALS['supcheckout_test_options']['woocommerce_gateway_order'] = array('supcheckout' => 0);
-        $this->system->activate_fails = true;
         $this->out = array();
 
-        self::assertSame(CliCommands::CONFLICTS, $this->cli()->rollback(true, true));
+        self::assertSame(CliCommands::CONFLICTS, $this->cli()->rollback(true));
 
-        self::assertStringContainsString('warning: official_not_reactivated', $this->printed());
+        self::assertStringContainsString('next: To let UPayments process payments again, activate it on the Plugins screen.', $this->printed());
     }
 
     public function test_abort_moves_a_verified_store_back_to_preflight_ok(): void {
         $orders = $this->seed();
-        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true, false), 'official active, no consent: verified');
+        $this->system->official = 'upayments/UPayments.php';
+        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true), 'official active: verified');
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
         $this->out = array();
 
-        self::assertSame(CliCommands::OK, $this->cli()->abort(true, true), $this->printed());
+        self::assertSame(CliCommands::OK, $this->cli()->abort(true), $this->printed());
 
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
         self::assertSame(array(), $orders[0]->persisted_values('_supcheckout_payment_id'), 'copies removed');
-        self::assertSame(array(), $this->system->activated, 'still active: nothing to reactivate');
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'still active: untouched');
         self::assertStringContainsString('Success: aborted', $this->printed());
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true), 'a later run starts clean');
+        $this->system->official = null;
+        self::assertSame(CliCommands::OK, $this->cli()->run(true), 'a later run starts clean');
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
     }
 
     public function test_run_refuses_while_an_abort_is_still_removing_copies(): void {
         $this->seed();
-        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true, false));
+        $this->system->official = 'upayments/UPayments.php';
+        self::assertSame(CliCommands::BLOCKED, $this->cli()->run(true));
         $this->system->on_step = static function ($step) {
             if ($step === 'aborted') {
                 throw new \RuntimeException('killed');
             }
         };
-        self::assertSame(CliCommands::ERROR, $this->cli()->abort(true, false));
+        self::assertSame(CliCommands::ERROR, $this->cli()->abort(true));
         $this->system->on_step = null;
         $this->out = array();
 
-        self::assertSame(CliCommands::STATE, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::STATE, $this->cli()->run(true));
         self::assertStringContainsString('wp supcheckout takeover abort', $this->printed());
-        self::assertSame(CliCommands::OK, $this->cli()->abort(true, false));
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->abort(true));
+        $this->system->official = null;
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
     }
 
     public function test_status_reports_the_rollback(): void {
         $this->seed();
         $GLOBALS['supcheckout_test_options']['woocommerce_gateway_order'] = array('bacs' => 0, 'upayments' => 1);
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $GLOBALS['supcheckout_test_options']['woocommerce_gateway_order'] = array('supcheckout' => 0);
-        self::assertSame(CliCommands::CONFLICTS, $this->cli()->rollback(true, false));
+        self::assertSame(CliCommands::CONFLICTS, $this->cli()->rollback(true));
         $this->out = array();
 
         self::assertSame(CliCommands::OK, $this->cli()->status(true));
@@ -676,7 +629,7 @@ final class CliCommandsTest extends TestCase {
     /** @return list<FakeCrudObject> A store cut over through `run`. */
     private function cut_over(): array {
         $orders = $this->seed();
-        self::assertSame(CliCommands::OK, $this->cli()->run(true, true));
+        self::assertSame(CliCommands::OK, $this->cli()->run(true));
         $this->out = array();
         $this->questions = array();
         return $orders;
@@ -726,8 +679,8 @@ final class CliCommandsTest extends TestCase {
         self::assertSame(array('pay-1'), $orders[0]->persisted_values('_supcheckout_payment_id'));
         self::assertStringContainsString('takeover finalize steps:', $this->printed());
         self::assertStringContainsString('Success: finalized', $this->printed());
-        self::assertSame(CliCommands::STATE, $this->cli()->rollback(true, false), 'irreversible');
-        self::assertSame(CliCommands::STATE, $this->cli()->run(true, false), 'run cannot continue from finalized');
+        self::assertSame(CliCommands::STATE, $this->cli()->rollback(true), 'irreversible');
+        self::assertSame(CliCommands::STATE, $this->cli()->run(true), 'run cannot continue from finalized');
     }
 
     public function test_finalize_exit_codes_for_official_busy_and_kept_values(): void {

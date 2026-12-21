@@ -105,10 +105,13 @@ coexistence_assert(strpos($alone['out'], 'NOTICES:0') !== false, 'SUPCheckout al
 // Fix A1-01 review M3: the paused-renewal notice is counted on its own: one registration on
 // a booted SUPCheckout, none while it is paused next to the official plugin.
 coexistence_assert(strpos($alone['out'], 'PAUSED_RENEWAL_NOTICES:1') !== false, 'SUPCheckout alone registers the paused-renewal notice once');
-// Hardening T2 (A5-01) + batch 3 R1-2: the official-reactivation guard (two option filters, the activate_plugin hook neutraliser, the activated_plugin sweep stop and its notice
-// on admin_notices and network_admin_notices) is a booted SUPCheckout's own and is counted
-// on its own, never as a conflict notice; a paused SUPCheckout registers none of it.
-coexistence_assert(strpos($alone['out'], 'REACTIVATION_GUARD_HOOKS:6') !== false, 'SUPCheckout alone registers the official-reactivation guard once');
+// Hardening T2 (A5-01) + batch 3 R1-2, retargeted by WordPress.org B1 (owner-approved
+// retargeting 2026-10-16): the official-reactivation guard is now only the activated_plugin
+// stop of SUPCheckout's own sweep. It is a booted SUPCheckout's own, counted on its own; a
+// paused SUPCheckout registers none of it. Nothing of SUPCheckout's filters the active-plugin
+// options or touches another plugin's activation hooks (ACTIVE_PLUGINS_FILTERS stays 0).
+coexistence_assert(strpos($alone['out'], 'REACTIVATION_GUARD_HOOKS:1') !== false, 'SUPCheckout alone registers the own-sweep stop once');
+coexistence_assert(strpos($alone['out'], 'ACTIVE_PLUGINS_FILTERS:0') !== false, 'SUPCheckout alone never filters the active-plugin options');
 // UPayments request signing: the signing notice (missing Secret Key (HMAC) or a rejected
 // signature) is a booted SUPCheckout's own store notice, counted on its own.
 coexistence_assert(strpos($alone['out'], 'SIGNING_NOTICES:1') !== false, 'SUPCheckout alone registers the request-signing notice once');
@@ -116,7 +119,8 @@ foreach (array('stale', 'unrelated', 'shim') as $booted_scenario) {
     $booted = coexistence_run($root, $booted_scenario, $official_stub);
     coexistence_assert(strpos($booted['out'], 'SIGNING_NOTICES:1') !== false, "booted ({$booted_scenario}): the request-signing notice is registered once");
     coexistence_assert(strpos($booted['out'], 'PAUSED_RENEWAL_NOTICES:1') !== false, "booted ({$booted_scenario}): the paused-renewal notice is registered once");
-    coexistence_assert(strpos($booted['out'], 'REACTIVATION_GUARD_HOOKS:6') !== false, "booted ({$booted_scenario}): the official-reactivation guard is registered once");
+    coexistence_assert(strpos($booted['out'], 'REACTIVATION_GUARD_HOOKS:1') !== false, "booted ({$booted_scenario}): the own-sweep stop is registered once");
+    coexistence_assert(strpos($booted['out'], 'ACTIVE_PLUGINS_FILTERS:0') !== false, "booted ({$booted_scenario}): the active-plugin options are never filtered");
 }
 
 $official_first = coexistence_run($root, 'official_first', $official_stub);
@@ -144,6 +148,7 @@ coexistence_assert(strpos($notice_shopper['out'], 'notice notice-warning') === f
 
 $sitewide = coexistence_run($root, 'sitewide', $official_stub);
 coexistence_assert($sitewide['code'] === 0 && strpos($sitewide['out'], 'DECLARED:no') !== false, 'a network-activated official plugin also pauses SUPCheckout');
+coexistence_assert(strpos($sitewide['out'], 'NETWORK_NOTICES:1') !== false, 'a network-activated official plugin: the conflict notice is on the Network Admin screens too');
 
 $stale = coexistence_run($root, 'stale', $official_stub);
 coexistence_assert(strpos($stale['out'], 'DECLARED:yes') !== false && strpos($stale['out'], 'NOTICES:0') !== false, 'a stale active_plugins entry whose UPayments.php file is gone never pauses SUPCheckout');
@@ -189,6 +194,7 @@ foreach (array(
     coexistence_assert(strpos($result['out'], 'PAUSED_RENEWAL_NOTICES:0') !== false, "paused ({$scenario}): no paused-renewal notice is registered");
     coexistence_assert(strpos($result['out'], 'SIGNING_NOTICES:0') !== false, "paused ({$scenario}): no request-signing notice is registered");
     coexistence_assert(strpos($result['out'], 'REACTIVATION_GUARD_HOOKS:0') !== false, "paused ({$scenario}): no official-reactivation guard is registered");
+    coexistence_assert(strpos($result['out'], 'ACTIVE_PLUGINS_FILTERS:0') !== false, "paused ({$scenario}): the active-plugin options are never filtered");
     coexistence_assert(strpos($result['out'], 'CLASSES:official=yes,ours=yes') !== false, "paused ({$scenario}): official UPayments\\Subscription and SUPCheckout Simplixi\\SUPCheckout\\Subscription classes resolve in one process");
     coexistence_assert(strpos($result['out'], 'UP_PLUGIN_URL:official') !== false && strpos($result['out'], 'UP_PLUGIN_PATH:official') !== false, "paused ({$scenario}): the official plugin's path constants are its own");
     coexistence_assert(strpos($result['out'], 'DIAGNOSTICS:[]') !== false, "paused ({$scenario}): no PHP warning, notice or deprecation");
@@ -510,9 +516,17 @@ function coexistence_child($root, $scenario, $official_stub) {
         }
     }
     sort($src_files);
-    // Every hook SUPCheckout registered other than the paused conflict notice.
+    // Every hook SUPCheckout registered other than the paused conflict notice (on
+    // admin_notices, and on network_admin_notices too while UPayments is network-activated:
+    // WordPress.org B1, only a network administrator can deactivate it there).
     $other_hooks = array();
+    $network_notices = 0;
     foreach (array_merge($GLOBALS['coexistence']['actions'], $GLOBALS['coexistence']['filters']) as $registration) {
+        $conflict_notice = is_array($registration[1]) && $registration[1] === array('Simplixi\\SUPCheckout\\Gateway\\OfficialPluginConflict', 'render_notice');
+        if ($registration[0] === 'network_admin_notices' && $conflict_notice) {
+            $network_notices++;
+            continue;
+        }
         if ($registration[0] !== 'admin_notices') {
             $other_hooks[] = (string) $registration[0] . '=' . (is_array($registration[1]) && is_string($registration[1][0]) ? $registration[1][0] . '::' . $registration[1][1] : 'callable');
         }
@@ -529,9 +543,15 @@ function coexistence_child($root, $scenario, $official_stub) {
     $paused_renewal_notices = 0;
     $signing_notices = 0;
     $reactivation_guard_hooks = 0;
+    $active_plugins_filters = 0;
     foreach (array_merge($GLOBALS['coexistence']['actions'], $GLOBALS['coexistence']['filters']) as $registration) {
         if (is_array($registration[1]) && $registration[1][0] === 'Simplixi\\SUPCheckout\\Takeover\\ReactivationGuard') {
             $reactivation_guard_hooks++;
+        }
+        // WordPress.org B1: no SUPCheckout callback may filter the active-plugin options.
+        $ours = is_array($registration[1]) && is_string($registration[1][0]) && strpos($registration[1][0], 'Simplixi\\SUPCheckout\\') === 0;
+        if ($ours && (strpos((string) $registration[0], 'active_plugins') !== false || strpos((string) $registration[0], 'active_sitewide_plugins') !== false)) {
+            $active_plugins_filters++;
         }
     }
     foreach ($GLOBALS['coexistence']['actions'] as $action) {
@@ -542,12 +562,11 @@ function coexistence_child($root, $scenario, $official_stub) {
         if ($action[0] === 'admin_notices' && $paused_renewal_notice) {
             $paused_renewal_notices++;
         }
-        $reactivation_notice = is_array($action[1]) && $action[1] === array('Simplixi\\SUPCheckout\\Takeover\\ReactivationGuard', 'render_notice');
         $signing_notice = is_array($action[1]) && $action[1] === array('Simplixi\\SUPCheckout\\Provider\\SigningDiagnostics', 'render_notice');
         if ($action[0] === 'admin_notices' && $signing_notice) {
             $signing_notices++;
         }
-        if ($action[0] === 'admin_notices' && !$paused_renewal_notice && !$reactivation_notice && !$signing_notice) {
+        if ($action[0] === 'admin_notices' && !$paused_renewal_notice && !$signing_notice) {
             $notices++;
             if (strpos($scenario, 'notice_') === 0) {
                 call_user_func($action[1]);
@@ -558,10 +577,12 @@ function coexistence_child($root, $scenario, $official_stub) {
     echo "PAUSED_RENEWAL_NOTICES:{$paused_renewal_notices}\n";
     echo "SIGNING_NOTICES:{$signing_notices}\n";
     echo "REACTIVATION_GUARD_HOOKS:{$reactivation_guard_hooks}\n";
+    echo "ACTIVE_PLUGINS_FILTERS:{$active_plugins_filters}\n";
     echo 'DECLARED:' . ($declared ? 'yes' : 'no') . "\n";
     echo 'GATEWAY_HOOKS:' . json_encode($gateway_hooks) . "\n";
     echo 'COPY_RUNNER_HOOKS:' . $copy_runner_hooks . "\n";
     echo 'OTHER_HOOKS:' . json_encode($other_hooks, JSON_UNESCAPED_SLASHES) . "\n";
+    echo "NETWORK_NOTICES:{$network_notices}\n";
     echo 'DEACTIVATION_HOOKS:' . json_encode($GLOBALS['coexistence']['deactivation'], JSON_UNESCAPED_SLASHES) . "\n";
     echo 'CLI_COMMANDS:' . json_encode($cli_commands, JSON_UNESCAPED_SLASHES) . "\n";
     echo 'REST_ENDPOINTS:' . array_sum(array_column($GLOBALS['coexistence']['rest_routes'], 1)) . "\n";

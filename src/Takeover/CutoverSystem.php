@@ -6,7 +6,8 @@ defined('ABSPATH') || exit;
 
 /**
  * Everything Cutover touches outside options, orders and the billing-attempts tables
- * (Sub-project 0b Task 7): WP-Cron, the official plugin's activation, the clock.
+ * (Sub-project 0b Task 7): WP-Cron, the official plugin's activation status (read only:
+ * SUPCheckout never changes another plugin's activation, WordPress.org B1), the clock.
  * WordPressCutoverSystem binds it to WordPress; the unit tests bind it to memory.
  */
 interface CutoverSystem {
@@ -33,14 +34,6 @@ interface CutoverSystem {
      * @return string|null Basename of the active official plugin (`<dir>/UPayments.php`), or null.
      */
     public function official_plugin();
-
-    /**
-     * Deactivate $basename and every other active official install, for this site only.
-     *
-     * @param string $basename Plugin basename.
-     * @return bool True only when no official install is active afterwards.
-     */
-    public function deactivate_plugin($basename);
 
     /** @return int Current Unix time. */
     public function now();

@@ -95,10 +95,6 @@ final class BudgetedWordPressSystem implements BudgetedSystem {
         return $this->inner->official_plugin();
     }
 
-    public function deactivate_plugin($basename) {
-        return $this->inner->deactivate_plugin($basename);
-    }
-
     public function now() {
         return $this->inner->now();
     }
@@ -113,10 +109,6 @@ final class BudgetedWordPressSystem implements BudgetedSystem {
 
     public function installed_official_plugins() {
         return $this->inner->installed_official_plugins();
-    }
-
-    public function activate_plugin($basename) {
-        return $this->inner->activate_plugin($basename);
     }
 
     /** @return int */

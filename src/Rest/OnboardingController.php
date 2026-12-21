@@ -133,9 +133,8 @@ final class OnboardingController {
      * @return \WP_REST_Response|\WP_Error
      */
     public function start_switch(\WP_REST_Request $request) {
-        $deactivate = self::flag($request, 'deactivate_official');
-        return $this->start($request, '/onboarding/switch', 'switch', Operation::KIND_SWITCH, array('deactivate_official' => $deactivate), function () use ($deactivate) {
-            $plan = $this->onboarding()->plan_run($deactivate);
+        return $this->start($request, '/onboarding/switch', 'switch', Operation::KIND_SWITCH, array(), function () {
+            $plan = $this->onboarding()->plan_run();
             if ($plan->is_ok() && isset($plan->data()['next']) && $plan->data()['next'] === 'done') {
                 return Responses::ok(array('result' => 'already_cut_over', 'status' => $plan->data()['status'], 'message' => $plan->message()));
             }
@@ -150,8 +149,7 @@ final class OnboardingController {
      * @return \WP_REST_Response|\WP_Error
      */
     public function start_rollback(\WP_REST_Request $request) {
-        $consent = array('deactivate_official' => self::flag($request, 'deactivate_official'), 'reactivate_official' => self::flag($request, 'reactivate_official'));
-        return $this->start($request, '/onboarding/rollback', 'rollback', Operation::KIND_ROLLBACK, $consent, function () {
+        return $this->start($request, '/onboarding/rollback', 'rollback', Operation::KIND_ROLLBACK, array(), function () {
             return $this->onboarding()->plan_rewind(Rollback::MODE_ROLLBACK);
         });
     }
@@ -163,8 +161,7 @@ final class OnboardingController {
      * @return \WP_REST_Response|\WP_Error
      */
     public function start_abort(\WP_REST_Request $request) {
-        $consent = array('reactivate_official' => self::flag($request, 'reactivate_official'));
-        return $this->start($request, '/onboarding/abort', 'abort', Operation::KIND_ABORT, $consent, function () {
+        return $this->start($request, '/onboarding/abort', 'abort', Operation::KIND_ABORT, array(), function () {
             return $this->onboarding()->plan_rewind(Rollback::MODE_ABORT);
         });
     }

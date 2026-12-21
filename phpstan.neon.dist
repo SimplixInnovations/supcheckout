@@ -126,6 +126,7 @@ parameters:
         - src/Takeover/Onboarding/SetupChecks.php
         - src/Takeover/OrderCopier.php
         - src/Takeover/PausedBoot.php
+        - src/Takeover/PluginsScreen.php
         - src/Takeover/Preflight.php
         - src/Takeover/Quiesce.php
         - src/Takeover/QuiesceLease.php

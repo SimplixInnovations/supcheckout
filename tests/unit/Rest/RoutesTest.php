@@ -71,9 +71,10 @@ final class RoutesTest extends RestTestCase {
         foreach (Routes::table(false) as $row) {
             $args[$row['method'] . ' ' . $row['route']] = $row['args'];
         }
-        self::assertSame(array('confirm', 'deactivate_official'), array_keys($args['POST /onboarding/switch']));
-        self::assertSame(array('confirm', 'deactivate_official', 'reactivate_official'), array_keys($args['POST /onboarding/rollback']));
-        self::assertSame(array('confirm', 'reactivate_official'), array_keys($args['POST /onboarding/abort']));
+        // WordPress.org B1: no route takes a consent to (de)activate the official plugin.
+        self::assertSame(array('confirm'), array_keys($args['POST /onboarding/switch']));
+        self::assertSame(array('confirm'), array_keys($args['POST /onboarding/rollback']));
+        self::assertSame(array('confirm'), array_keys($args['POST /onboarding/abort']));
         self::assertSame(array('dry_run', 'force_after_review', 'confirm'), array_keys($args['POST /onboarding/finalize']));
         self::assertSame(array('confirm'), array_keys($args['POST /onboarding/stale-claims/release']));
         foreach ($args as $key => $route_args) {

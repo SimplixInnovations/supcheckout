@@ -23,8 +23,9 @@ defined('ABSPATH') || exit;
  * store is not cut over and SUPCheckout's own gateway is available at `upayments`, a posted
  * or session value of exactly `supcheckout` (a checkout page or session from the cut-over
  * window) is re-pointed to `upayments` on the same paths. It needs SUPCheckout's runtime, so
- * it covers a rollback that did not reactivate the official plugin; with the official plugin
- * active SUPCheckout is paused and WooCommerce rejects the unknown id as it always did.
+ * it covers a rolled-back store while the official plugin stays inactive (a rollback never
+ * activates it); once the administrator activates the official plugin SUPCheckout is paused
+ * and WooCommerce rejects the unknown id as it always did.
  *
  * No other value is ever translated. Outside both windows nothing is registered.
  */

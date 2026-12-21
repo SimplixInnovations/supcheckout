@@ -135,15 +135,13 @@ final class Routes {
             return array();
         }
         $confirm = self::flag('Required: true to start this step.');
-        $deactivate = self::flag('Consent to deactivate the official UPayments plugin on this site (never network-wide).');
-        $reactivate = self::flag('Consent to reactivate the official plugin the takeover deactivated.');
+        // WordPress.org B1: no route takes a consent to (de)activate the official plugin; an
+        // older client's retired flags are accepted and ignored (RequestGuard::RETIRED_PARAMETERS).
         switch ($route) {
             case '/onboarding/switch':
-                return array('confirm' => $confirm, 'deactivate_official' => $deactivate);
             case '/onboarding/rollback':
-                return array('confirm' => $confirm, 'deactivate_official' => $deactivate, 'reactivate_official' => $reactivate);
             case '/onboarding/abort':
-                return array('confirm' => $confirm, 'reactivate_official' => $reactivate);
+                return array('confirm' => $confirm);
             case '/onboarding/finalize':
                 return array(
                     'dry_run' => self::flag('Only plan the removal; changes nothing.'),

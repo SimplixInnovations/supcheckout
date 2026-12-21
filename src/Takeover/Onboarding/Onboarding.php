@@ -9,6 +9,7 @@ use Simplixi\SUPCheckout\Takeover\CutoverSystem;
 use Simplixi\SUPCheckout\Takeover\Finalize;
 use Simplixi\SUPCheckout\Takeover\FinalizeStore;
 use Simplixi\SUPCheckout\Takeover\Journal;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 use Simplixi\SUPCheckout\Takeover\Preflight;
 use Simplixi\SUPCheckout\Takeover\Quiesce;
 use Simplixi\SUPCheckout\Takeover\Rollback;
@@ -35,9 +36,14 @@ defined('ABSPATH') || exit;
  *
  * The switch sequence (see CliCommands' docblock for why the official plugin goes first):
  * plan_run() → check_preflight() → start_copy() → copy_step() until copy_result() is not
- * null → retire_official(…, 'switch') → cutover(). A rollback or abort: plan_rewind() →
- * retire_official(…, 'rollback') when `data['retire_official']` → rewind(). Finalize:
- * plan_finalize() → finalize(); finalize_plan() is the dry run.
+ * null → require_official_inactive('switch') → cutover(). A rollback or abort: plan_rewind()
+ * → require_official_inactive('rollback') when `data['requires_official_inactive']` →
+ * rewind(). Finalize: plan_finalize() → finalize(); finalize_plan() is the dry run.
+ *
+ * WordPress.org readiness B1: nothing here activates or deactivates the official UPayments
+ * plugin. Where a step needs it inactive it stops with `official_active` (or
+ * `official_still_active` on a cut-over store); the data carry `plugins_url`, the Plugins
+ * screen filtered to UPayments, and `hint`, what to do there. Rerunning the step continues.
  */
 final class Onboarding {
     /** Cutover error code => exit code. Anything unlisted is ERROR. */
@@ -94,7 +100,7 @@ final class Onboarding {
     /** Statuses `run` starts or resumes from (before cutover). */
     private const RUNNABLE = array(TakeoverState::IDLE, TakeoverState::PREFLIGHT_OK, TakeoverState::COPYING, TakeoverState::VERIFIED);
 
-    /** retire_official() purposes. */
+    /** require_official_inactive() purposes. */
     private const PURPOSES = array('switch', 'rollback');
 
     /** @var callable */
@@ -213,23 +219,20 @@ final class Onboarding {
     }
 
     /**
-     * What `run` does next from the current state.
+     * What `run` does next from the current state. An argument from an older caller (the
+     * retired deactivation consent) is ignored.
      *
-     * @param bool $deactivate_official Owner consent to deactivate the official plugin.
-     * @return Outcome OK with `data['next']` 'run' (preflight, copy, retire, cutover),
-     *                 'cutover_tail' (cutover() on a cut-over store) or 'done'; or a refusal.
+     * @return Outcome OK with `data['next']` 'run' (preflight, copy, official check, cutover)
+     *                 or 'done'; or a refusal.
      */
-    public function plan_run($deactivate_official) {
+    public function plan_run() {
         TakeoverState::refresh();
         $state = TakeoverState::get();
         $status = $state['status'];
         if ($status === TakeoverState::CUT_OVER) {
-            if ($deactivate_official) {
-                return Outcome::ok('retry the deactivation', array('next' => 'cutover_tail', 'status' => $status));
-            }
             $official = $this->system->official_plugin();
             if ($official !== null) {
-                return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin (' . $official . ') is active again; SUPCheckout stays paused. Rerun with --deactivate-official', array('status' => $status, 'official_plugin' => $official));
+                return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin (' . $official . ') is active again; SUPCheckout stays paused. ' . self::deactivate_instruction($official), self::official_data($official, array('status' => $status)));
             }
             return Outcome::ok('already cut over; nothing to do', array('next' => 'done', 'status' => $status));
         }
@@ -296,50 +299,58 @@ final class Onboarding {
 
     /**
      * The official plugin must be inactive before Cutover takes the lease, and before a
-     * rollback back-syncs the legacy names it writes too: deactivate it with consent (this
-     * site only; recorded for a later reactivation), refuse without.
+     * rollback back-syncs the legacy names it writes too. SUPCheckout never deactivates it
+     * (WordPress.org B1): while it is active the step stops with `official_active`, and the
+     * administrator deactivates it on the Plugins screen and reruns, which continues here.
      *
-     * @param bool   $consent Owner consent to deactivate it.
      * @param string $purpose 'switch' or 'rollback'.
-     * @return Outcome OK with `data['deactivated']` (the basename, or null when none was active).
+     * @return Outcome OK when no official plugin is active; BLOCKED `official_active` with
+     *                 `data{official_plugin, plugins_url, hint}` otherwise.
      */
-    public function retire_official($consent, $purpose) {
+    public function require_official_inactive($purpose) {
         if (!in_array($purpose, self::PURPOSES, true)) {
-            return Outcome::fail(Outcome::ERROR, 'invalid_purpose', 'unknown purpose "' . (string) $purpose . '"', array('deactivated' => null));
+            return Outcome::fail(Outcome::ERROR, 'invalid_purpose', 'unknown purpose "' . (string) $purpose . '"');
         }
         $official = $this->system->official_plugin();
         if ($official === null) {
-            return Outcome::ok('the official UPayments plugin is inactive', array('deactivated' => null));
+            return Outcome::ok('the official UPayments plugin is inactive');
         }
-        $switch = $purpose === 'switch';
-        if (!$consent) {
-            $message = $switch
-                ? 'the official UPayments plugin (' . $official . ') is active; the copy is verified but the store was not switched. Rerun with --deactivate-official, or deactivate it first'
-                : 'the official UPayments plugin (' . $official . ') is active; nothing was rolled back. Rerun with --deactivate-official, or deactivate it first';
-            return Outcome::fail(Outcome::BLOCKED, 'official_active', $message, array('deactivated' => null, 'official_plugin' => $official));
-        }
-        if (!$this->system->deactivate_plugin($official)) {
-            $message = 'the official UPayments plugin (' . $official . ') could not be deactivated; ' . ($switch ? 'the store was not switched' : 'nothing was rolled back');
-            return Outcome::fail(Outcome::ERROR, 'deactivate_failed', $message, array('deactivated' => null, 'official_plugin' => $official));
-        }
-        $recorded = Rollback::record_official_deactivated($official);
-        $lines = array('official plugin deactivated: ' . $official . ($switch ? ' (SUPCheckout serves the store from the next request)' : ''));
-        if (!$recorded) {
-            // A5-07: the plugin is off either way; only the later consented reactivation is lost.
-            $lines[] = 'warning: official_deactivation_not_recorded (a rollback will not reactivate ' . $official . '; activate it yourself afterwards)';
-        }
-        return Outcome::ok('official plugin deactivated', array('deactivated' => $official, 'recorded' => $recorded), $lines);
+        $message = $purpose === 'switch'
+            ? 'the official UPayments plugin (' . $official . ') is active; the copy is verified but the store was not switched. ' . self::deactivate_instruction($official)
+            : 'the official UPayments plugin (' . $official . ') is active; nothing was rolled back. ' . self::deactivate_instruction($official);
+        return Outcome::fail(Outcome::BLOCKED, 'official_active', $message, self::official_data($official));
     }
 
     /**
      * verified → cut_over (Cutover, idempotent before its compare-and-swap); on a cut-over
-     * store only the post-cutover tail (the deactivation retry).
+     * store only the post-cutover tail (an official plugin active again is reported). An
+     * argument from an older caller (the retired deactivation consent) is ignored.
      *
-     * @param bool $consent Owner consent to deactivate the official plugin.
      * @return Outcome
      */
-    public function cutover($consent) {
-        return self::cutover_outcome((new Cutover($this->store, $this->system))->run((bool) $consent));
+    public function cutover() {
+        return self::cutover_outcome((new Cutover($this->store, $this->system))->run());
+    }
+
+    /**
+     * @param string $official Active official plugin basename.
+     * @return string The CLI's instruction (the REST hint is PluginsScreen::deactivate_message()).
+     */
+    private static function deactivate_instruction($official) {
+        return 'Deactivate UPayments on the Plugins screen (or run `wp plugin deactivate ' . $official . '`), then rerun';
+    }
+
+    /**
+     * @param string               $official Active official plugin basename.
+     * @param array<string, mixed> $data     Other data.
+     * @return array<string, mixed> $data plus `official_plugin`, `plugins_url` and `hint`.
+     */
+    private static function official_data($official, array $data = array()) {
+        return $data + array(
+            'official_plugin' => (string) $official,
+            'plugins_url' => PluginsScreen::url('active'),
+            'hint' => PluginsScreen::deactivate_message(),
+        );
     }
 
     /**
@@ -360,7 +371,8 @@ final class Onboarding {
         $lines = array_merge(array('takeover cutover steps: ' . implode(', ', $result['steps'])), Lines::cache_purge_lines($result));
         if (in_array('official_still_active', $result['warnings'], true)) {
             $lines[] = 'warning: official_still_active';
-            return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin is still active; deactivate it (SUPCheckout stays paused until then)', $data, $lines);
+            $official = isset($result['report']['official']) && is_string($result['report']['official']) ? $result['report']['official'] : 'UPayments';
+            return Outcome::fail(Outcome::OFFICIAL_STILL_ACTIVE, 'official_still_active', 'cut over, but the official UPayments plugin is still active; SUPCheckout stays paused until it is deactivated. ' . self::deactivate_instruction($official), self::official_data($official, $data), $lines);
         }
         return Outcome::ok('cut over', $data, $lines);
     }
@@ -370,7 +382,7 @@ final class Onboarding {
      * preflight_ok) may start or resume.
      *
      * @param string $mode Rollback::MODE_ROLLBACK or Rollback::MODE_ABORT.
-     * @return Outcome OK with `data['retire_official']` true for a rollback from cut_over.
+     * @return Outcome OK with `data['requires_official_inactive']` true for a rollback from cut_over.
      */
     public function plan_rewind($mode) {
         $invalid = self::invalid_mode($mode);
@@ -389,19 +401,18 @@ final class Onboarding {
         if (!$resuming && !in_array($state['status'], $allowed, true)) {
             return Outcome::fail(Outcome::STATE, 'state', 'state "' . $state['status'] . '" does not allow ' . $mode, array('status' => $state['status']));
         }
-        $retire = $mode === Rollback::MODE_ROLLBACK && $state['status'] === TakeoverState::CUT_OVER;
-        return Outcome::ok($mode . ' allowed', array('status' => $state['status'], 'resuming' => $resuming, 'retire_official' => $retire));
+        $requires = $mode === Rollback::MODE_ROLLBACK && $state['status'] === TakeoverState::CUT_OVER;
+        return Outcome::ok($mode . ' allowed', array('status' => $state['status'], 'resuming' => $resuming, 'requires_official_inactive' => $requires));
     }
 
     /**
      * Run (or resume) the rollback or abort.
      *
-     * @param string              $mode       Rollback::MODE_ROLLBACK or Rollback::MODE_ABORT.
-     * @param bool                $reactivate Owner consent to reactivate the official install the takeover deactivated.
-     * @param RollbackSystem|null $system     Instead of the constructor's system.
+     * @param string              $mode   Rollback::MODE_ROLLBACK or Rollback::MODE_ABORT.
+     * @param RollbackSystem|null $system Instead of the constructor's system.
      * @return Outcome
      */
-    public function rewind($mode, $reactivate, $system = null) {
+    public function rewind($mode, $system = null) {
         $invalid = self::invalid_mode($mode);
         if ($invalid !== null) {
             return $invalid;
@@ -410,14 +421,15 @@ final class Onboarding {
         if ($rollback === null) {
             return self::rewind_unsupported($mode);
         }
-        $result = $mode === Rollback::MODE_ROLLBACK ? $rollback->run((bool) $reactivate) : $rollback->abort((bool) $reactivate);
+        $result = $mode === Rollback::MODE_ROLLBACK ? $rollback->run() : $rollback->abort();
         return self::rewind_outcome($mode, $result);
     }
 
     /**
-     * Precedence: an error first (its own code), then conflicts (8), then a failed
-     * reactivation (9). Every conflict and the reactivation warning are in `lines()`. A
-     * budgeted run that yielded is BUSY (`yielded`) with `data['resume_at']`.
+     * Precedence: an error first (its own code), then conflicts (8). Every conflict is in
+     * `lines()`. A budgeted run that yielded is BUSY (`yielded`) with `data['resume_at']`.
+     * An installed official plugin left inactive (`official_inactive`, never activated by
+     * SUPCheckout) adds a `next:` line and `data{official_inactive, plugins_url, hint}`.
      *
      * @param string               $mode   Mode.
      * @param array<string, mixed> $result Rollback::run() / abort().
@@ -433,9 +445,11 @@ final class Onboarding {
             // A5-04: the kept settings block the next switch's preflight until cleared.
             $lines[] = 'next: ' . (string) $result['report']['settings_diverged']['hint'];
         }
-        $not_reactivated = in_array('official_not_reactivated', $result['warnings'], true);
-        if ($not_reactivated) {
-            $lines[] = 'warning: official_not_reactivated';
+        if (isset($result['report']['official_inactive']) && is_array($result['report']['official_inactive']) && $result['report']['official_inactive'] !== array()) {
+            $data['official_inactive'] = array_values(array_map('strval', $result['report']['official_inactive']));
+            $data['plugins_url'] = PluginsScreen::url('inactive');
+            $data['hint'] = PluginsScreen::activate_message();
+            $lines[] = 'next: ' . $data['hint'] . ' (' . $data['plugins_url'] . ')';
         }
         if ($result['error'] !== null) {
             $error = (string) $result['error'];
@@ -444,7 +458,9 @@ final class Onboarding {
                 $lines[] = 'run `wp supcheckout takeover release-stale-claims`, then rerun';
             }
             if ($error === 'official_active') {
-                $lines[] = 'deactivate the official UPayments plugin (or rerun rollback with --deactivate-official), then rerun';
+                $official = isset($result['report']['official']) && is_string($result['report']['official']) ? $result['report']['official'] : 'UPayments';
+                $lines[] = self::deactivate_instruction($official);
+                $data = self::official_data($official, $data);
             }
             $code = isset(self::ROLLBACK_EXIT[$error]) ? self::ROLLBACK_EXIT[$error] : Outcome::ERROR;
             return Outcome::fail($code, $error, $mode . ' stopped: ' . $error . '; rerun to resume', $data, $lines);
@@ -452,9 +468,6 @@ final class Onboarding {
         $done = $mode === Rollback::MODE_ROLLBACK ? 'rolled back' : 'aborted';
         if ($result['conflicts'] !== array()) {
             return Outcome::fail(Outcome::CONFLICTS, 'conflicts', $done . ', but ' . count($result['conflicts']) . ' conflict(s) were kept; review them', $data, $lines);
-        }
-        if ($not_reactivated) {
-            return Outcome::fail(Outcome::OFFICIAL_NOT_REACTIVATED, 'official_not_reactivated', $done . ', but the official UPayments plugin was not reactivated; activate it yourself', $data, $lines);
         }
         return Outcome::ok($done . ' (restored ' . $result['restored'] . ')', $data, $lines);
     }
@@ -495,7 +508,7 @@ final class Onboarding {
         $data = array('due_at' => Finalize::due_at($state), 'days_left' => $days, 'status' => $state['status']);
         $official = $this->system->official_plugin();
         if ($official !== null && in_array($state['status'], array(TakeoverState::CUT_OVER, TakeoverState::FINALIZED), true)) {
-            return Outcome::fail(Outcome::BLOCKED, 'official_active', 'the official UPayments plugin (' . $official . ') is active; deactivate it, then rerun', $data);
+            return Outcome::fail(Outcome::BLOCKED, 'official_active', 'the official UPayments plugin (' . $official . ') is active. ' . self::deactivate_instruction($official), self::official_data($official, $data));
         }
         if ($state['status'] === TakeoverState::FINALIZED) {
             return Outcome::ok('sweep allowed', $data);
@@ -547,6 +560,11 @@ final class Onboarding {
         if ($result['error'] !== null) {
             $error = (string) $result['error'];
             $lines[] = 'finalize report: ' . (string) wp_json_encode($result['report']);
+            if ($error === 'official_active') {
+                $official = isset($result['report']['official']) && is_string($result['report']['official']) ? $result['report']['official'] : 'UPayments';
+                $lines[] = self::deactivate_instruction($official);
+                $data = self::official_data($official, $data);
+            }
             $code = isset(self::FINALIZE_EXIT[$error]) ? self::FINALIZE_EXIT[$error] : Outcome::ERROR;
             return Outcome::fail($code, $error, 'finalize stopped: ' . $error . '; rerun to resume', $data, $lines);
         }

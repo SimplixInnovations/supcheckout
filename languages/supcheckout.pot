@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-21T09:28:55+00:00\n"
+"POT-Creation-Date: 2026-12-21T14:00:22+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -489,26 +489,33 @@ msgstr ""
 msgid "Google Pay"
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:146
-#: src/Gateway/OfficialPluginConflict.php:156
+#: src/Gateway/OfficialPluginConflict.php:169
+msgid "UPayments is network-activated, which pauses SUPCheckout on every site of this network; only a network administrator can deactivate it, on the Network Admin Plugins screen."
+msgstr ""
+
+#: src/Gateway/OfficialPluginConflict.php:174
+#: src/Gateway/OfficialPluginConflict.php:186
 msgid "SUPCheckout is paused."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:148
+#: src/Gateway/OfficialPluginConflict.php:176
 msgid "The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the UPayments plugin to switch to SUPCheckout; your gateway settings stay in place."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:153
+#: src/Gateway/OfficialPluginConflict.php:183
 msgid "To go back to UPayments, deactivate it first and then roll back the switch in SUPCheckout."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:154
-#: src/Takeover/ReactivationGuard.php:363
+#: src/Gateway/OfficialPluginConflict.php:184
 msgid "The switch is final, so the UPayments plugin cannot take this store back."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:158
+#: src/Gateway/OfficialPluginConflict.php:188
 msgid "This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the UPayments plugin now to resume SUPCheckout."
+msgstr ""
+
+#: src/Gateway/OfficialPluginConflict.php:204
+msgid "Go to the Plugins screen"
 msgstr ""
 
 #: src/Gateway/OrderPresentation.php:43
@@ -1241,8 +1248,16 @@ msgstr ""
 msgid "No cache layer needs a manual step."
 msgstr ""
 
+#: src/Takeover/PluginsScreen.php:35
+msgid "Deactivate UPayments on the Plugins screen, then select Continue."
+msgstr ""
+
+#: src/Takeover/PluginsScreen.php:40
+msgid "To let UPayments process payments again, activate it on the Plugins screen."
+msgstr ""
+
 #: src/Takeover/Preflight.php:275
-msgid "The official UPayments plugin is active. SUPCheckout stays paused until the switch deactivates it."
+msgid "The official UPayments plugin is active. SUPCheckout stays paused until UPayments is deactivated on the Plugins screen; the switch stops before its last step until then."
 msgstr ""
 
 #: src/Takeover/Preflight.php:299
@@ -1260,7 +1275,7 @@ msgstr ""
 #. translators: %s: comma-separated option names.
 #: src/Takeover/Preflight.php:362
 #, php-format
-msgid "SUPCheckout options kept from an earlier switch differ from the UPayments values the switch would copy: %s. The switch would stop at the last step, after copying every order and deactivating the official plugin, so it is blocked now; nothing was changed. Before switching nothing reads these options: reconcile the UPayments gateway settings first if you want to keep a change made after the earlier switch, then delete each listed option (for example: wp option delete woocommerce_supcheckout_settings) and run the preflight again."
+msgid "SUPCheckout options kept from an earlier switch differ from the UPayments values the switch would copy: %s. The switch would stop at the last step, after copying every order, so it is blocked now; nothing was changed. Before switching nothing reads these options: reconcile the UPayments gateway settings first if you want to keep a change made after the earlier switch, then delete each listed option (for example: wp option delete woocommerce_supcheckout_settings) and run the preflight again."
 msgstr ""
 
 #. translators: %d: number of orders.
@@ -1369,26 +1384,6 @@ msgstr ""
 
 #: src/Takeover/Preflight.php:918
 msgid "Leftovers from the official UPayments plugin were found. Review them; the switch never deletes pages or changes checkout fields."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:347
-msgid "SUPCheckout kept the UPayments plugin switched off for the network."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:348
-msgid "SUPCheckout kept the UPayments plugin switched off."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:359
-msgid "A network-activated UPayments plugin would pause SUPCheckout on every site of this network, which SUPCheckout does not support. Activate UPayments on individual sites instead."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:361
-msgid "This store has already switched to SUPCheckout. Activating the UPayments plugin again would pause SUPCheckout and strand the payments started after the switch."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:364
-msgid "To go back to UPayments, roll back the switch in SUPCheckout instead."
 msgstr ""
 
 #. translators: %s: order total with its currency, as the store formats prices.

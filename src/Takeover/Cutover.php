@@ -36,9 +36,9 @@ defined('ABSPATH') || exit;
  * Never with the official plugin active (amended in the Task 9 review): it runs its own
  * renewal cron and callbacks, ignores the lease and writes legacy-only billing meta, so a
  * renewal it charged around the switch could be charged again from a stale new-name copy.
- * The caller deactivates it before the run (CliCommands; 0c later); a fresh switch never
- * deactivates anything. Deactivation with consent remains only for a store already cut over
- * whose official plugin is active again (the already_cut_over run).
+ * The administrator deactivates it on the Plugins screen before the run; SUPCheckout never
+ * changes another plugin's activation (WordPress.org B1). A store already cut over whose
+ * official plugin is active again is reported (`official_still_active`), never changed.
  * The lease is released in `finally`, on every path.
  *
  * Any mismatch, refusal or exception before step 9 ends the run with `ok: false` and the
@@ -54,8 +54,8 @@ defined('ABSPATH') || exit;
  * rerun converges (the journal may then hold a second entry for a path that a crash left
  * journaled but unwritten; Rollback treats an entry whose path already holds its
  * before-value as restored). A crash after step 9 leaves `cut_over` with all data in
- * place; running Cutover again only deactivates an official plugin that is active again
- * (with consent).
+ * place; running Cutover again only reports an official plugin that is active again and
+ * finishes a purge the crash skipped.
  */
 final class Cutover {
     /** Seconds the drain waits for in-flight claim holders at most. */
@@ -94,16 +94,16 @@ final class Cutover {
     }
 
     /**
-     * @param bool $deactivate_official For a store already cut over only: deactivate an
-     *                                  official plugin that is active again (owner consent).
+     * An argument from an older caller (the retired deactivation consent) is ignored.
+     *
      * @return array{ok:bool, steps:list<string>, error:string|null, warnings:list<string>, report:array<string, mixed>}
      */
-    public function run($deactivate_official) {
+    public function run() {
         TakeoverState::refresh();
         $status = TakeoverState::get()['status'];
         if ($status === TakeoverState::CUT_OVER) {
             $this->step('already_cut_over');
-            return $this->finish_tail((bool) $deactivate_official);
+            return $this->finish_tail();
         }
         if ($status !== TakeoverState::VERIFIED) {
             return $this->result('not_verified');
@@ -466,33 +466,19 @@ final class Cutover {
     }
 
     /**
-     * The whole run for a store already cut over: with consent, deactivate an official
-     * plugin that is active again.
+     * The whole run for a store already cut over: report an official plugin that is active
+     * again (SUPCheckout stays paused until the administrator deactivates it on the Plugins
+     * screen, so the caller must not report a plain success), and finish a skipped purge.
      *
-     * @param bool $deactivate_official Consent.
      * @return array{ok:bool, steps:list<string>, error:string|null, warnings:list<string>, report:array<string, mixed>}
      */
-    private function finish_tail($deactivate_official) {
-        if ($deactivate_official) {
-            $official = $this->system->official_plugin();
-            if ($official === null) {
-                $this->report['official'] = 'not_active';
-            } elseif ($this->system->deactivate_plugin($official)) {
-                $recorded = Rollback::record_official_deactivated($official);
-                $this->step('official_deactivated');
-                if (!$recorded) {
-                    // A5-07: a later rollback cannot reactivate it; the owner does. A report
-                    // warning only: the tail itself succeeded, so `ok` is unchanged.
-                    $this->step('official_deactivation_unrecorded');
-                    $this->report['warnings'] = array('official_deactivation_unrecorded');
-                }
-            } else {
-                // Still cut over; SUPCheckout stays paused until the owner deactivates it, so
-                // the caller must not report a plain success.
-                $this->step('official_still_active');
-                $this->warnings[] = 'official_still_active';
-                $this->report['warnings'] = $this->warnings;
-            }
+    private function finish_tail() {
+        $official = $this->system->official_plugin();
+        if ($official !== null) {
+            $this->report['official'] = $official;
+            $this->step('official_still_active');
+            $this->warnings[] = 'official_still_active';
+            $this->report['warnings'] = $this->warnings;
         }
         // A worker killed between the transition and its purge never recorded it.
         TakeoverState::refresh();

@@ -11,7 +11,7 @@ use Simplixi\SUPCheckout\Takeover\Onboarding\RateLimiter;
  * rejected request never spends a rate slot or creates an operation.
  */
 final class RequestGuardTest extends RestTestCase {
-    private const SWITCH_ARGS = array('confirm', 'deactivate_official');
+    private const SWITCH_ARGS = array('confirm');
 
     public function test_can_manage_requires_manage_woocommerce(): void {
         self::assertTrue(RequestGuard::can_manage());
@@ -88,6 +88,31 @@ final class RequestGuardTest extends RestTestCase {
         self::assertSame(array('deactivateOfficial'), self::body($response)['data']['params']);
         self::assertNull(Operation::current());
         self::assertSame(0, RateLimiter::hit('switch', RateLimiter::WRITE_WINDOW, time()), 'no rate slot was spent');
+    }
+
+    /**
+     * WordPress.org B1: the retired deactivate_official / reactivate_official consents are
+     * accepted from an older client and ignored (owner ruling): never an error, never
+     * recorded, and the official plugin's activation is never changed.
+     */
+    public function test_the_retired_official_plugin_flags_are_accepted_and_ignored(): void {
+        foreach (array(array('json'), array('body'), array('query')) as $where) {
+            $flags = array('deactivate_official' => true, 'reactivate_official' => 'true');
+            $request = self::request('POST', '/onboarding/switch', $where[0] === 'json' ? array('confirm' => true) + $flags : array('confirm' => true), true, $where[0] === 'query' ? $flags : array());
+            if ($where[0] === 'body') {
+                $request->set_body_params($flags);
+            }
+
+            self::assertTrue(RequestGuard::check_write($request, self::SWITCH_ARGS), $where[0]);
+        }
+        self::assertSame(array('deactivate_official', 'reactivate_official'), RequestGuard::RETIRED_PARAMETERS);
+    }
+
+    public function test_an_old_client_still_sending_the_retired_flags_starts_without_recording_them(): void {
+        $response = self::serve('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => true));
+
+        self::assertSame(202, $response->get_status(), (string) json_encode($response->get_data()));
+        self::assertSame(array('force_after_review' => false), Operation::current()['consent']);
     }
 
     public function test_unknown_parameters_are_collected_from_json_body_and_query(): void {

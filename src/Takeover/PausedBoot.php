@@ -45,8 +45,10 @@ use Simplixi\SUPCheckout\Takeover\Onboarding\AsyncDriver;
  * It registers no gateway, no Blocks method, no payment callback (`wc_upayments` stays the
  * official plugin's alone), no payment or subscription cron or Action Scheduler hook and
  * declares no global symbol, so it can never collide with the official plugin. Only takeover
- * classes load here; the command loads the services it needs when it runs. `run --deactivate-official`
- * deactivates the official plugin and the full runtime boots on the next request.
+ * classes load here; the command loads the services it needs when it runs. Once the
+ * administrator deactivates the official plugin on the Plugins screen (SUPCheckout never
+ * changes another plugin's activation, WordPress.org B1), the full runtime boots on the
+ * next request.
  */
 final class PausedBoot {
     /**

@@ -24,7 +24,13 @@ final class DriverHintsTest extends TestCase {
         self::assertSame('run "wp supcheckout takeover finalize" on the server', DriverHints::exhausted(Operation::KIND_FINALIZE, false));
         self::assertSame('run "wp supcheckout takeover finalize --force-after-review" on the server', DriverHints::exhausted(Operation::KIND_FINALIZE, true));
         self::assertSame('run "wp supcheckout takeover finalize --dry-run" on the server', DriverHints::exhausted(Operation::KIND_FINALIZE_DRY_RUN, false));
-        self::assertSame('run "wp supcheckout takeover run --deactivate-official" on the server', DriverHints::exhausted(Operation::KIND_SWITCH, false));
+        self::assertSame('run "wp supcheckout takeover run" on the server', DriverHints::exhausted(Operation::KIND_SWITCH, false));
+    }
+
+    /** WordPress.org B1: the official-plugin hint sends the administrator to the Plugins screen. */
+    public function test_the_official_hint_is_the_plugins_screen_instruction(): void {
+        self::assertSame('Deactivate UPayments on the Plugins screen, then select Continue.', DriverHints::OFFICIAL);
+        self::assertSame(DriverHints::OFFICIAL, DriverHints::official(), 'the translated hint, untranslated in tests');
     }
 
     public function test_the_stale_claims_hint_names_the_kind_to_start_again(): void {

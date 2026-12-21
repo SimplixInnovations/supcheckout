@@ -16,6 +16,11 @@ name: Takeover Migration Matrix
 # off for every ref and both storage modes for every ref in 8 cells instead of 16. Real WCML
 # is covered by the owner's staging rehearsal (the staging store runs WPML/WCML).
 #
+# Official-plugin activation: SUPCheckout never deactivates or activates the official plugin
+# (WordPress.org readiness B1). The administrator does, as on the Plugins screen, with
+# `wp plugin deactivate|activate upayments` in its own step (takeover-matrix.sh official);
+# a switch run while it is active stops before the cutover (exit 2) and rerunning continues.
+#
 # Provider traffic: none. Every UPayments host is sinkholed in /etc/hosts (the official
 # plugin calls the provider with raw cURL), and tests/integration/fixtures/
 # takeover-matrix-mu-plugin.php answers SUPCheckout's WordPress HTTP API requests from
@@ -193,8 +198,14 @@ jobs:
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
           bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" paused
 
-      - name: 5 + 7. Kill the copy runner mid-batch, then resume run --yes --deactivate-official
+      - name: 5 + 7. Kill the copy runner mid-batch, then resume run --yes (stops before the cutover while the official plugin is active)
         run: bash tests/integration/takeover-matrix.sh interrupted-run "$RUNNER_TEMP/wordpress"
+
+      - name: 5. The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
+
+      - name: 5. Run again, which continues from verified and cuts over
+        run: bash tests/integration/takeover-matrix.sh run "$RUNNER_TEMP/wordpress"
 
       - name: 6. Verify the switched store, a new order and the renewal
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" verify
@@ -206,14 +217,23 @@ jobs:
           bash tests/integration/takeover-matrix.sh webhook "$RUNNER_TEMP/wordpress"
           bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" webhook
 
-      - name: 8. Roll back and reactivate the official plugin
+      - name: 8. Roll back (the official plugin stays inactive)
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rollback
+
+      - name: 8. The administrator activates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" activate
 
       - name: 8. Verify the rolled-back store byte for byte
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rolled_back
 
-      - name: 9. Run again
+      - name: 9. Run again (stops before the cutover while the official plugin is active)
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rerun
+
+      - name: 9. The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
+
+      - name: 9. Run again, which continues from verified and cuts over
+        run: bash tests/integration/takeover-matrix.sh run "$RUNNER_TEMP/wordpress"
 
       - name: 9. Verify the second switch (same result)
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rerun_verify
@@ -405,12 +425,18 @@ jobs:
       - name: Seed 10,000 official orders
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_seed
 
-      - name: Activate SUPCheckout (paused) and take over within budget, at most 50 orders per batch
+      - name: Activate SUPCheckout (paused) and copy within budget, at most 50 orders per batch
         shell: bash
         run: |
           set -euo pipefail
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
-          bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_run
+          bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_copy
+
+      - name: The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
+
+      - name: Take over within budget (copy + verify + cutover)
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_run
 
       - name: Finalize dry run and budgeted rollback at 256M with bounded peak memory
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_walks
@@ -495,8 +521,8 @@ jobs:
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
           bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_copy
 
-      - name: Retire the official plugin in its own process
-        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_retire
+      - name: The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
 
       - name: Cut over in one request at 256M with bounded peak memory
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_cutover

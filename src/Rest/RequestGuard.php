@@ -16,11 +16,11 @@ defined('ABSPATH') || exit;
  *     Application Password alone can never start a switch, rollback or finalize (owner
  *     decision 2026-10-18; automation uses WP-CLI) → 403 supcheckout_nonce_invalid;
  *  3. writes: unknown parameters (JSON, body and query keys that are neither the route's
- *     args nor WordPress' reserved keys) → 400 supcheckout_unknown_parameter, so a
- *     misspelled consent flag is never silently ignored;
+ *     args, nor WordPress' reserved keys, nor RETIRED_PARAMETERS) → 400
+ *     supcheckout_unknown_parameter, so a misspelled consent flag is never silently ignored;
  *  4. the args' JSON schema, by WordPress core → 400 rest_invalid_param;
- *  4b. check_plugin_capability(): consent to (de)activate the official plugin, or a real
- *     finalize, also needs `activate_plugins` → 403 supcheckout_capability_plugins;
+ *  4b. check_plugin_capability(): a real finalize also needs `activate_plugins` → 403
+ *     supcheckout_capability_plugins;
  *  5. check_consent(): `confirm` strictly true (finalize: the typed word unless dry_run is
  *     true) → 400 supcheckout_confirmation_required;
  *  6. check_rate() → 429 supcheckout_rate_limited with `retry_after`.
@@ -36,19 +36,22 @@ final class RequestGuard {
     /** Keys WordPress itself reads from a REST request. */
     public const RESERVED = array('_wpnonce', '_locale', 'rest_route', '_method', '_envelope', '_fields', '_embed');
 
+    /**
+     * The retired consents to deactivate or reactivate the official UPayments plugin.
+     * WordPress.org B1: SUPCheckout never changes another plugin's activation, so no route
+     * takes them any more. An older client may still send them: they are accepted with any
+     * value and ignored (owner ruling), never recorded and never acted on.
+     */
+    public const RETIRED_PARAMETERS = array('deactivate_official', 'reactivate_official');
+
     /** Routes whose `confirm` must be strictly true. */
     private const CONFIRMED = array('/onboarding/switch', '/onboarding/rollback', '/onboarding/abort', '/onboarding/stale-claims/release');
     private const FINALIZE = '/onboarding/finalize';
     /** What the owner types to finalize. */
     public const FINALIZE_WORD = 'FINALIZE';
 
-    /** Also needed to consent to an official-plugin (de)activation or to finalize. */
+    /** Also needed to finalize. */
     public const PLUGIN_CAPABILITY = 'activate_plugins';
-    /** Consent flag => the routes where it (de)activates the official plugin. */
-    private const PLUGIN_FLAGS = array(
-        'deactivate_official' => array('/onboarding/switch', '/onboarding/rollback'),
-        'reactivate_official' => array('/onboarding/rollback', '/onboarding/abort'),
-    );
 
     /** @return true|\WP_Error */
     public static function can_manage() {
@@ -78,12 +81,11 @@ final class RequestGuard {
     }
 
     /**
-     * Step 4b (owner ruling 2026-10-19, 0c security review): a request that consents to
-     * deactivating or reactivating the official plugin, and a real finalize (with or without
-     * force_after_review; a dry run is exempt), also needs `activate_plugins`, which a
-     * WooCommerce Shop Manager lacks. It reads the sanitized flags exactly as the controller
-     * records consent (strictly true), so a recorded consent always passed this check. The
-     * driver acts on that recorded consent later and does not check again.
+     * Step 4b (owner ruling 2026-10-19, 0c security review): a real finalize (with or
+     * without force_after_review; a dry run is exempt) also needs `activate_plugins`, which
+     * a WooCommerce Shop Manager lacks. The driver acts on the recorded operation later and
+     * does not check again. (The official-plugin consents this step also gated are retired:
+     * WordPress.org B1.)
      *
      * @param \WP_REST_Request $request Request (after core sanitized the args).
      * @param string           $route   Route relative to the namespace.
@@ -95,7 +97,7 @@ final class RequestGuard {
         }
         return Responses::error(
             'supcheckout_capability_plugins',
-            'Deactivating or reactivating the official UPayments plugin, and finalizing the switch, need the activate_plugins capability (an administrator); nothing was done.',
+            'Finalizing the switch needs the activate_plugins capability (an administrator); nothing was done.',
             403
         );
     }
@@ -108,11 +110,6 @@ final class RequestGuard {
     private static function needs_plugin_capability(\WP_REST_Request $request, $route) {
         if ($route === self::FINALIZE) {
             return $request->get_param('dry_run') !== true;
-        }
-        foreach (self::PLUGIN_FLAGS as $flag => $routes) {
-            if (in_array($route, $routes, true) && $request->get_param($flag) === true) {
-                return true;
-            }
         }
         return false;
     }
@@ -161,7 +158,7 @@ final class RequestGuard {
      *                     KEY_LIMIT characters, then a `{truncated: n}` marker.
      */
     private static function unknown_parameters(\WP_REST_Request $request, array $allowed) {
-        $known = array_flip(array_merge($allowed, self::RESERVED));
+        $known = array_flip(array_merge($allowed, self::RESERVED, self::RETIRED_PARAMETERS));
         $unknown = array();
         foreach (array($request->get_json_params(), $request->get_body_params(), $request->get_query_params()) as $params) {
             if (!is_array($params)) {

@@ -304,7 +304,7 @@ Every write also:
 - is rate limited through a CAS bucket;
 - only starts one single-flight Operation, which Action Scheduler runs.
 
-Consent to deactivate or reactivate the official plugin, and a real finalize, additionally require `activate_plugins`. No route marks, unmarks or re-verifies a payment.
+A real finalize additionally requires `activate_plugins`. No route deactivates or activates the official plugin (WordPress.org readiness B1): the former `deactivate_official` / `reactivate_official` consents are accepted from an older client and ignored. No route marks, unmarks or re-verifies a payment.
 
 | Route | Paused boot | Rate bucket |
 |---|---|---|
@@ -345,7 +345,7 @@ The Store API (Blocks checkout) is WooCommerce's REST surface. SUPCheckout adds 
 | Gateway settings save (`woocommerce_update_options_payment_gateways_upayments`) | WooCommerce settings capability and nonce. The API key is write-only (A2-01), and the save result shows as an admin notice (A6-02). |
 | Product subscription metadata save (`woocommerce_process_product_meta`) | Explicit product edit authorization (SEC-05). |
 | Migration admin submenu (`manage_woocommerce`) | `check_admin_referer`. |
-| Plugin activation (`ReactivationGuard`: `pre_update_option_active_plugins`, `pre_update_site_option_active_sitewide_plugins`, `activate_plugin`, `activated_plugin`) | Refuses reactivating the official plugin on a switched store, and refuses network activation on multisite (A5-01). For an activation it lets through, it stops SUPCheckout's sweep (R1-2). |
+| Plugin activation (`ReactivationGuard`: `activated_plugin` only) | Never filters the active-plugin options, never removes another plugin's hooks and never refuses an activation (WordPress.org readiness B1; supersedes the A5-01 refusal). When the official plugin is activated, it stops SUPCheckout's own sweep (R1-2); the paused notice explains the stranded-payment risk on a switched store and links to the Plugins screen. |
 | Deactivation hook (`Bootstrap\Deactivation`) | Removes only SUPCheckout's own schedules. It never touches `upay_process_subscriptions` and deletes no data. |
 
 ### WP-CLI

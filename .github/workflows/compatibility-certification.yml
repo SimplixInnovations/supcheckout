@@ -290,7 +290,9 @@ jobs:
 
       # Sub-project 0b Task 9, after everything else because it switches the store: with an
       # official-plugin stand-in active (SUPCheckout paused), `wp supcheckout takeover`
-      # runs preflight and run --yes --deactivate-official, then a fresh process verifies.
+      # runs preflight and run --yes, which stops before the cutover until the administrator
+      # deactivates the stand-in with `wp plugin deactivate` (SUPCheckout never changes another
+      # plugin's activation, WordPress.org B1); the rerun cuts over and a fresh process verifies.
       - name: Install official-plugin stand-in and takeover HTTP fixture
         run: |
           set -euo pipefail
@@ -309,9 +311,10 @@ jobs:
           SUPCHECKOUT_CERT_PHASE: verify
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/TakeoverCliTest.php" --path="$RUNNER_TEMP/wordpress"
 
-      # Sub-project 0b Task 10: roll the switched store back, reactivating the stand-in. The
-      # stand-in is first replaced by the variant that declares the official plugin's global
-      # symbols, so loading it into the booted rollback process would fatal.
+      # Sub-project 0b Task 10: roll the switched store back; the administrator then activates
+      # the stand-in with `wp plugin activate`. The stand-in is first replaced by the variant
+      # that declares the official plugin's global symbols, so loading it into the booted
+      # rollback process would fatal: the rollback never activates or includes it.
       - name: Install the official-plugin stand-in that declares the official globals
         run: cp tests/integration/fixtures/official-upayments-stub-globals.php "$RUNNER_TEMP/wordpress/wp-content/plugins/upayments/UPayments.php"
 

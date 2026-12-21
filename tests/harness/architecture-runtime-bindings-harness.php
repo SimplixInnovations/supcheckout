@@ -1095,7 +1095,7 @@ arch2_assert(
             . 'RestRoutes::register();'
             // 0b Task 9: `wp supcheckout takeover`, registered only under WP-CLI.
             . 'TakeoverCli::register();'
-            // Hardening T2 (A5-01): refuse reactivating the official plugin on a switched store.
+            // Hardening T2 (A5-01), retargeted by WordPress.org B1: stop the own sweep when UPayments is activated.
             . 'ReactivationGuard::register(self::$main_file);'
             // UPayments request signing: the missing-secret / rejected-signature store notice,
             // cleared by any gateway settings option write (SigningDiagnostics::register()).

@@ -11,8 +11,9 @@
  * runtime is already booted is what fatals in the field ("Cannot redeclare", 0b Task 10
  * review). SUPCheckout no longer declares those two names itself, so this stand-in makes
  * that one case fatal explicitly: included after SUPCheckout booted in the same process, it
- * stops with the same kind of fatal. `rollback --reactivate-official` must therefore never
- * include it; the next request loads it and SUPCheckout pauses itself first.
+ * stops with the same kind of fatal. `rollback` must therefore never include it (it never
+ * activates the official plugin at all, WordPress.org B1); after the administrator activates
+ * it, the next request loads it and SUPCheckout pauses itself first.
  */
 
 defined('ABSPATH') || exit;

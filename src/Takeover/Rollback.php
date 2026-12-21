@@ -15,7 +15,8 @@ defined('ABSPATH') || exit;
  *
  * run(): rollback, under the Quiesce lease (claims and the scheduler defer):
  *  1. take the lease and re-read the state under it (must be cut_over); an active official
- *     plugin refuses (`official_active`: it writes legacy names and ignores the lease);
+ *     plugin refuses (`official_active`: it writes legacy names and ignores the lease); the
+ *     administrator deactivates it on the Plugins screen and reruns (WordPress.org B1);
  *  2. read the journal: a malformed journal throws here, before anything is written; the
  *     token-identity secrets must agree before any write (`options_mismatch`);
  *  3. drain the NEW billing-attempts table (the one claims are pinned to while cut over):
@@ -49,10 +50,11 @@ defined('ABSPATH') || exit;
  *     report `resume_at`; see BudgetedSystem), and the rerun resumes;
  * 10. record the journal floor (the removal complete only after a clean rescan) and
  *     transition rolled_back → preflight_ok;
- * 11. if consented, reactivate the official install the takeover recorded as deactivated
- *     (site only, without loading it in this process; see reactivate_official()). With the
- *     official plugin active, SUPCheckout's hourly sweep action and its throttle marker
- *     are removed (SUPCheckout is paused and runs no sweep; a resume re-ensures it at once).
+ * 11. never activate the official plugin (WordPress.org B1): an installed but inactive one is
+ *     reported (`official_inactive`) so the administrator can activate it on the Plugins
+ *     screen; with the official plugin already active, SUPCheckout's hourly sweep action and
+ *     its throttle marker are removed (SUPCheckout is paused and runs no sweep; a resume
+ *     re-ensures it at once). See report_official().
  *
  * abort(): verified → preflight_ok, under the same lease. Only entries of a cutover that
  * died after its steps 5-7 can exist (options, cron twins, third-party): the third-party
@@ -63,10 +65,11 @@ defined('ABSPATH') || exit;
  * only legacy names in preflight_ok, so they would go stale, and the user copier never
  * overwrites a differing new key (H12 provenance), so a stale user copy would block the next
  * run. Until the removal completes the state carries `removal_pending`, and
- * CopyRunner::begin() refuses to start a copy. If `run` deactivated the official plugin,
- * a consented abort reactivates it. Abort has no official-plugin guard: `run` without consent
- * legitimately leaves `verified` with it active, and abort only removes copies the official
- * plugin never reads and restores third-party values to their originals.
+ * CopyRunner::begin() refuses to start a copy. Abort reports an inactive official plugin
+ * like a rollback (step 11) and never activates it. Abort has no official-plugin guard: a
+ * switch legitimately stops in `verified` with it active (`official_active`), and abort only
+ * removes copies the official plugin never reads and restores third-party values to their
+ * originals.
  *
  * Claim pinning across rollback: a worker that claimed a cycle before step 1 keeps writing
  * its pinned (new) table. The drain (3) waits for every such recent holder before the table
@@ -93,9 +96,17 @@ final class Rollback {
     public const PROGRESS = TakeoverState::ROLLBACK_PROGRESS;
     /** State field: first journal seq of the current takeover cycle. */
     public const FLOOR = 'journal_floor';
-    /** State field: the official install the takeover deactivated (basename), until reactivated. */
+    /**
+     * State field the takeover wrote before WordPress.org B1, when it still deactivated the
+     * official plugin itself: the deactivated basename. Nothing writes it any more; an older
+     * record is still read as evidence of the official plugin (FinalizeRemoval).
+     */
     public const OFFICIAL_RECORD = 'official_deactivated';
-    /** State field: the purge after reactivating the official plugin has not finished yet. */
+    /**
+     * State field the takeover wrote before WordPress.org B1 when it reactivated the official
+     * plugin: that purge had not finished. Nothing sets it any more; an older pending flag
+     * is still honoured once (purge_after_reactivation()).
+     */
     public const REACTIVATION_PURGE_PENDING = 'reactivation_purge_pending';
     /**
      * A5-04: how to clear a `settings_diverged` conflict. The kept new settings block the next
@@ -105,8 +116,6 @@ final class Rollback {
 
     /** Attempts on an order whose lock a payment request holds. */
     private const LOCK_ATTEMPTS = 3;
-    /** Compare-and-swap attempts for the official deactivation record (A5-07). */
-    private const RECORD_ATTEMPTS = 5;
 
     /** @var RollbackStore */
     private $store;
@@ -143,39 +152,41 @@ final class Rollback {
     }
 
     /**
-     * @param bool $reactivate_official Reactivate the official plugin once rolled back (owner consent).
+     * An argument from an older caller (the retired reactivation consent) is ignored.
+     *
      * @return array{ok:bool, restored:int, conflicts:list<array{seq:int, target:string, path:string}>, error:string|null, steps:list<string>, warnings:list<string>, report:array<string, mixed>}
      */
-    public function run($reactivate_official) {
+    public function run() {
         $this->mode = self::MODE_ROLLBACK;
         TakeoverState::refresh();
         $state = TakeoverState::get();
         if ($state['status'] === TakeoverState::ROLLED_BACK
             || ($state['status'] === TakeoverState::PREFLIGHT_OK && self::mode_of($state) === self::MODE_ROLLBACK)
         ) {
-            return $this->resume((bool) $reactivate_official);
+            return $this->resume();
         }
         if ($state['status'] !== TakeoverState::CUT_OVER) {
             return $this->result('not_cut_over');
         }
-        return $this->quiesced(TakeoverState::CUT_OVER, (bool) $reactivate_official);
+        return $this->quiesced(TakeoverState::CUT_OVER);
     }
 
     /**
-     * @param bool $reactivate_official Reactivate the official plugin `run` deactivated (owner consent).
+     * An argument from an older caller (the retired reactivation consent) is ignored.
+     *
      * @return array{ok:bool, restored:int, conflicts:list<array{seq:int, target:string, path:string}>, error:string|null, steps:list<string>, warnings:list<string>, report:array<string, mixed>}
      */
-    public function abort($reactivate_official) {
+    public function abort() {
         $this->mode = self::MODE_ABORT;
         TakeoverState::refresh();
         $state = TakeoverState::get();
         if ($state['status'] === TakeoverState::PREFLIGHT_OK && self::mode_of($state) === self::MODE_ABORT) {
-            return $this->resume((bool) $reactivate_official);
+            return $this->resume();
         }
         if ($state['status'] !== TakeoverState::VERIFIED) {
             return $this->result('not_verified');
         }
-        return $this->quiesced(TakeoverState::VERIFIED, (bool) $reactivate_official);
+        return $this->quiesced(TakeoverState::VERIFIED);
     }
 
     /**
@@ -210,11 +221,10 @@ final class Rollback {
     /**
      * Steps 1-8 (the abort's subset), then the post-transition tail.
      *
-     * @param string $expected   Status required under the lease.
-     * @param bool   $reactivate Consent.
+     * @param string $expected Status required under the lease.
      * @return array{ok:bool, restored:int, conflicts:list<array{seq:int, target:string, path:string}>, error:string|null, steps:list<string>, warnings:list<string>, report:array<string, mixed>}
      */
-    private function quiesced($expected, $reactivate) {
+    private function quiesced($expected) {
         $this->lease = QuiesceLease::acquire($this->system);
         if ($this->lease === null) {
             return $this->result('busy');
@@ -245,7 +255,7 @@ final class Rollback {
         } finally {
             $this->lease->release();
         }
-        return $this->resume($reactivate);
+        return $this->resume();
     }
 
     /**
@@ -431,10 +441,9 @@ final class Rollback {
     /**
      * Steps 9-11 (also the whole run when resuming after the transition).
      *
-     * @param bool $reactivate Consent.
      * @return array{ok:bool, restored:int, conflicts:list<array{seq:int, target:string, path:string}>, error:string|null, steps:list<string>, warnings:list<string>, report:array<string, mixed>}
      */
-    private function resume($reactivate) {
+    private function resume() {
         try {
             TakeoverState::refresh();
             $state = TakeoverState::get();
@@ -460,9 +469,7 @@ final class Rollback {
                 }
                 $this->step('preflight_ok');
             }
-            if ($reactivate) {
-                $this->reactivate_official();
-            }
+            $this->report_official();
             $this->purge_after_reactivation();
         } catch (\Throwable $e) {
             $this->report['exception'] = get_class($e);
@@ -658,35 +665,25 @@ final class Rollback {
     }
 
     /**
-     * Step 11: only the install the takeover itself deactivated (recorded under
-     * OFFICIAL_RECORD by `run` / `rollback --deactivate-official` / Cutover) is reactivated,
-     * and only while it is still installed. No record, a missing install or a failed
-     * activation is the `official_not_reactivated` warning: the owner activates it.
+     * Step 11 (WordPress.org B1): SUPCheckout never activates the official plugin. An active
+     * one (the administrator activated it meanwhile) pauses SUPCheckout, so its own sweep is
+     * stopped; an installed but inactive one is reported as `official_inactive`, and the
+     * caller tells the administrator to activate it on the Plugins screen if UPayments should
+     * process payments again. Until then SUPCheckout keeps serving the store on the UPayments
+     * identities.
      *
      * @return void
      */
-    private function reactivate_official() {
+    private function report_official() {
         if ($this->system->official_plugin() !== null) {
-            $this->report['official'] = 'already_active';
+            $this->report['official'] = 'active';
             $this->stop_sweep();
             return;
         }
-        $recorded = self::recorded_official(TakeoverState::get());
-        if ($recorded === null || !in_array($recorded, $this->system->installed_official_plugins(), true)) {
-            $this->report['official'] = $recorded === null ? 'not_deactivated_by_takeover' : 'not_installed';
-            $this->warnings[] = 'official_not_reactivated';
-            return;
+        $installed = $this->system->installed_official_plugins();
+        if ($installed !== array()) {
+            $this->report['official_inactive'] = $installed;
         }
-        if ($this->system->activate_plugin($recorded)) {
-            // The purge below is recorded as pending in the same write, so a worker killed
-            // before it finishes still purges on the rerun (resume() calls it again).
-            TakeoverState::patch(array(self::OFFICIAL_RECORD => null, self::REACTIVATION_PURGE_PENDING => true));
-            $this->step('official_reactivated');
-            $this->stop_sweep();
-            return;
-        }
-        $this->report['official'] = 'activation_failed';
-        $this->warnings[] = 'official_not_reactivated';
     }
 
     /**
@@ -723,8 +720,9 @@ final class Rollback {
     }
 
     /**
-     * The reactivated official plugin may have re-served its own caches: purge once more
-     * after a reactivation whose purge is still pending, then clear the flag.
+     * A record from before WordPress.org B1, when a rollback still reactivated the official
+     * plugin: that plugin may have re-served its own caches, so a purge still pending from
+     * then runs once more, and the flag is cleared. Nothing sets the flag any more.
      *
      * @return void
      */
@@ -742,34 +740,6 @@ final class Rollback {
      */
     private static function reactivation_purge_pending(array $state) {
         return isset($state[self::REACTIVATION_PURGE_PENDING]) && $state[self::REACTIVATION_PURGE_PENDING] === true;
-    }
-
-    /**
-     * @param array<string, mixed> $state TakeoverState::get().
-     * @return string|null The official install the takeover deactivated, if recorded.
-     */
-    private static function recorded_official(array $state) {
-        return isset($state[self::OFFICIAL_RECORD]) && is_string($state[self::OFFICIAL_RECORD]) ? $state[self::OFFICIAL_RECORD] : null;
-    }
-
-    /**
-     * Record which official install the takeover deactivated, so a rollback or abort
-     * reactivates exactly that one. A concurrent state write (the cache-purge marker, a CLI
-     * command) makes a compare-and-swap lose: patch() re-reads the record on every attempt,
-     * at most RECORD_ATTEMPTS times (A5-07).
-     *
-     * @param string $basename Plugin basename.
-     * @return bool True once the record is stored; false when it could not be (the caller warns).
-     */
-    public static function record_official_deactivated($basename) {
-        $basename = (string) $basename;
-        for ($attempt = 0; $attempt < self::RECORD_ATTEMPTS; $attempt++) {
-            if (TakeoverState::patch(array(self::OFFICIAL_RECORD => $basename))) {
-                TakeoverState::refresh();
-                return self::recorded_official(TakeoverState::get()) === $basename;
-            }
-        }
-        return false;
     }
 
     /**

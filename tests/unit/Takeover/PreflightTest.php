@@ -138,6 +138,8 @@ final class PreflightTest extends TestCase {
         $fact = PreflightFixtures::find($report['facts'], 'official_plugin_active');
         self::assertNotNull($fact);
         self::assertSame(array(array('basename' => 'upayments/UPayments.php', 'version' => '3.1.1')), $fact['data']['plugins']);
+        // WordPress.org B1: the administrator deactivates it on the Plugins screen; the switch never does.
+        self::assertSame('The official UPayments plugin is active. SUPCheckout stays paused until UPayments is deactivated on the Plugins screen; the switch stops before its last step until then.', $fact['message']);
 
         $inactive = Preflight::run_with(PreflightFixtures::env(array('plugins_dir' => $dir, 'active_plugins' => array())));
         self::assertNull(PreflightFixtures::find($inactive['facts'], 'official_plugin_active'));
@@ -611,6 +613,7 @@ final class PreflightTest extends TestCase {
         self::assertSame(array('targets' => array(Keys::SETTINGS_OPTION), 'journal_unreadable' => false), $blocking['data']);
         self::assertStringContainsString(Keys::SETTINGS_OPTION, $blocking['message']);
         self::assertStringContainsString('delete', $blocking['message'], 'the hint names the way out');
+        self::assertStringNotContainsString('deactivating the official plugin', $blocking['message'], 'WordPress.org B1: the switch never deactivates it');
         self::assertStringNotContainsString('test-api-key-123', (string) json_encode($report), 'names only, never values');
         self::assertSame($options_before, $GLOBALS['supcheckout_test_options'], 'read-only: nothing written');
 

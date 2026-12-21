@@ -3,6 +3,8 @@
 namespace Simplixi\SUPCheckout\Tests\Gateway;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Gateway\OfficialPluginConflict;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -81,6 +83,54 @@ final class OfficialPluginConflictTest extends TestCase {
         $finalized = self::render();
         self::assertStringNotContainsString('roll back', $finalized, 'a finalized switch cannot be rolled back');
         self::assertStringContainsString('The switch is final', $finalized);
+    }
+
+    /**
+     * B1: SUPCheckout never deactivates UPayments itself. The notice sends the administrator
+     * to the Plugins screen, filtered to the active UPayments plugin, to do it there.
+     */
+    #[DataProvider('switched_states')]
+    public function test_the_notice_links_to_the_plugins_screen_filtered_to_upayments(string $status): void {
+        self::state($status);
+
+        $html = self::render();
+
+        self::assertStringContainsString('href="https://example.test/wp-admin/plugins.php?plugin_status=active&amp;s=UPayments"', $html);
+        self::assertStringContainsString('Go to the Plugins screen', $html);
+    }
+
+    public function test_a_pre_switch_notice_links_to_the_plugins_screen_too(): void {
+        self::state(TakeoverState::IDLE);
+
+        self::assertStringContainsString('href="https://example.test/wp-admin/plugins.php?plugin_status=active&amp;s=UPayments"', self::render());
+    }
+
+    /**
+     * Network activation is never refused any more (B1). A network-activated UPayments
+     * pauses SUPCheckout on every site, and only the network admin can deactivate it.
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_a_network_activated_official_plugin_points_to_the_network_plugins_screen(): void {
+        $plugins = sys_get_temp_dir() . '/supcheckout-conflict-network-' . getmypid();
+        @mkdir($plugins . '/upayments', 0777, true);
+        @mkdir($plugins . '/supcheckout', 0777, true);
+        file_put_contents($plugins . '/upayments/UPayments.php', "<?php\n");
+        define('WP_PLUGIN_DIR', $plugins);
+        \supcheckout_test_reset_wp_options();
+        \supcheckout_test_reset_migration_admin();
+        \supcheckout_test_reset_plugin_registry($plugins);
+        $GLOBALS['supcheckout_test_multisite'] = true;
+        $GLOBALS['supcheckout_test_site_options']['active_sitewide_plugins'] = array('upayments/UPayments.php' => 1);
+        self::state(TakeoverState::CUT_OVER);
+        TakeoverState::flush_cache();
+        self::assertTrue(OfficialPluginConflict::pause_if_active($plugins . '/supcheckout/supcheckout.php'));
+
+        $html = self::render();
+
+        self::assertStringContainsString('network-activated', $html);
+        self::assertStringContainsString('href="https://example.test/wp-admin/network/plugins.php?plugin_status=active&amp;s=UPayments"', $html);
+        self::assertStringContainsString('Payments started after the switch cannot complete', $html);
     }
 
     public function test_users_who_cannot_activate_plugins_see_nothing(): void {

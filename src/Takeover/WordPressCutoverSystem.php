@@ -11,7 +11,8 @@ defined('ABSPATH') || exit;
  *
  * The official plugin is found exactly as OfficialPluginConflict finds it (another
  * active plugin whose main file is UPayments.php), relative to SUPCheckout's own main
- * file, so it works from the paused boot too, where Plugin::boot() never ran.
+ * file, so it works from the paused boot too, where Plugin::boot() never ran. It is only
+ * read: SUPCheckout never activates or deactivates another plugin (WordPress.org B1).
  */
 final class WordPressCutoverSystem implements RollbackSystem {
     private const OFFICIAL_MAIN_FILE = 'UPayments.php';
@@ -55,23 +56,6 @@ final class WordPressCutoverSystem implements RollbackSystem {
         return OfficialPluginConflict::conflicting_plugin(dirname(__DIR__, 2) . '/supcheckout.php');
     }
 
-    public function deactivate_plugin($basename) {
-        if (!function_exists('deactivate_plugins')) {
-            require_once ABSPATH . 'wp-admin/includes/plugin.php';
-        }
-        // Every active official install, not only $basename: a second */UPayments.php copy
-        // would keep serving the shared identity. This site only: the takeover is per site,
-        // and a network activation (which Preflight blocks) must never be turned off for the
-        // whole network. Success requires that no official install remains active, so a
-        // network activation or a copy that stayed active is never reported as deactivated.
-        $plugins = OfficialPluginConflict::conflicting_plugins(dirname(__DIR__, 2) . '/supcheckout.php');
-        if (!in_array((string) $basename, $plugins, true)) {
-            array_unshift($plugins, (string) $basename);
-        }
-        deactivate_plugins($plugins, false, false);
-        return $this->official_plugin() === null;
-    }
-
     public function unschedule_event($timestamp, $hook, array $args) {
         wp_unschedule_event((int) $timestamp, (string) $hook, $args);
         return wp_next_scheduled((string) $hook, $args) !== (int) $timestamp;
@@ -93,44 +77,6 @@ final class WordPressCutoverSystem implements RollbackSystem {
         }
         sort($found);
         return $found;
-    }
-
-    /**
-     * Reactivate the official plugin WITHOUT loading it. activate_plugin() includes the main
-     * file in this process, where SUPCheckout's runtime may be booted; the official plugin
-     * declares globals SUPCheckout historically declared too (woocommerceUpaymentsInit(),
-     * WC_Upayments), and any such collision is a fatal "Cannot redeclare" after the rollback
-     * already moved the state. So the basename is validated (an installed official plugin,
-     * no official install active, a readable main file with a Plugin Name header) and added to
-     * this site's `active_plugins` directly, never network-wide. WordPress loads it on the
-     * next request, where SUPCheckout pauses itself (OfficialPluginConflict). Its activation
-     * hook does not run (it is the plugin's own code); a previously active install already
-     * has its data, and the owner can re-save its settings if it schedules work only there.
-     *
-     * @param string $basename Plugin basename.
-     * @return bool True when it is the active official plugin afterwards.
-     */
-    public function activate_plugin($basename) {
-        $basename = (string) $basename;
-        if (!in_array($basename, $this->installed_official_plugins(), true) || $this->official_plugin() !== null) {
-            return false;
-        }
-        $file = defined('WP_PLUGIN_DIR') ? constant('WP_PLUGIN_DIR') . '/' . $basename : '';
-        if ($file === '' || strpos($basename, '..') !== false || !is_file($file) || !is_readable($file)) {
-            return false;
-        }
-        $header = get_file_data($file, array('name' => 'Plugin Name'), 'plugin');
-        if (!isset($header['name']) || trim((string) $header['name']) === '') {
-            return false;
-        }
-        $active = get_option('active_plugins', array());
-        $active = is_array($active) ? array_values(array_filter($active, 'is_string')) : array();
-        if (!in_array($basename, $active, true)) {
-            $active[] = $basename;
-            sort($active);
-            update_option('active_plugins', $active);
-        }
-        return $this->official_plugin() === $basename;
     }
 
     public function now() {

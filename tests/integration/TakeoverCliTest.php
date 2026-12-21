@@ -9,15 +9,24 @@
  *
  *   SUPCHECKOUT_CERT_PHASE=paused  this file: the paused boot registered only the CLI;
  *                                  seeds two orders and the settings; runs `preflight`
- *                                  and `run --yes --deactivate-official` as real WP-CLI
- *                                  commands in fresh (paused) processes;
+ *                                  and `run --yes` as real WP-CLI commands in fresh
+ *                                  (paused) processes: the copy verifies and the run stops
+ *                                  before the cutover with the Plugins-screen instruction
+ *                                  (exit 2), the retired --deactivate-official flag is
+ *                                  ignored, the administrator deactivates the stand-in with
+ *                                  `wp plugin deactivate` and the rerun cuts over;
  *   SUPCHECKOUT_CERT_PHASE=verify  this file again, in a fresh process after the switch:
  *                                  state cut_over, new keys present, legacy keys intact,
  *                                  historical payment_method unchanged, the official
- *                                  plugin deactivated and SUPCheckout fully booted;
+ *                                  plugin inactive and SUPCheckout fully booted; an
+ *                                  administrator activation is never refused (WordPress.org
+ *                                  B1), pauses SUPCheckout and is undone by the
+ *                                  administrator again;
  *   SUPCHECKOUT_CERT_PHASE=rollback    (Task 10) seeds an order taken through SUPCheckout
- *                                  after the switch, then runs `rollback --yes
- *                                  --reactivate-official` as a real WP-CLI command;
+ *                                  after the switch, then runs `rollback --yes` as a real
+ *                                  WP-CLI command, which leaves the official plugin inactive
+ *                                  and says to activate it on the Plugins screen; the
+ *                                  administrator then activates it with `wp plugin activate`;
  *   SUPCHECKOUT_CERT_PHASE=rolled_back in a fresh process: preflight_ok, legacy keys and
  *                                  settings intact, copies and cron twins removed, the
  *                                  post-cutover order back on upayments and still paid,
@@ -253,24 +262,36 @@ if ($phase === 'paused') {
 
     delete_option('supcheckout_cert_official_stub_fired');
     // No terminal and no --yes: aborted, exit 1, nothing changed.
-    $unattended = supcheckout_takeover_cert_wp('supcheckout takeover run --deactivate-official');
+    $unattended = supcheckout_takeover_cert_wp('supcheckout takeover run');
     supcheckout_cert_assert($unattended->return_code === CliCommands::ERROR && strpos($unattended->stdout, 'aborted; nothing changed') !== false, 'run without --yes and without a terminal exits 1: ' . $unattended->stdout . $unattended->stderr);
     supcheckout_cert_assert(is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the aborted run deactivated nothing');
-    // Without consent the copy runs (read-only towards legacy) but the store is never cut
-    // over while the official plugin is active.
+    // WordPress.org B1: the copy runs (read-only towards legacy) but the store is never cut
+    // over while the official plugin is active, and SUPCheckout never deactivates it. The
+    // run stops at verified (exit 2) and says how to continue.
     $refused = supcheckout_takeover_cert_wp('supcheckout takeover run --yes');
-    supcheckout_cert_assert($refused->return_code === CliCommands::BLOCKED, 'run without --deactivate-official exits 2 while the official plugin is active: ' . $refused->stdout . $refused->stderr);
+    supcheckout_cert_assert($refused->return_code === CliCommands::BLOCKED, 'run exits 2 while the official plugin is active: ' . $refused->stdout . $refused->stderr);
     supcheckout_cert_assert(strpos($refused->stdout, 'takeover copy: verified') !== false, 'the copy itself still ran and verified');
+    supcheckout_cert_assert(strpos($refused->stdout . $refused->stderr, 'Deactivate UPayments on the Plugins screen (or run `wp plugin deactivate ' . SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL . '`), then rerun') !== false, 'the refusal says to deactivate it on the Plugins screen and rerun: ' . $refused->stdout . $refused->stderr);
+    supcheckout_cert_assert(is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the refused run left the official plugin active');
+    // The retired consent flag is accepted from an older script and ignored.
+    $retired = supcheckout_takeover_cert_wp('supcheckout takeover run --yes --deactivate-official');
+    supcheckout_cert_assert($retired->return_code === CliCommands::BLOCKED, 'the retired --deactivate-official flag is ignored: still exit 2: ' . $retired->stdout . $retired->stderr);
+    wp_cache_delete('alloptions', 'options');
+    wp_cache_delete('active_plugins', 'options');
+    supcheckout_cert_assert(is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the retired flag deactivated nothing');
     $status = supcheckout_takeover_cert_wp('supcheckout takeover status --format=json');
     $status_json = json_decode(trim($status->stdout), true);
     supcheckout_cert_assert(is_array($status_json) && $status_json['status'] === 'verified', 'the store stays verified, not cut over');
 
-    $run = supcheckout_takeover_cert_wp('supcheckout takeover run --yes --deactivate-official');
+    // The administrator deactivates the official plugin, then reruns: the run continues
+    // from verified and cuts over.
+    $deactivate = supcheckout_takeover_cert_admin_official('deactivate');
+    supcheckout_cert_assert($deactivate->return_code === 0 && !is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the administrator deactivates the stand-in: ' . $deactivate->stdout . $deactivate->stderr);
+    $run = supcheckout_takeover_cert_wp('supcheckout takeover run --yes');
     supcheckout_cert_note('run output: ' . $run->stdout);
-    supcheckout_cert_assert($run->return_code === CliCommands::OK, 'rerun with --deactivate-official exits 0: ' . $run->stdout . $run->stderr);
-    $deactivated_at = strpos($run->stdout, 'official plugin deactivated');
-    $quiesced_at = strpos($run->stdout, 'takeover cutover: quiesced');
-    supcheckout_cert_assert($deactivated_at !== false && $quiesced_at !== false && $deactivated_at < $quiesced_at, 'the official plugin is deactivated before the cutover takes the lease and runs its final verify');
+    supcheckout_cert_assert($run->return_code === CliCommands::OK, 'the rerun exits 0: ' . $run->stdout . $run->stderr);
+    supcheckout_cert_assert(strpos($run->stdout, 'official plugin deactivated') === false, 'the run reports no deactivation of its own');
+    supcheckout_cert_assert(strpos($run->stdout, 'takeover cutover: quiesced') !== false, 'the cutover takes the lease and runs its final verify');
     supcheckout_cert_assert(strpos($run->stdout, 'takeover cutover: cut_over') !== false, 'the store is cut over');
     return;
 }
@@ -298,27 +319,34 @@ if ($phase === 'verify') {
     $again = supcheckout_takeover_cert_wp('supcheckout takeover run --yes');
     supcheckout_cert_assert($again->return_code === 0, 'run is rerunnable after cutover (nothing to do)');
 
-    // A5-01 review round 2: on the cut-over store, with SUPCheckout booted in this process,
-    // WordPress's own activate_plugin() includes the stand-in and would run its activation
-    // hook before writing active_plugins. ReactivationGuard removes the hook first and the
-    // option filter refuses the entry: the hook's option is never written and the stand-in
-    // stays inactive.
+    // WordPress.org B1 (retargets A5-01 review round 2): on the cut-over store, with
+    // SUPCheckout booted in the activating process, an administrator activation is never
+    // refused and its activation hook runs. SUPCheckout pauses itself from the next process
+    // and the takeover stops with official_still_active (exit 7) and the Plugins-screen
+    // instruction until the administrator deactivates it again.
     delete_option('supcheckout_cert_official_activation_ran');
-    $activation = activate_plugin(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL);
-    wp_cache_delete('alloptions', 'options');
-    wp_cache_delete('active_plugins', 'options');
-    supcheckout_cert_note('activate_plugin() on the cut-over store returned: ' . (is_wp_error($activation) ? $activation->get_error_code() : wp_json_encode($activation)));
-    supcheckout_cert_assert(get_option('supcheckout_cert_official_activation_ran', 'absent') === 'absent', 'activate_plugin() on the cut-over store never runs the official activation hook');
-    supcheckout_cert_assert(!in_array(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL, (array) get_option('active_plugins', array()), true) && !is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'activate_plugin() on the cut-over store leaves the official stand-in inactive');
-    supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::CUT_OVER, 'the refused activation leaves the store cut_over');
-    delete_transient(\Simplixi\SUPCheckout\Takeover\ReactivationGuard::NOTICE_TRANSIENT);
+    $activation = supcheckout_takeover_cert_admin_official('activate');
+    supcheckout_cert_note('wp plugin activate on the cut-over store: ' . $activation->stdout . $activation->stderr);
+    supcheckout_cert_assert($activation->return_code === 0 && is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'an administrator activation on the cut-over store is never refused');
+    supcheckout_cert_assert(get_option('supcheckout_cert_official_activation_ran', 'absent') !== 'absent', 'the official activation hook runs untouched');
+    supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::CUT_OVER, 'the activation leaves the store cut_over');
+    $paused = supcheckout_takeover_cert_wp('eval "echo defined(\'SUPCHECKOUT_VERSION\') ? \'booted\' : \'paused\';"');
+    supcheckout_cert_assert($paused->return_code === 0 && trim($paused->stdout) === 'paused', 'the next fresh process pauses SUPCheckout: ' . $paused->stdout . $paused->stderr);
+    $still = supcheckout_takeover_cert_wp('supcheckout takeover run --yes');
+    supcheckout_cert_assert($still->return_code === CliCommands::OFFICIAL_STILL_ACTIVE && strpos($still->stdout . $still->stderr, 'Deactivate UPayments on the Plugins screen') !== false, 'run on the cut-over store stops with official_still_active (exit 7) and the instruction: ' . $still->stdout . $still->stderr);
+    $deactivate = supcheckout_takeover_cert_admin_official('deactivate');
+    supcheckout_cert_assert($deactivate->return_code === 0 && !is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the administrator deactivates it again: ' . $deactivate->stdout . $deactivate->stderr);
+    $booted = supcheckout_takeover_cert_wp('eval "echo defined(\'SUPCHECKOUT_VERSION\') ? \'booted\' : \'paused\';"');
+    supcheckout_cert_assert($booted->return_code === 0 && trim($booted->stdout) === 'booted', 'SUPCheckout boots fully again: ' . $booted->stdout . $booted->stderr);
+    delete_option('supcheckout_cert_official_activation_ran');
     return;
 }
 
 if ($phase === 'rollback') {
     // Sub-project 0b Task 10: the switched store took an order through SUPCheckout (new
-    // names only, payment_method supcheckout); `rollback --yes --reactivate-official` then
-    // runs as a real WP-CLI command in a fresh, fully booted process.
+    // names only, payment_method supcheckout); `rollback --yes` then runs as a real WP-CLI
+    // command in a fresh, fully booted process. WordPress.org B1: it never activates the
+    // official plugin (the global-symbols stand-in is installed, so an include would fatal).
     supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::CUT_OVER, 'the store is cut over before the rollback');
     $order = wc_create_order();
     $order->set_payment_method('supcheckout');
@@ -328,21 +356,29 @@ if ($phase === 'rollback') {
     $order->save();
     update_option(SUPCHECKOUT_TAKEOVER_CERT_POST_CUTOVER, $order->get_id(), false);
 
-    $unattended = supcheckout_takeover_cert_wp('supcheckout takeover rollback --reactivate-official');
+    $unattended = supcheckout_takeover_cert_wp('supcheckout takeover rollback');
     supcheckout_cert_assert($unattended->return_code === CliCommands::ERROR, 'rollback without --yes and without a terminal exits 1: ' . $unattended->stdout . $unattended->stderr);
     $abort = supcheckout_takeover_cert_wp('supcheckout takeover abort --yes');
     supcheckout_cert_assert($abort->return_code === CliCommands::STATE, 'abort refuses a cut-over store (exit 6): ' . $abort->stdout . $abort->stderr);
 
+    // The retired --reactivate-official flag is accepted from an older script and ignored.
     $rollback = supcheckout_takeover_cert_wp('supcheckout takeover rollback --yes --reactivate-official');
     supcheckout_cert_note('rollback output: ' . $rollback->stdout);
-    supcheckout_cert_assert($rollback->return_code === CliCommands::OK, 'rollback --yes --reactivate-official exits 0: ' . $rollback->stdout . $rollback->stderr);
-    foreach (array('rolled_back', 'copies_removed', 'preflight_ok', 'official_reactivated') as $step) {
+    supcheckout_cert_assert($rollback->return_code === CliCommands::OK, 'rollback --yes exits 0: ' . $rollback->stdout . $rollback->stderr);
+    foreach (array('rolled_back', 'copies_removed', 'preflight_ok') as $step) {
         supcheckout_cert_assert(strpos($rollback->stdout, $step) !== false, 'the rollback reached ' . $step);
     }
+    supcheckout_cert_assert(strpos($rollback->stdout, 'official_reactivated') === false, 'the rollback reactivates nothing');
+    supcheckout_cert_assert(strpos($rollback->stdout, 'To let UPayments process payments again, activate it on the Plugins screen.') !== false, 'the rollback says to activate the official plugin on the Plugins screen: ' . $rollback->stdout);
     supcheckout_cert_assert(strpos($rollback->stdout, 'rolled_back') < strpos($rollback->stdout, 'copies_removed'), 'the transition happens before the copies are removed');
-    supcheckout_cert_assert(strpos($rollback->stdout . $rollback->stderr, 'Cannot redeclare') === false, 'the reactivation never loaded the official main file into the booted process');
-    // The next fresh process loads the official stand-in (which declares the official
-    // globals) and SUPCheckout pauses itself first.
+    supcheckout_cert_assert(strpos($rollback->stdout . $rollback->stderr, 'Cannot redeclare') === false, 'the rollback never loaded the official main file into the booted process');
+    wp_cache_delete('alloptions', 'options');
+    wp_cache_delete('active_plugins', 'options');
+    supcheckout_cert_assert(!is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the official plugin stays inactive after the rollback');
+    // The administrator activates it. The next fresh process loads the official stand-in
+    // (which declares the official globals) and SUPCheckout pauses itself first.
+    $activate = supcheckout_takeover_cert_admin_official('activate');
+    supcheckout_cert_assert($activate->return_code === 0 && is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the administrator activates the official plugin: ' . $activate->stdout . $activate->stderr);
     $next = supcheckout_takeover_cert_wp('eval "echo defined(\'SUPCHECKOUT_VERSION\') ? \'booted\' : \'paused\'; echo function_exists(\'woocommerceUpaymentsInit\') ? \' official\' : \' none\';"');
     supcheckout_cert_assert($next->return_code === 0 && trim($next->stdout) === 'paused official', 'the next fresh wp process runs the official plugin with SUPCheckout paused: ' . $next->stdout . $next->stderr);
     return;
@@ -362,15 +398,19 @@ if ($phase === 'second_cycle') {
 
     $order = supcheckout_takeover_cert_wp('eval "update_option(\'woocommerce_gateway_order\', array(\'bacs\' => 0, \'upayments\' => 1));"');
     supcheckout_cert_assert($order->return_code === 0, 'gateway order seeded');
-    $run = supcheckout_takeover_cert_wp('supcheckout takeover run --yes --deactivate-official');
+    $deactivate = supcheckout_takeover_cert_admin_official('deactivate');
+    supcheckout_cert_assert($deactivate->return_code === 0, 'the administrator deactivates the official plugin: ' . $deactivate->stdout . $deactivate->stderr);
+    $run = supcheckout_takeover_cert_wp('supcheckout takeover run --yes');
     supcheckout_cert_assert($run->return_code === CliCommands::OK, 'run after the abort cuts over again: ' . $run->stdout . $run->stderr);
     $edit = supcheckout_takeover_cert_wp('eval "update_option(\'woocommerce_gateway_order\', array(\'supcheckout\' => 0, \'bacs\' => 1, \'upayments\' => 2));"');
     supcheckout_cert_assert($edit->return_code === 0, 'the merchant reorders the gateways after the cutover');
-    $rollback = supcheckout_takeover_cert_wp('supcheckout takeover rollback --yes --reactivate-official');
+    $rollback = supcheckout_takeover_cert_wp('supcheckout takeover rollback --yes');
     supcheckout_cert_note('conflict rollback output: ' . $rollback->stdout);
     supcheckout_cert_assert($rollback->return_code === CliCommands::CONFLICTS, 'a later edit makes the rollback exit 8: ' . $rollback->stdout . $rollback->stderr);
     supcheckout_cert_assert(preg_match('/conflict: seq [0-9]+ option woocommerce_gateway_order/', $rollback->stdout) === 1, 'the conflict is printed');
-    supcheckout_cert_assert(strpos($rollback->stdout, 'official_reactivated') !== false, 'the recorded official install is reactivated');
+    supcheckout_cert_assert(strpos($rollback->stdout, 'official_reactivated') === false && strpos($rollback->stdout, 'activate it on the Plugins screen') !== false, 'the official install is left inactive with the Plugins-screen hint');
+    $activate = supcheckout_takeover_cert_admin_official('activate');
+    supcheckout_cert_assert($activate->return_code === 0, 'the administrator activates the official plugin again: ' . $activate->stdout . $activate->stderr);
     $kept = supcheckout_takeover_cert_wp('option get woocommerce_gateway_order --format=json');
     supcheckout_cert_assert(json_decode(trim($kept->stdout), true) === array('supcheckout' => 0, 'bacs' => 1, 'upayments' => 2), 'the newer gateway order is kept: ' . $kept->stdout);
     $status = json_decode(trim(supcheckout_takeover_cert_wp('supcheckout takeover status --format=json')->stdout), true);
@@ -434,7 +474,9 @@ if ($phase === 'finalize') {
     supcheckout_cert_assert(is_plugin_active(SUPCHECKOUT_TAKEOVER_CERT_OFFICIAL), 'the official plugin stand-in is active after the second cycle');
     $help = supcheckout_takeover_cert_wp('help supcheckout takeover finalize');
     supcheckout_cert_assert($help->return_code === 0 && strpos($help->stdout, '--force-after-review') !== false && strpos($help->stdout, '--dry-run') !== false, '`finalize` is registered with --force-after-review and --dry-run: ' . $help->stderr);
-    $run = supcheckout_takeover_cert_wp('supcheckout takeover run --yes --deactivate-official');
+    $deactivate = supcheckout_takeover_cert_admin_official('deactivate');
+    supcheckout_cert_assert($deactivate->return_code === 0, 'the administrator deactivates the official plugin: ' . $deactivate->stdout . $deactivate->stderr);
+    $run = supcheckout_takeover_cert_wp('supcheckout takeover run --yes');
     supcheckout_cert_assert($run->return_code === CliCommands::OK, 'the store is cut over again: ' . $run->stdout . $run->stderr);
 
     $status = json_decode(trim(supcheckout_takeover_cert_wp('supcheckout takeover status --format=json')->stdout), true);

@@ -54,6 +54,23 @@ final class ResponsesTest extends RestTestCase {
         self::assertTrue($conflicts->get_data()['ok']);
     }
 
+    /** WordPress.org B1: the refusal points the administrator to the Plugins screen. */
+    public function test_an_official_active_refusal_carries_the_plugins_screen_link_and_hint(): void {
+        $data = array('official_plugin' => 'upayments/UPayments.php', 'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', 'hint' => 'Deactivate UPayments on the Plugins screen, then select Continue.');
+
+        $error = Responses::from_outcome(Outcome::fail(Outcome::BLOCKED, 'official_active', 'the official UPayments plugin is active', $data));
+
+        self::assertSame(array('status' => 409, 'exit_code' => 2, 'reason' => 'official_active', 'hint' => $data['hint'], 'plugins_url' => $data['plugins_url'], 'official_plugin' => $data['official_plugin']), $error->get_error_data());
+    }
+
+    public function test_a_completed_rollback_reports_an_inactive_official_plugin_with_the_plugins_screen_link(): void {
+        $data = array('status' => 'preflight_ok', 'official_inactive' => array('upayments/UPayments.php'), 'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments', 'hint' => 'To let UPayments process payments again, activate it on the Plugins screen.');
+
+        $response = Responses::from_outcome(Outcome::ok('rolled back', $data + array('result' => array('raw' => true))));
+
+        self::assertSame(array('status' => 'preflight_ok', 'official_inactive' => array('upayments/UPayments.php'), 'plugins_url' => $data['plugins_url'], 'hint' => $data['hint'], 'message' => 'rolled back'), $response->get_data()['data']);
+    }
+
     public function test_error_data_carries_days_left_and_a_hint_when_present(): void {
         $error = Responses::from_outcome(Outcome::fail(Outcome::STATE, 'too_early', 'finalize is allowed in 30 day(s)', array('days_left' => 30, 'due_at' => 1, 'status' => 'cut_over')), array('hint' => 'review the dry run'));
 

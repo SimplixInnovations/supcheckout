@@ -17,14 +17,6 @@
     },
     {
         "kind": "action",
-        "hook": "activate_plugin",
-        "priority": 0,
-        "accepted_args": 2,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
         "hook": "activated_plugin",
         "priority": 10,
         "accepted_args": 2,
@@ -116,14 +108,6 @@
         "hook": "admin_notices",
         "priority": 10,
         "accepted_args": 1,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
-        "hook": "admin_notices",
-        "priority": 10,
-        "accepted_args": 1,
         "registered_in": "plugins_loaded",
         "contexts": "no_woocommerce"
     },
@@ -146,14 +130,6 @@
     {
         "kind": "action",
         "hook": "init",
-        "priority": 10,
-        "accepted_args": 1,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
-        "hook": "network_admin_notices",
         "priority": 10,
         "accepted_args": 1,
         "registered_in": "load",
@@ -524,22 +500,6 @@
         "hook": "lang_dir_for_domain",
         "priority": 10,
         "accepted_args": 3,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "filter",
-        "hook": "pre_update_option_active_plugins",
-        "priority": 10,
-        "accepted_args": 2,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "filter",
-        "hook": "pre_update_site_option_active_sitewide_plugins",
-        "priority": 10,
-        "accepted_args": 2,
         "registered_in": "load",
         "contexts": "admin cli frontend no_woocommerce"
     },
@@ -918,14 +878,6 @@
     {
         "kind": "hook_reference",
         "type": "action",
-        "hook": "activate_plugin",
-        "priority": 0,
-        "accepted_args": 2,
-        "contexts": "static"
-    },
-    {
-        "kind": "hook_reference",
-        "type": "action",
         "hook": "activated_plugin",
         "priority": 10,
         "accepted_args": 2,
@@ -975,14 +927,6 @@
         "kind": "hook_reference",
         "type": "action",
         "hook": "admin_menu",
-        "priority": 10,
-        "accepted_args": 1,
-        "contexts": "static"
-    },
-    {
-        "kind": "hook_reference",
-        "type": "action",
-        "hook": "admin_notices",
         "priority": 10,
         "accepted_args": 1,
         "contexts": "static"
@@ -1361,22 +1305,6 @@
         "hook": "lang_dir_for_domain",
         "priority": 10,
         "accepted_args": 3,
-        "contexts": "static"
-    },
-    {
-        "kind": "hook_reference",
-        "type": "filter",
-        "hook": "pre_update_option_active_plugins",
-        "priority": 10,
-        "accepted_args": 2,
-        "contexts": "static"
-    },
-    {
-        "kind": "hook_reference",
-        "type": "filter",
-        "hook": "pre_update_site_option_active_sitewide_plugins",
-        "priority": 10,
-        "accepted_args": 2,
         "contexts": "static"
     },
     {

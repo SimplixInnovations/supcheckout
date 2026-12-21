@@ -231,7 +231,7 @@ final class DriverStepTest extends TestCase {
 
     public function test_switch_preflight_blocking_finishes_blocked_with_the_report(): void {
         $this->preflight = array(self::blocking('callback_unreachable'));
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true));
+        $this->start(Operation::KIND_SWITCH, array());
 
         $result = $this->tick();
 
@@ -242,13 +242,13 @@ final class DriverStepTest extends TestCase {
 
     public function test_a5_04_a_foreign_settings_target_blocks_the_switch_with_the_settings_hint(): void {
         $this->preflight = array(self::blocking('settings_target_foreign', array('targets' => array(Keys::SETTINGS_OPTION), 'journal_unreadable' => false)));
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true));
+        $this->start(Operation::KIND_SWITCH, array());
         $this->system->official = self::OFFICIAL;
 
         $result = $this->tick();
 
         self::assertSame(array('blocked', 'preflight_blocking', DriverHints::SETTINGS_KEPT), array($result['outcome'], $result['error'], $result['hint']));
-        self::assertSame(array(), $this->system->deactivated, 'blocked before the copy and before the official plugin is touched');
+        self::assertSame(self::OFFICIAL, $this->system->official, 'blocked before the copy; the official plugin is never touched');
         self::assertSame(TakeoverState::IDLE, self::takeover_status(), 'nothing changed');
     }
 
@@ -263,7 +263,7 @@ final class DriverStepTest extends TestCase {
             \supcheckout_test_reset_wp_options();
             TakeoverState::flush_cache();
             $this->preflight = array(self::blocking('settings_target_foreign', $data));
-            $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true));
+            $this->start(Operation::KIND_SWITCH, array());
 
             $result = $this->tick();
 
@@ -305,13 +305,13 @@ final class DriverStepTest extends TestCase {
 
     public function test_network_active_official_blocks_the_switch(): void {
         $this->preflight = array(self::blocking('official_network_active'));
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true));
+        $this->start(Operation::KIND_SWITCH, array());
 
         $result = $this->tick();
 
         self::assertSame(array('blocked', 'preflight_blocking'), array($result['outcome'], $result['error']));
         self::assertSame('official_network_active', $result['report']['blocking'][0]['code']);
-        self::assertSame(array(), $this->system->deactivated, 'nothing deactivated');
+        self::assertSame(self::OFFICIAL, $this->system->official, 'nothing deactivated');
     }
 
     public function test_a_refused_plan_fails_with_its_reason(): void {
@@ -322,11 +322,14 @@ final class DriverStepTest extends TestCase {
         self::assertSame(array('failed', 'state'), array($this->tick()['outcome'], $this->last['error']));
     }
 
-    public function test_a_cut_over_store_with_the_official_plugin_active_again_and_no_consent_is_blocked(): void {
+    public function test_a_cut_over_store_with_the_official_plugin_active_again_is_blocked_with_the_plugins_screen(): void {
         CutoverTest::state('cut_over');
         $this->start(Operation::KIND_SWITCH);
 
         self::assertSame(array('blocked', 'official_still_active'), array($this->tick()['outcome'], $this->last['error']));
+        self::assertSame(DriverHints::OFFICIAL, $this->last['hint']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', $this->last['report']['plugins_url']);
+        self::assertSame(self::OFFICIAL, $this->system->official, 'never deactivated');
     }
 
     // --- switch / copy. ---
@@ -454,7 +457,7 @@ final class DriverStepTest extends TestCase {
     }
 
     public function test_a_finished_copy_moves_to_retire_and_the_official_plugin_goes_first(): void {
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true));
+        $this->start(Operation::KIND_SWITCH, array());
 
         $this->ticks(2);
 
@@ -500,48 +503,35 @@ final class DriverStepTest extends TestCase {
 
     // --- switch / retire. ---
 
-    public function test_switch_deactivates_the_official_plugin_then_yields_before_cutover(): void {
-        $this->seed_verified();
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true), array('phase' => 'retire'));
-
-        $result = $this->tick();
-
-        self::assertSame(array(self::OFFICIAL), $this->system->deactivated);
-        self::assertSame(array('running', 'cutover', 0), array($result['outcome'], $result['phase'], $result['next_delay']));
-        self::assertSame(TakeoverState::VERIFIED, self::takeover_status(), 'Cutover did not run in this tick');
-        self::assertNotContains('quiesced', $this->system->log);
-        self::assertSame(array(), $result['attempts'], 'no cutover attempt was used');
-    }
-
-    public function test_a5_07_an_unrecorded_deactivation_is_a_step_of_the_switch(): void {
-        $this->seed_verified();
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true), array('phase' => 'retire'));
-        self::lose_state_swaps(PHP_INT_MAX);
-
-        $result = $this->tick();
-
-        self::assertSame(array('running', 'cutover', 0), array($result['outcome'], $result['phase'], $result['next_delay']));
-        self::assertSame(array('official_deactivated', 'official_deactivation_unrecorded'), $result['steps']);
-    }
-
-    public function test_switch_without_consent_is_blocked_official_active_and_stays_verified(): void {
+    /**
+     * WordPress.org B1: with the official plugin active the switch stops before Cutover,
+     * never deactivates it, and points the administrator to the Plugins screen; once they
+     * deactivated it there, starting the switch again continues from `verified`.
+     */
+    public function test_switch_with_the_official_plugin_active_is_blocked_official_active_and_stays_verified(): void {
         $this->seed_verified();
         $this->start(Operation::KIND_SWITCH, array(), array('phase' => 'retire'));
 
         $result = $this->tick();
 
         self::assertSame(array('blocked', 'official_active', null), array($result['outcome'], $result['error'], $result['next_delay']));
+        self::assertSame(DriverHints::OFFICIAL, $result['hint']);
+        self::assertSame('Deactivate UPayments on the Plugins screen, then select Continue.', $result['hint']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', $result['report']['plugins_url']);
+        self::assertSame(self::OFFICIAL, $result['report']['official_plugin']);
         self::assertSame(TakeoverState::VERIFIED, self::takeover_status());
-        self::assertSame(array(), $this->system->deactivated);
+        self::assertSame(self::OFFICIAL, $this->system->official, 'never deactivated');
+        self::assertNotContains('quiesced', $this->system->log, 'Cutover was not entered');
     }
 
-    public function test_a_failed_deactivation_fails_deactivation_failed(): void {
+    public function test_continuing_after_the_administrator_deactivated_it_resumes_from_verified_and_cuts_over(): void {
         $this->seed_verified();
-        $this->system->deactivate_fails = true;
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true), array('phase' => 'retire'));
+        $this->start(Operation::KIND_SWITCH);
+        $this->system->official = null;
 
-        self::assertSame(array('failed', 'deactivation_failed'), array($this->tick()['outcome'], $this->last['error']));
-        self::assertSame(TakeoverState::VERIFIED, self::takeover_status());
+        $this->ticks(3);
+
+        self::assertSame(TakeoverState::CUT_OVER, self::takeover_status(), (string) json_encode($this->last));
     }
 
     public function test_an_already_inactive_official_plugin_continues_to_cutover_in_the_same_tick(): void {
@@ -577,7 +567,7 @@ final class DriverStepTest extends TestCase {
     public function test_a_cutover_reentered_after_a_killed_tick_fails_driver_exhausted_after_3(): void {
         $this->seed_verified();
         $this->system->official = null;
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true), array('phase' => 'cutover', 'attempts' => array('cutover' => 3)));
+        $this->start(Operation::KIND_SWITCH, array(), array('phase' => 'cutover', 'attempts' => array('cutover' => 3)));
 
         $result = $this->tick();
 
@@ -602,7 +592,7 @@ final class DriverStepTest extends TestCase {
 
     public function test_a_cutover_refused_for_an_active_official_plugin_goes_back_to_retire(): void {
         $this->seed_verified();
-        $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true), array('phase' => 'cutover'));
+        $this->start(Operation::KIND_SWITCH, array(), array('phase' => 'cutover'));
 
         $result = $this->tick();
 
@@ -625,17 +615,6 @@ final class DriverStepTest extends TestCase {
         self::assertSame(array(), $result['report']['warnings']);
     }
 
-    /** Review round 1, M-1: a lost deactivation record is a warning of the finished switch. */
-    public function test_a5_07_an_unrecorded_deactivation_is_a_warning_of_the_finished_switch(): void {
-        CutoverTest::state('cut_over');
-        $this->start(Operation::KIND_SWITCH, array(), array('phase' => 'self_test', 'steps' => array('official_deactivated', 'official_deactivation_unrecorded')));
-
-        $result = $this->tick();
-
-        self::assertSame(array('done', null), array($result['outcome'], $result['error']));
-        self::assertSame(array('official_deactivation_unrecorded'), $result['report']['warnings']);
-    }
-
     public function test_a_switch_still_in_preflight_when_the_cli_cut_over_runs_and_stores_the_self_test(): void {
         // PR #194 review: a concurrent `wp supcheckout takeover run` completed the cutover
         // while the REST switch was still in its preflight phase.
@@ -655,20 +634,15 @@ final class DriverStepTest extends TestCase {
         self::assertContains('self_test_ran', $this->op['steps']);
     }
 
-    public function test_a_switch_in_preflight_retries_the_deactivation_tail_then_runs_the_self_test(): void {
+    public function test_a_switch_in_preflight_on_a_cut_over_store_with_the_official_plugin_active_never_deactivates_it(): void {
         $this->seed_cut_over();
         $this->system->official = self::OFFICIAL;
         $this->start(Operation::KIND_SWITCH, array('deactivate_official' => true));
 
         $first = $this->tick();
 
-        self::assertSame(array('running', 'self_test'), array($first['outcome'], $first['phase']), (string) json_encode($first));
-        self::assertNull($this->system->official, 'the tail deactivated the official plugin');
-
-        $result = $this->tick();
-
-        self::assertSame('done', $result['outcome']);
-        self::assertIsArray(get_option(DriverStep::last_report_option(Operation::KIND_SELF_TEST), false));
+        self::assertSame(array('blocked', 'official_still_active'), array($first['outcome'], $first['error']), (string) json_encode($first));
+        self::assertSame(self::OFFICIAL, $this->system->official, 'WordPress.org B1: never deactivated');
     }
 
     public function test_a_switch_on_a_finalized_store_goes_to_the_self_test_from_any_phase(): void {
@@ -817,26 +791,29 @@ final class DriverStepTest extends TestCase {
         self::assertStringNotContainsString('test-api-key-123', (string) json_encode($result));
     }
 
-    public function test_rollback_with_the_official_plugin_active_deactivates_it_in_its_own_tick(): void {
+    public function test_rollback_with_the_official_plugin_inactive_moves_to_the_rewind_in_the_next_tick(): void {
+        $this->system->now = 5000;
+        $this->seed_cut_over();
+        $this->system->official = null;
+        $this->start(Operation::KIND_ROLLBACK);
+
+        $result = $this->tick();
+
+        self::assertSame(array('rewind', 0), array($result['phase'], $result['next_delay']));
+        self::assertSame(TakeoverState::CUT_OVER, self::takeover_status(), 'the rollback runs in the next (fresh) process');
+    }
+
+    public function test_rollback_with_the_official_plugin_active_is_blocked_and_never_deactivates_it(): void {
         $this->system->now = 5000;
         $this->seed_cut_over();
         $this->system->official = self::OFFICIAL;
         $this->start(Operation::KIND_ROLLBACK, array('deactivate_official' => true));
 
-        $result = $this->tick();
-
-        self::assertSame(array(self::OFFICIAL), $this->system->deactivated);
-        self::assertSame(array('rewind', 0), array($result['phase'], $result['next_delay']));
-        self::assertSame(TakeoverState::CUT_OVER, self::takeover_status(), 'the rollback runs in the next (fresh) process');
-    }
-
-    public function test_rollback_without_consent_and_the_official_plugin_active_is_blocked(): void {
-        $this->system->now = 5000;
-        $this->seed_cut_over();
-        $this->system->official = self::OFFICIAL;
-        $this->start(Operation::KIND_ROLLBACK);
-
         self::assertSame(array('blocked', 'official_active'), array($this->tick()['outcome'], $this->last['error']));
+        self::assertSame(DriverHints::OFFICIAL, $this->last['hint']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments', $this->last['report']['plugins_url']);
+        self::assertSame(self::OFFICIAL, $this->system->official);
+        self::assertSame(TakeoverState::CUT_OVER, self::takeover_status());
     }
 
     public function test_a_rollback_of_a_store_that_is_not_cut_over_fails_with_the_state_reason(): void {
@@ -859,18 +836,23 @@ final class DriverStepTest extends TestCase {
         self::assertSame(TakeoverState::PREFLIGHT_OK, self::takeover_status());
     }
 
-    /** Review round 1, M-1: the rewind's finished report carries the lost-record warning too. */
-    public function test_a5_07_an_unrecorded_deactivation_is_a_warning_of_the_finished_abort(): void {
+    /** WordPress.org B1: a finished abort points to the Plugins screen and never activates UPayments. */
+    public function test_a_finished_abort_reports_the_inactive_official_plugin_with_the_activation_hint(): void {
         $this->system->now = 5000;
         $this->seed_verified();
-        $this->start(Operation::KIND_ABORT, array(), array('steps' => array('official_deactivated', 'official_deactivation_unrecorded')));
+        $this->system->official = null;
+        $this->start(Operation::KIND_ABORT, array('reactivate_official' => true));
         $this->ticks(2);
 
         $this->system->now = 5120;
         $result = $this->tick();
 
         self::assertSame('done', $result['outcome'], (string) json_encode($result));
-        self::assertSame(array('official_deactivation_unrecorded'), $result['report']['warnings']);
+        self::assertSame(array(), $result['report']['warnings']);
+        self::assertSame('To let UPayments process payments again, activate it on the Plugins screen.', $result['hint']);
+        self::assertSame(array(self::OFFICIAL), $result['report']['official_inactive']);
+        self::assertSame('https://example.test/wp-admin/plugins.php?plugin_status=inactive&s=UPayments', $result['report']['plugins_url']);
+        self::assertNull($this->system->official, 'never activated');
     }
 
     // --- finalize. ---

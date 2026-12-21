@@ -26,8 +26,8 @@ final class CutoverTest extends TestCase {
         self::state('verified');
         $this->store = new FakeCopyStore();
         $this->system = new FakeCutoverSystem();
-        // The official plugin is deactivated before Cutover runs (CliCommands, 0c); a run
-        // with it active is refused (official_active tests below).
+        // The administrator deactivated the official plugin on the Plugins screen before
+        // Cutover runs; a run with it active is refused (official_active tests below).
         $this->system->official = null;
     }
 
@@ -63,7 +63,7 @@ final class CutoverTest extends TestCase {
             $quiesced_during[$step] = Quiesce::is_active(1800000000);
         };
 
-        $result = $this->cutover()->run(true);
+        $result = $this->cutover()->run();
 
         self::assertTrue($result['ok'], json_encode($result));
         self::assertSame(array('quiesced', 'drained', 'verified_objects', 'table_synced', 'settings_copied', 'cron_rescheduled', 'third_party_translated', 'rechecked', 'cut_over', 'caches_flushed'), $result['steps'], 'no post-switch deactivation: the plugin was inactive before the switch');
@@ -94,7 +94,7 @@ final class CutoverTest extends TestCase {
             'supcheckout_reconcile_order@1800000600:[7]:false',
             'supcheckout_process_subscriptions@1800003600:[]:"hourly"',
         ), $twins, 'legacy events kept, twins scheduled under the new names');
-        self::assertSame(array(), $this->system->deactivated);
+        self::assertNull($this->system->official, 'its activation untouched');
 
         $targets = array_count_values(array_column(Journal::entries(), 'target'));
         self::assertSame(array('option' => 3, 'cron' => 2), $targets);
@@ -106,7 +106,7 @@ final class CutoverTest extends TestCase {
         // A foreign value under a new H12 name: never overwritten, so it cannot verify.
         $this->store->user_meta[3]['_supcheckout_customer_token_v2_b1_' . str_repeat('a', 32)] = array('foreign');
 
-        $result = $this->cutover()->run(true);
+        $result = $this->cutover()->run();
 
         self::assertFalse($result['ok']);
         self::assertSame('verify_mismatch', $result['error']);
@@ -115,7 +115,7 @@ final class CutoverTest extends TestCase {
         self::assertSame(array('bacs' => 0, 'upayments' => 1), get_option('woocommerce_gateway_order'), 'nothing translated');
         self::assertSame(array(), Journal::entries());
         self::assertCount(2, $this->system->events, 'no cron twin');
-        self::assertSame(array(), $this->system->deactivated);
+        self::assertNull($this->system->official, 'its activation untouched');
         self::assertFalse(Quiesce::is_active(1800000000), 'the lease is released on failure too');
         self::assertSame(1, $result['report']['mismatches']['users']);
     }
@@ -125,7 +125,7 @@ final class CutoverTest extends TestCase {
         $this->store->tables['new'][str_repeat('1', 64)] = array('cycle_key' => str_repeat('1', 64), 'parent_order_id' => 7, 'owner_token' => 'o', 'state' => 'claimed', 'payment_id' => null);
         $this->store->fail_replace = true;
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertFalse($result['ok']);
         self::assertSame('table_mismatch', $result['error']);
@@ -139,7 +139,7 @@ final class CutoverTest extends TestCase {
         $this->store->tables['legacy'] = array();
         $this->store->tables['new'][str_repeat('2', 64)] = array('cycle_key' => str_repeat('2', 64), 'state' => 'claimed');
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertSame('table_mismatch', $result['error']);
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
@@ -149,7 +149,7 @@ final class CutoverTest extends TestCase {
         $this->seed_store();
         $this->store->add_legacy_row(array('cycle_key' => str_repeat('3', 64), 'parent_order_id' => 7, 'owner_token' => 'o', 'state' => 'dispatching', 'payment_id' => null, 'updated_gmt' => gmdate('Y-m-d H:i:s', 1800000000)));
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertFalse($result['ok']);
         self::assertSame('claims_in_flight', $result['error']);
@@ -168,7 +168,7 @@ final class CutoverTest extends TestCase {
             $store->tables['legacy'][$key]['state'] = 'resolved';
         };
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertTrue($result['ok'], json_encode($result));
         self::assertSame('resolved', $this->store->tables['new'][$key]['state'], 'the drained row is synced in its final state');
@@ -177,7 +177,7 @@ final class CutoverTest extends TestCase {
     public function test_a_stale_dispatching_row_from_a_dead_worker_does_not_block(): void {
         $this->seed_store();
         $this->store->add_legacy_row(array('cycle_key' => str_repeat('5', 64), 'parent_order_id' => 7, 'owner_token' => 'o', 'state' => 'dispatching', 'payment_id' => null, 'updated_gmt' => gmdate('Y-m-d H:i:s', 1800000000 - 3600)));
-        self::assertTrue($this->cutover()->run(false)['ok']);
+        self::assertTrue($this->cutover()->run()['ok']);
         self::assertSame('dispatching', $this->store->tables['new'][str_repeat('5', 64)]['state'], 'copied as is: never auto-expired, so it stays held');
     }
 
@@ -187,7 +187,7 @@ final class CutoverTest extends TestCase {
         // mark its legacy row dispatching while another worker reclaims the copied row.
         $this->store->add_legacy_row(array('cycle_key' => str_repeat('6', 64), 'parent_order_id' => 7, 'owner_token' => 'o', 'state' => 'claimed', 'payment_id' => null, 'updated_gmt' => gmdate('Y-m-d H:i:s', 1800000000 - 3600)));
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertFalse($result['ok']);
         self::assertSame('stale_claims', $result['error']);
@@ -200,13 +200,13 @@ final class CutoverTest extends TestCase {
 
     public function test_only_a_verified_store_cuts_over_and_a_busy_lease_refuses(): void {
         self::state('copying');
-        self::assertSame('not_verified', $this->cutover()->run(false)['error']);
+        self::assertSame('not_verified', $this->cutover()->run()['error']);
         self::assertFalse(Quiesce::is_active(1800000000), 'no lease was taken');
 
         self::state('verified');
         $this->seed_store();
         Quiesce::acquire(1800000000);
-        self::assertSame('busy', $this->cutover()->run(false)['error']);
+        self::assertSame('busy', $this->cutover()->run()['error']);
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
     }
 
@@ -220,14 +220,14 @@ final class CutoverTest extends TestCase {
             }
         };
 
-        $first = $this->cutover()->run(false);
+        $first = $this->cutover()->run();
         self::assertFalse($first['ok']);
         self::assertSame('error', $first['error']);
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status'], 'still verified: reads stay legacy-only');
         self::assertFalse(Quiesce::is_active($this->system->now), 'released in finally');
         self::assertSame(get_option('woocommerce_upayments_settings'), get_option(Keys::SETTINGS_OPTION), 'the copy made before the crash stays (harmless before cutover)');
 
-        $second = $this->cutover()->run(false);
+        $second = $this->cutover()->run();
         self::assertTrue($second['ok'], json_encode($second));
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
         $paths = array_column(Journal::entries(), 'path');
@@ -243,7 +243,7 @@ final class CutoverTest extends TestCase {
                 $GLOBALS['supcheckout_test_options'][Quiesce::OPTION] = '0:released';
             }
         };
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
         self::assertSame('lease_lost', $result['error']);
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
     }
@@ -259,7 +259,7 @@ final class CutoverTest extends TestCase {
             $system->now += 100;
         };
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertTrue($result['ok'], json_encode($result));
         self::assertGreaterThan(Quiesce::TTL, $this->system->now - 1800000000);
@@ -286,7 +286,7 @@ final class CutoverTest extends TestCase {
             }
         };
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertTrue($result['ok'], json_encode($result));
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
@@ -307,7 +307,7 @@ final class CutoverTest extends TestCase {
             }
         };
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertSame('lease_lost', $result['error']);
         self::assertArrayNotHasKey(112, $loaded, 'no further work once the lease is gone');
@@ -323,7 +323,7 @@ final class CutoverTest extends TestCase {
             }
         };
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertSame('lease_lost', $result['error']);
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
@@ -340,7 +340,7 @@ final class CutoverTest extends TestCase {
             $steps[] = $step;
         };
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertFalse($result['ok']);
         self::assertSame('not_verified', $result['error']);
@@ -355,14 +355,14 @@ final class CutoverTest extends TestCase {
         $this->seed_store();
         $this->system->official = 'upayments/UPayments.php';
 
-        $result = $this->cutover()->run(true);
+        $result = $this->cutover()->run();
 
         self::assertFalse($result['ok']);
         self::assertSame('official_active', $result['error']);
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
         self::assertFalse(TakeoverState::is_cut_over());
         self::assertNotContains('cut_over', $result['steps']);
-        self::assertSame(array(), $this->system->deactivated, 'Cutover never deactivates on a fresh switch');
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'Cutover never deactivates it (WordPress.org B1)');
         self::assertFalse(Quiesce::is_active($this->system->now), 'the lease is released');
     }
 
@@ -375,7 +375,7 @@ final class CutoverTest extends TestCase {
             }
         };
 
-        $result = $this->cutover()->run(true);
+        $result = $this->cutover()->run();
 
         self::assertSame('official_active', $result['error']);
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
@@ -384,45 +384,30 @@ final class CutoverTest extends TestCase {
 
     public function test_a_store_already_cut_over_only_finishes_the_tail(): void {
         self::state('cut_over');
-        $this->system->official = 'upayments/UPayments.php';
-        $result = $this->cutover()->run(true);
+        $this->system->official = null;
+        $result = $this->cutover()->run();
         self::assertTrue($result['ok']);
-        self::assertSame(array('already_cut_over', 'official_deactivated', 'caches_flushed'), $result['steps'], 'a cut-over store whose purge was never recorded gets it once');
+        self::assertSame(array('already_cut_over', 'caches_flushed'), $result['steps'], 'a cut-over store whose purge was never recorded gets it once');
         self::assertFalse(Quiesce::is_active(1800000000));
     }
 
-    public function test_a5_07_a_tail_deactivation_whose_record_is_lost_is_a_step(): void {
+    public function test_a_cut_over_store_whose_official_plugin_is_active_again_is_a_warning_and_never_deactivated(): void {
         self::state('cut_over');
         $this->system->official = 'upayments/UPayments.php';
-        // Every state compare-and-swap loses to a concurrent writer.
-        $GLOBALS['wpdb']->before_query = static function (array $statement) {
-            if (strpos($statement['query'], 'UPDATE ') === 0 && $statement['args'][1] === TakeoverState::OPTION) {
-                $state = json_decode((string) $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION], true);
-                $state['noise'] = isset($state['noise']) ? $state['noise'] + 1 : 1;
-                $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode($state);
-            }
-        };
 
-        $result = $this->cutover()->run(true);
-
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated);
-        self::assertContains('official_deactivation_unrecorded', $result['steps'], (string) json_encode($result));
-        // Review round 1, M-1: a warning in the report, never a failed tail.
-        self::assertTrue($result['ok']);
-        self::assertSame(array('official_deactivation_unrecorded'), $result['report']['warnings']);
-    }
-
-    public function test_a_cut_over_store_whose_official_plugin_stays_active_is_a_warning_not_a_plain_success(): void {
-        self::state('cut_over');
-        $this->system->official = 'upayments/UPayments.php';
-        $this->system->deactivate_fails = true;
-
-        $result = $this->cutover()->run(true);
+        $result = $this->cutover()->run();
 
         self::assertTrue($result['ok'], 'the store stays cut over');
         self::assertSame(array('official_still_active'), $result['warnings']);
         self::assertSame(array('official_still_active'), $result['report']['warnings']);
-        self::assertSame(array(), $this->cutover()->run(false)['warnings'], 'a clean run has no warnings');
+        self::assertSame('upayments/UPayments.php', $result['report']['official']);
+        self::assertContains('official_still_active', $result['steps']);
+        self::assertNotContains('official_deactivated', $result['steps']);
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'WordPress.org B1: never deactivated');
+
+        // The administrator deactivates it on the Plugins screen; the rerun is clean.
+        $this->system->official = null;
+        self::assertSame(array(), $this->cutover()->run()['warnings'], 'a clean run has no warnings');
     }
 
     public function test_the_final_verify_converges_a_stale_new_row_because_legacy_is_authoritative_before_cutover(): void {
@@ -430,14 +415,14 @@ final class CutoverTest extends TestCase {
         // An unlocked writer left an extra new-name row during `verified`.
         $order->external_write('_supcheckout_payment_id', array('pay-7', 'pay-stale'));
 
-        self::assertTrue($this->cutover()->run(false)['ok']);
+        self::assertTrue($this->cutover()->run()['ok']);
         self::assertSame(array('pay-7'), $order->persisted_values('_supcheckout_payment_id'));
     }
 
     public function test_cutover_purges_caches_once_after_the_transition(): void {
         $this->seed_store();
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertSame(1, $this->system->purges);
@@ -449,7 +434,7 @@ final class CutoverTest extends TestCase {
         $this->seed_store();
         $this->system->purge_throws = true;
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertNull($result['error']);
@@ -466,20 +451,20 @@ final class CutoverTest extends TestCase {
                 throw new \RuntimeException('killed between the transition and the purge');
             }
         };
-        $crashed = $this->cutover()->run(false);
+        $crashed = $this->cutover()->run();
         self::assertSame('error', $crashed['error']);
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
         self::assertSame(0, $this->system->purges, 'killed before the purge');
         $this->system->on_step = null;
 
-        $rerun = $this->cutover()->run(false);
+        $rerun = $this->cutover()->run();
 
         self::assertTrue($rerun['ok'], (string) json_encode($rerun));
         self::assertSame(1, $this->system->purges);
         self::assertSame(array('already_cut_over', 'caches_flushed'), $rerun['steps']);
         self::assertSame(array('ran' => array('object_cache'), 'manual' => array(), 'failed' => array()), $rerun['report']['cache_purge']);
 
-        $again = $this->cutover()->run(false);
+        $again = $this->cutover()->run();
 
         self::assertSame(1, $this->system->purges, 'the recorded purge is not repeated');
         self::assertSame(array('already_cut_over'), $again['steps']);
@@ -490,11 +475,11 @@ final class CutoverTest extends TestCase {
         self::state('cut_over');
         $this->system->purge_throws = true;
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertTrue($result['ok']);
         self::assertSame(array('system'), $result['report']['cache_purge']['failed']);
-        $this->cutover()->run(false);
+        $this->cutover()->run();
         self::assertSame(1, $this->system->purges);
     }
 
@@ -502,7 +487,7 @@ final class CutoverTest extends TestCase {
         $this->seed_store();
         $this->system->official = 'upayments/UPayments.php';
 
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
 
         self::assertSame('official_active', $result['error']);
         self::assertSame(0, $this->system->purges);
@@ -529,7 +514,7 @@ final class CutoverTest extends TestCase {
         $this->system->on_step = function ($step) use (&$at) {
             $at[$step] = $this->store->runtime_flushes;
         };
-        $result = $this->cutover()->run(false);
+        $result = $this->cutover()->run();
         self::assertArrayHasKey('verified_objects', $at, (string) json_encode($result));
         return array($result, $at['verified_objects'] - $at['drained']);
     }
