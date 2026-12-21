@@ -69,7 +69,6 @@
 		"typescript": "6.0.3"
 	},
 	"overrides": {
-		"serialize-javascript": "7.1.4",
 		"react-dom-19": {
 			"react": "$react"
 		},

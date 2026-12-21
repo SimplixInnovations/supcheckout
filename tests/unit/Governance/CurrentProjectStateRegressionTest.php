@@ -668,7 +668,6 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             '## Admin UI build contract (Sub-project 1)',
             'git ls-files --eol',
             '### Dependency hygiene',
-            'serialize-javascript',
             'postcss-selector-parser',
             'js-yaml',
             'smol-toml',
@@ -683,12 +682,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         ) as $rule) {
             self::assertStringContainsString($rule, $release, 'RELEASE-ENGINEERING.md missing: ' . $rule);
         }
-        // The override table names the live overrides only: serialize-javascript is at 7.1.4, and the sockjs override
-        // died with webpack-dev-server 6 (no sockjs in the tree), so it is gone from package.json and the table.
-        self::assertStringContainsString('| `serialize-javascript` → 7.1.4 |', $release);
+        // The override table names the live overrides only. The sockjs override died with webpack-dev-server 6 (no
+        // sockjs in the tree), and the serialize-javascript override met its exit condition in the 2026-12
+        // maintenance: copy-webpack-plugin 14 (inside @wordpress/scripts 37) requires ^7.0.3, a fixed release, and
+        // the lock keeps 7.1.4. Both are gone from package.json and the table; the removal is recorded.
+        self::assertStringNotContainsString('| `serialize-javascript`', $release);
+        self::assertStringContainsString('Removed overrides: `serialize-javascript`', $release);
         self::assertStringNotContainsString('| `sockjs`', $release);
         $package_json = self::read_repository_file('package.json');
-        self::assertStringContainsString('"serialize-javascript": "7.1.4"', $package_json);
+        self::assertStringNotContainsString('"serialize-javascript"', $package_json);
         self::assertStringNotContainsString('"sockjs"', $package_json);
         $contributing = self::read_repository_file('CONTRIBUTING.md');
         foreach (array('npm_config_script_shell', 'Git Bash', 'NODE_ENV', 'BROWSERSLIST', 'Never hand-merge') as $rule) {
