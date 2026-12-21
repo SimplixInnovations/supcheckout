@@ -156,7 +156,8 @@ final class ThirdPartyTranslator {
             return array();
         }
         $like = '%' . $wpdb->esc_like(Keys::GATEWAY_LEGACY) . '%';
-        $prepared = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a one-off cutover report must see live option names.
+        $names = $wpdb->get_col($wpdb->prepare(
             'SELECT option_name FROM %i WHERE (option_name LIKE %s OR option_value LIKE %s) AND option_name NOT LIKE %s AND option_name NOT LIKE %s ORDER BY option_name LIMIT %d',
             $wpdb->options,
             $like,
@@ -164,9 +165,7 @@ final class ThirdPartyTranslator {
             $wpdb->esc_like('_transient_') . '%',
             $wpdb->esc_like('_site_transient_') . '%',
             self::REPORT_SCAN_LIMIT
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; a one-off cutover report must see live option names.
-        $names = $wpdb->get_col($prepared);
+        ));
         return is_array($names) ? array_values(array_filter($names, 'is_string')) : array();
     }
 

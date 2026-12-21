@@ -75,7 +75,10 @@ q3_assert(q3_contains($order_lock, "wp_cache_get('notoptions', 'options')"), 'ra
 q3_assert(q3_contains($order_lock, 'AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)'), 'takeover/release SQL remains exact-record, bytewise compare-and-swap');
 q3_assert(!q3_contains($order_lock, 'delete_option($name)'), 'order lock never blindly deletes a contested lock');
 q3_assert(q3_contains($order_lock, "wp_cache_delete(\$name, 'options')"), 'successful SQL mutation flushes the option cache');
-q3_assert(substr_count($order_lock, 'phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic compare-and-set lock mutation uses freshly prepared SQL and must bypass caches.') === 2, 'only the two immediately prepared conditional queries carry exact-line atomic-lock PHPCS annotations');
+// S10 (WordPress.org readiness): each statement is prepared inline inside $wpdb->query(), so
+// no line needs a PreparedSQL.NotPrepared annotation; only the direct-query/no-cache one stays.
+q3_assert(substr_count($order_lock, 'phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic compare-and-set lock mutation is prepared inline and must bypass caches.') === 2, 'only the two inline-prepared conditional queries carry exact-line atomic-lock PHPCS annotations');
+q3_assert(!q3_contains($order_lock, 'PreparedSQL.NotPrepared') && !q3_contains($rate_gate, 'PreparedSQL.NotPrepared'), 'OrderLock and StatusRateGate need no PreparedSQL.NotPrepared annotation (S10)');
 q3_assert(!q3_contains($phpcs, '<exclude name="WordPress.DB.PreparedSQL'), 'PHPCS configuration does not disable prepared-SQL enforcement');
 
 q3_assert(substr_count($rate_tests, 'public function test_') >= 4, 'StatusRateGate has focused PHPUnit characterization');

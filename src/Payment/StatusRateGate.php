@@ -116,12 +116,11 @@ final class StatusRateGate {
         if (is_object($wpdb) && isset($wpdb->options) && is_string($wpdb->options) && $wpdb->options !== ''
             && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'query') && method_exists($wpdb, 'esc_like')
         ) {
-            $sql = $wpdb->prepare(
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Scoped rate-gate slot cleanup is prepared inline; the slots never enter the option cache.
+            $wpdb->query($wpdb->prepare(
                 "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
                 $wpdb->esc_like($prefix . $scope . '_' . $bucket . '_') . '%'
-            );
-            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Scoped rate-gate slot cleanup uses freshly prepared SQL; the slots never enter the option cache.
-            $wpdb->query($sql);
+            ));
             return;
         }
         for ($slot = 0; $slot < self::LIMIT_PER_MINUTE; $slot++) {

@@ -158,6 +158,24 @@ foreach ($s5_files as $s5_path) {
     }
 }
 wporg_assert($s5_offenders === array(), 'no shipped file ignores InputNotSanitized or MissingUnslash (S5): ' . implode(', ', $s5_offenders));
+// S10: fixed-shape SQL is prepared inline (%i for identifiers), so nothing needs a
+// PreparedSQL.NotPrepared annotation except a dynamic placeholder list, which carries the
+// one-line "every value is bound" note, and the ids() cursor helper prepared by its callers.
+$s10_unexplained = array();
+foreach ($s5_files as $s10_path) {
+    $s10_lines = preg_split('/\R/', (string) file_get_contents($s10_path));
+    foreach ($s10_lines as $s10_index => $s10_line) {
+        if (strpos($s10_line, 'PreparedSQL.NotPrepared') === false) {
+            continue;
+        }
+        $s10_previous = $s10_index > 0 ? trim($s10_lines[$s10_index - 1]) : '';
+        $s10_helper = strpos($s10_line, 'Prepared by the caller') !== false;
+        if ($s10_previous !== '// Placeholders only; every value is bound.' && !$s10_helper) {
+            $s10_unexplained[] = str_replace('\\', '/', substr($s10_path, strlen($root) + 1)) . ':' . ($s10_index + 1);
+        }
+    }
+}
+wporg_assert($s10_unexplained === array(), 'every PreparedSQL.NotPrepared annotation is a bound dynamic placeholder list (S10): ' . implode(', ', array_slice($s10_unexplained, 0, 8)));
 // S3: WordPress resolves the WooCommerce dependency itself (6.5+).
 wporg_assert(preg_match('/^ \* Requires Plugins: woocommerce$/m', $plugin) === 1, 'plugin header declares Requires Plugins: woocommerce (S3)');
 

@@ -226,14 +226,13 @@ final class OrderLock {
             return false;
         }
 
-        $sql = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic lock creation is prepared inline and must bypass caches.
+        $inserted = $wpdb->query($wpdb->prepare(
             "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, %s)",
             $name,
             $value,
             'no'
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic lock creation uses freshly prepared SQL and must bypass caches.
-        $inserted = $wpdb->query($sql);
+        ));
         if ((int) $inserted !== 1) {
             return false;
         }
@@ -270,14 +269,13 @@ final class OrderLock {
             return false;
         }
 
-        $sql = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic compare-and-set lock mutation is prepared inline and must bypass caches.
+        $changed = $wpdb->query($wpdb->prepare(
             "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)",
             $replacement,
             $name,
             $expected
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic compare-and-set lock mutation uses freshly prepared SQL and must bypass caches.
-        $changed = $wpdb->query($sql);
+        ));
         if ((int) $changed !== 1) {
             return false;
         }
@@ -312,13 +310,12 @@ final class OrderLock {
             return false;
         }
 
-        $sql = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic compare-and-set lock mutation is prepared inline and must bypass caches.
+        $changed = $wpdb->query($wpdb->prepare(
             "DELETE FROM {$wpdb->options} WHERE option_name = %s AND CAST(option_value AS BINARY) = CAST(%s AS BINARY)",
             $name,
             $expected
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic compare-and-set lock mutation uses freshly prepared SQL and must bypass caches.
-        $changed = $wpdb->query($sql);
+        ));
         if ((int) $changed !== 1) {
             return false;
         }
