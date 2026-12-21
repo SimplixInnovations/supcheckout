@@ -70,7 +70,7 @@ Open an evidence file at `docs/project/evidence/LIVE-ONE-TIME-ACCEPTANCE-<YYYY-M
 
 1. Staging site over HTTPS, isolated from production customer data.
 2. Install the exact canonical package built by `scripts/build-release.sh`, verified by `scripts/verify-release.sh`. Never install from a working tree.
-3. Live merchant credentials entered through the gateway settings screen only. Never in a file, a screenshot or this repository.
+3. Live merchant credentials, the API Key and the Secret Key (HMAC) from the UPayments dashboard → Payment Gateway Details → Merchant API Detail, entered through the gateway settings screen only. Never in a file, a screenshot or this repository. In live mode the method is not offered at checkout until a Secret Key (HMAC) is saved.
 4. One synthetic product at the minimum approved amount, and a synthetic customer account.
 5. Order and gateway logging on, with redaction confirmed on a sandbox order first.
 

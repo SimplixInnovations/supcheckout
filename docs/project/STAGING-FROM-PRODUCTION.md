@@ -131,7 +131,7 @@ Record in an evidence file, `docs/project/evidence/STAGING-REHEARSAL-<YYYY-MM-DD
    - gateway settings carried over (key still empty, test mode on);
    - the same three historical orders show the same status and UPayments details;
    - Arabic labels: method titles translated through WPML String Translation may need re-translating under the `supcheckout` text domain. Record what changed.
-4. In the gateway settings, enter the public sandbox key from the UPayments Test Mode documentation (`jtest123`), with test mode on.
+4. In the gateway settings, turn test mode on and enter the published non-whitelabel sandbox API key from the UPayments [Test Mode documentation](https://developers.upayments.com/reference/test-environment-details) (`NWty8gdjt79cf756hdtyu6u8jht5ns6gfhgy8hdjL`). Leave the Secret Key (HMAC) field empty: for that published key SUPCheckout signs every request with the published sandbox Secret Key (HMAC) automatically. The older `jtest123` key no longer works with SUPCheckout, because UPayments publishes no Secret Key (HMAC) for it and an unsigned request is never sent.
 5. On the FunnelKit checkout, check each item and record the result:
    - **Payment methods:** they render and select correctly in KWD, and in USD/SAR through the WCML switcher, desktop and 390 px mobile, English and Arabic.
    - **Amount format:** the decimal separator `,` shows correctly, and the amount sent matches the order total exactly.
