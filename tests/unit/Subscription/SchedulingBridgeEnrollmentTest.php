@@ -226,6 +226,6 @@ final class SchedulingBridgeEnrollmentTest extends TestCase
 
         self::assertCount(1, $GLOBALS['supcheckout_as_calls']['scheduled'], 'a subscription captured before this version is left alone');
         self::assertSame('supcheckout_renewal_card_capture', $GLOBALS['supcheckout_as_calls']['scheduled'][0]['hook']);
-        self::assertSame(array('order_id' => (int) $lost->get_id(), 'run' => 4), $GLOBALS['supcheckout_as_calls']['scheduled'][0]['args']);
+        self::assertSame(array('order_id' => (int) $lost->get_id(), 'run' => 4, 'wait' => 0), $GLOBALS['supcheckout_as_calls']['scheduled'][0]['args']);
     }
 }

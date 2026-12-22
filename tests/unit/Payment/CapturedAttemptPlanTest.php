@@ -155,7 +155,7 @@ final class CapturedAttemptPlanTest extends TestCase {
         self::assertSame('attempt-2', $stamp['requested']);
         self::assertFalse($stamp['saved']);
         self::assertCount(1, $GLOBALS['supcheckout_as_calls']['scheduled']);
-        self::assertSame(array('order_id' => 42, 'run' => 1), $GLOBALS['supcheckout_as_calls']['scheduled'][0]['args']);
+        self::assertSame(array('order_id' => 42, 'run' => 1, 'wait' => 0), $GLOBALS['supcheckout_as_calls']['scheduled'][0]['args']);
         self::assertSame(RenewalCardCapture::JOB, $GLOBALS['supcheckout_as_calls']['scheduled'][0]['hook']);
     }
 

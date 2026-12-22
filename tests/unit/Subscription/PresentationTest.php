@@ -613,9 +613,9 @@ final class PresentationTest extends TestCase {
                 self::assertStringNotContainsString('>Paused<', $html, "$place, $status");
                 self::assertStringNotContainsString('Next Billing Date', $html, "$place, $status");
             }
-            self::assertStringContainsString('The customer has to buy it again', $admin);
-            self::assertStringNotContainsString('payment link', $admin);
-            self::assertStringContainsString('Buy this subscription again to continue it. You were not charged for a renewal.', $account);
+            self::assertStringContainsString('The payment was received, but SUPCheckout could not tell for certain which card was used', $admin);
+            self::assertStringContainsString('Collect the next renewal manually or send the customer a payment link.', $admin);
+            self::assertStringContainsString('Your payment was received. We have no card on file to renew this subscription. To continue it later, buy it again and choose a saved card at checkout.', $account);
             self::assertStringNotContainsString('value="resume"', $account);
             self::assertStringNotContainsString('value="pause"', $account);
             self::assertStringContainsString('value="unsubscribe"', $account, 'the customer can still cancel');

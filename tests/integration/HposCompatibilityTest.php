@@ -124,16 +124,19 @@ if ('hpos' === $mode) {
     supcheckout_cert_assert('certification-order-identity' === $meta_row, 'legacy authoritative postmeta contains protected metadata');
 }
 
-// A1-08: the renewal-card check must see every other save-card Charge of the customer, in
-// trash too, and only those. Its query is built differently for each order store.
+// A1-08: the renewal-card check must see every other Charge that carried the token of the
+// paying user, whoever the order belongs to and in trash too, and only those. Its query is
+// built differently for each order store.
 $card_customer = wp_insert_user(array(
     'user_login' => 'a108-' . wp_generate_password(8, false, false),
     'user_pass'  => wp_generate_password(16, true, true),
 ));
 supcheckout_cert_assert(is_int($card_customer), 'renewal-card customer created');
-$save_card_order = static function ($customer_id, $charged_at) {
+$charged_order = static function ($customer_id, $paying_user, array $charged_at) {
     $charged = wc_create_order(array('customer_id' => $customer_id));
-    $charged->update_meta_data(\Simplixi\SUPCheckout\Subscription\RenewalCardBaseline::CHARGE_META, (string) $charged_at);
+    foreach ($charged_at as $time) {
+        $charged->add_meta_data(\Simplixi\SUPCheckout\Subscription\RenewalCardBaseline::charge_key($paying_user), $time . '.000001');
+    }
     $charged->save();
     return $charged;
 };
@@ -142,20 +145,38 @@ if (PHP_VERSION_ID < 80100) {
     $overlaps->setAccessible(true);
 }
 $card_now = time();
-$card_order = $save_card_order($card_customer, $card_now);
+$card_order = $charged_order($card_customer, $card_customer, array($card_now, $card_now - 5));
+$card_baseline = array('user' => $card_customer, 'charge' => $card_now . '.000001');
+$has_overlap = static function () use ($overlaps, $card_order, $card_baseline) {
+    return $overlaps->invoke(null, (int) $card_order->get_id(), $card_baseline);
+};
 $card_others = array(
-    $save_card_order(0, $card_now),
-    $save_card_order($card_customer, $card_now - 2 * DAY_IN_SECONDS),
+    $charged_order($card_customer, $card_customer + 1, array($card_now)),
+    $charged_order($card_customer, $card_customer, array($card_now - 2 * DAY_IN_SECONDS)),
     wc_create_order(array('customer_id' => $card_customer)),
 );
-supcheckout_cert_assert(false === $overlaps->invoke(null, $card_order), 'a single save-card Charge has no overlap');
-$card_overlap = $save_card_order($card_customer, $card_now - HOUR_IN_SECONDS);
-supcheckout_cert_assert(true === $overlaps->invoke(null, $card_order), 'an earlier open save-card Charge overlaps');
+supcheckout_cert_assert(false === $has_overlap(), 'other users, old Charges and a second Charge of the same order are no other order');
+$guest_order = $charged_order(0, $card_customer, array($card_now));
+supcheckout_cert_assert(true === $has_overlap(), 'a Charge of the same user on an order without a customer overlaps');
+$guest_order->delete(true);
+supcheckout_cert_assert(false === $has_overlap(), 'a deleted order no longer overlaps');
+$card_overlap = $charged_order($card_customer, $card_customer, array($card_now - HOUR_IN_SECONDS));
+supcheckout_cert_assert(true === $has_overlap(), 'an earlier open Charge overlaps');
 $card_overlap->delete(false);
-supcheckout_cert_assert(true === $overlaps->invoke(null, $card_order), 'a trashed order still overlaps');
+supcheckout_cert_assert(true === $has_overlap(), 'a trashed order still overlaps');
+$card_times = wc_get_order($card_order->get_id());
+supcheckout_cert_assert(2 === count(\Simplixi\SUPCheckout\Subscription\RenewalCardBaseline::charges_since($card_times, $card_customer, $card_now - DAY_IN_SECONDS)), 'every Charge of an order keeps its own time');
+\Simplixi\SUPCheckout\Subscription\RenewalCardBaseline::withdraw($card_times, array('user' => $card_customer, 'charge' => $card_now . '.000001', 'previous' => ''));
+$card_times->save_meta_data();
+supcheckout_cert_assert(
+    array(($card_now - 5) . '.000001') === \Simplixi\SUPCheckout\Subscription\RenewalCardBaseline::charges_since(wc_get_order($card_order->get_id()), $card_customer, 0),
+    'only the refused Charge is taken back'
+);
 foreach (array_merge($card_others, array($card_overlap, $card_order)) as $card_row) {
     $card_row->delete(true);
 }
+require_once ABSPATH . 'wp-admin/includes/user.php';
+wp_delete_user($card_customer);
 
 $foreign_order->delete(true);
 $reloaded->delete(true);

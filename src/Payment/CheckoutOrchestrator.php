@@ -28,6 +28,8 @@ class CheckoutOrchestrator {
     // Earlier provider order identities stay payable until their links expire;
     // PaymentLifecycle uses this bounded history to accept their late captures.
     private const MAX_PRIOR_PROVIDER_ATTEMPTS = 5;
+    /** Client errors that do not prove UPayments ignored the Charge: timeout, conflict, closed connection. */
+    private const UNCLEAR_CLIENT_ERRORS = array(408, 409, 499);
     // paymentGateway.src for non-white-label accounts (official UPayments 3.1.1 parity).
     private const NON_WHITELABEL_GATEWAY_SRC = 'knet';
     // Bounded wait for the per-order lock after a successful Charge (about one second).
@@ -85,6 +87,53 @@ class CheckoutOrchestrator {
 
     private function execute_request($route, $method, $body = null) {
         return call_user_func($this->requestExecutor, $route, $method, $body);
+    }
+
+    /**
+     * Whether no payment can ever follow from this Charge: it was not sent, or UPayments
+     * clearly refused it. A timeout, a 5xx or any other unclear answer is not a refusal.
+     *
+     * @param mixed $transport Charge transport result.
+     * @return bool
+     */
+    private static function charge_was_refused($transport) {
+        if (!is_array($transport)) {
+            return false;
+        }
+        if (isset($transport['signing_error'])) {
+            return true;
+        }
+        if (!isset($transport['http_status'], $transport['curl_errno']) || (int) $transport['curl_errno'] !== 0) {
+            return false;
+        }
+        $status = (int) $transport['http_status'];
+        if ($status >= 400 && $status < 500) {
+            return !in_array($status, self::UNCLEAR_CLIENT_ERRORS, true);
+        }
+        if ($status !== 201 || !isset($transport['body']) || !is_string($transport['body'])) {
+            return false;
+        }
+        $answer = json_decode($transport['body'], true);
+        return is_array($answer) && ($answer['status'] ?? null) === false;
+    }
+
+    /**
+     * A failure here only makes a later card check less certain, never the checkout.
+     *
+     * @param int   $order_id Order.
+     * @param array $opened   RenewalCardBaseline::open() result.
+     * @return void
+     */
+    private function withdraw_card_check($order_id, array $opened) {
+        try {
+            $order = wc_get_order($order_id);
+            if (is_object($order) && CustomerTokenIdentity::force_refresh_order_meta($order)) {
+                RenewalCardBaseline::withdraw($order, $opened);
+                $order->save_meta_data();
+            }
+        } catch (\Throwable $e) {
+            $this->gateway->log('The refused payment request stays in the renewal-card check.', 'warning');
+        }
     }
 
     /**
@@ -1440,11 +1489,6 @@ class CheckoutOrchestrator {
                 Keys::add_order_meta($order, "_upay_customer_token_scope_v1", $token_scope, true);
                 Keys::add_order_meta($order, "_upay_customer_token_generation_v1", $token_generation, true);
             }
-            if ($isSaveCard) {
-                // The cards the customer has now, so the card this payment adds can be told
-                // apart later. One bounded read; a failed one never blocks checkout.
-                RenewalCardBaseline::stage($gateway, $order, $unique_order_id, $user_id, $token_result, $subscription_plan !== 'one_time');
-            }
 
             $order->save_meta_data();
 
@@ -1526,6 +1570,12 @@ class CheckoutOrchestrator {
                 return array('result' => 'failure', 'redirect' => wc_get_checkout_url());
             }
 
+            // The cards the customer has now, so the card this payment adds can be told apart
+            // later. One bounded read; a failed one never blocks checkout.
+            $cards_before = $isSaveCard && $subscription_plan !== 'one_time'
+                ? RenewalCardBaseline::cards_before($gateway, $order, $unique_order_id, $user_id, $token_result)
+                : null;
+
             // === PHASE C+: FINAL IDENTITY CONTEXT GATE ===
             // For non-ordinary payments, revalidate the atomic identity context
             // one last time and require exact match against the scope+generation
@@ -1553,8 +1603,17 @@ class CheckoutOrchestrator {
 
             $gateway->log(__("Create payment request prepared.", 'supcheckout'));
 
+            $opened = null;
+            if (!$is_ordinary_payment) {
+                $opened = RenewalCardBaseline::open($order, $unique_order_id, $user_id, $cards_before);
+                $order->save_meta_data();
+            }
+
             // === PHASE E: CHARGE ===
             $transport = $this->execute_request('charge', 'POST', $params);
+            if ($opened !== null && self::charge_was_refused($transport)) {
+                $this->withdraw_card_check($order_id, $opened);
+            }
 
             // A save-card Charge may add a card: the cached checkout list (A3-01) is
             // dropped whatever the Charge outcome, so the next render lists afresh.

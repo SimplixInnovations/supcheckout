@@ -313,7 +313,7 @@ final class Presentation {
             if ($card_needed) {
                 // A1-08: no renewal can happen without a card.
                 echo '<p><strong>' . esc_html__('Automatic Renewal', 'supcheckout') . ':</strong> '
-                    . esc_html__('Paused. SUPCheckout has no card for this subscription. The customer has to buy it again to continue it.', 'supcheckout')
+                    . esc_html(RenewalCardCapture::merchant_text())
                     . '</p>';
             } elseif ($raw_status !== 'cancelled' && !AutoDeductResultVerifier::can_verify_success()) {
                 // Fix A1-01: no automatic charge will happen, so no "Next Billing Date". The

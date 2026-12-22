@@ -29,7 +29,7 @@ namespace Simplixi\SUPCheckout\Subscription {
         $meta_query = \supcheckout_test_effective_meta_query($args, array(array(\Simplixi\SUPCheckout\Payment\OrderMetaQuery::class, 'filter_posts_query')));
         $found = array();
         foreach (\SUPCheckout_Test_Renewal_Order::$saved as $id => $state) {
-            if ($state['customer'] === $args['customer_id']
+            if ((!isset($args['customer_id']) || $state['customer'] === $args['customer_id'])
                 && (in_array('wc-' . $state['status'], $args['status'], true) || in_array($state['status'], $args['status'], true))
                 && \supcheckout_test_meta_matches($state['meta'], $meta_query)
             ) {
@@ -60,6 +60,8 @@ namespace {
         public static $saves = 0;
         /** @var string|null Meta key whose writes the storage loses. */
         public static $lost_key = null;
+        /** @var int|null The save() call that the process does not survive. */
+        public static $crash_at_save = null;
 
         private $state;
 
@@ -88,12 +90,23 @@ namespace {
         public function get_date_created() { return $this->get_date_paid(); }
         public function meta_rows($key) { return isset($this->state['meta'][$key]) ? $this->state['meta'][$key] : array(); }
         public function meta_exists($key) { return $this->meta_rows($key) !== array(); }
-        public function get_meta($key) { return $this->meta_exists($key) ? $this->state['meta'][$key][0] : ''; }
+        public function get_meta($key, $single = true) {
+            if (!$single) {
+                return array_map(static function ($value) { return (object) array('value' => $value); }, $this->meta_rows($key));
+            }
+            return $this->meta_exists($key) ? $this->state['meta'][$key][0] : '';
+        }
         public function update_meta_data($key, $value) { $this->state['meta'][$key] = array($value); }
         public function add_meta_data($key, $value, $unique = false) { $this->state['meta'][$key][] = $value; }
         public function delete_meta_data($key) { unset($this->state['meta'][$key]); }
         public function save() {
             self::$saves++;
+            if (self::$saves === self::$crash_at_save) {
+                // WooCommerce writes changed rows before new ones.
+                $stored = &self::$saved[$this->state['id']]['meta'];
+                $stored = array_intersect_key($this->state['meta'], $stored);
+                throw new RuntimeException('the process ends here');
+            }
             $notes = self::$saved[$this->state['id']]['notes'];
             self::$saved[$this->state['id']] = array('notes' => $notes) + $this->state;
             if (self::$lost_key !== null) {
@@ -143,6 +156,7 @@ namespace {
         SUPCheckout_Test_Renewal_Order::$saved = array();
         SUPCheckout_Test_Renewal_Order::$saves = 0;
         SUPCheckout_Test_Renewal_Order::$lost_key = null;
+        SUPCheckout_Test_Renewal_Order::$crash_at_save = null;
         $gateway = new SUPCheckout_Test_Renewal_Gateway();
         $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Renewal_Store();
         $GLOBALS['supcheckout_test_renewal_now'] = \time();

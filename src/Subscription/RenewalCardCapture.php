@@ -35,7 +35,7 @@ final class RenewalCardCapture
     /** Order meta: the captured attempt, and whether UPayments denied that it saved the card. */
     public const CAPTURED_META = '_supcheckout_captured_attempt_v1';
 
-    /** Action Scheduler hook; arguments: order ID, run number. */
+    /** Action Scheduler hook; arguments: order ID, run number, earlier tries of that run. */
     public const JOB = 'supcheckout_renewal_card_capture';
 
     /** Seconds from the capture, then from the run before. Each of these runs may read once. */
@@ -43,12 +43,15 @@ final class RenewalCardCapture
     /** Later runs only settle the order; they never call UPayments. */
     private const CLOSING_DELAY = 300;
     private const LAST_RUN = 8;
+    /** A run that could not read the cards is tried again this soon, and at most this often. */
+    private const WAIT_DELAY = 300;
+    private const MAX_WAITS = 6;
     /** An order still open after this long lost its job. */
     private const OVERDUE_SECONDS = 86400;
 
     public static function register(): void
     {
-        add_action(self::JOB, array(__CLASS__, 'run'), 10, 2);
+        add_action(self::JOB, array(__CLASS__, 'run'), 10, 3);
     }
 
     /** Whether the merchant and the customer must be told that this subscription has no card. */
@@ -62,7 +65,13 @@ final class RenewalCardCapture
     /** What the customer can do about it. */
     public static function customer_text(): string
     {
-        return __('Buy this subscription again to continue it. You were not charged for a renewal.', 'supcheckout');
+        return __('Your payment was received. We have no card on file to renew this subscription. To continue it later, buy it again and choose a saved card at checkout.', 'supcheckout');
+    }
+
+    /** What the merchant can do about it. */
+    public static function merchant_text(): string
+    {
+        return __('The payment was received, but SUPCheckout could not tell for certain which card was used, so it stored no renewal card and paused the subscription. Collect the next renewal manually or send the customer a payment link. The customer can also buy the subscription again and choose a saved card at checkout.', 'supcheckout');
     }
 
     /**
@@ -104,7 +113,8 @@ final class RenewalCardCapture
     {
         $captured = $order->get_meta(self::CAPTURED_META);
         if (!is_array($captured) || !is_int($captured['at'] ?? null)
-            || $captured['at'] > time() - self::OVERDUE_SECONDS || !self::is_open($order)
+            || $captured['at'] > time() - self::OVERDUE_SECONDS
+            || (!self::is_open($order) && !self::is_half_paused($order))
             || !ActionSchedulerBridge::is_ready()
         ) {
             return;
@@ -127,31 +137,38 @@ final class RenewalCardCapture
      *
      * @param mixed $order_id Order ID.
      * @param mixed $run      1 to 3: read the cards once. Later: settle without a read.
+     * @param mixed $wait     How often this run already found that it could not read the cards.
      */
-    public static function run($order_id = 0, $run = 1): void
+    public static function run($order_id = 0, $run = 1, $wait = 0): void
     {
         $order_id = is_numeric($order_id) ? (int) $order_id : 0;
         $run = is_numeric($run) ? max(1, (int) $run) : self::closing_run();
+        $wait = is_numeric($wait) ? max(0, (int) $wait) : self::MAX_WAITS;
         if ($order_id <= 0) {
             return;
         }
         try {
             TakeoverState::refresh();
             if (Quiesce::is_active()) {
-                self::queue($order_id, $run, self::CLOSING_DELAY);
+                self::queue($order_id, $run, self::CLOSING_DELAY, $wait);
                 return;
             }
-            self::work($order_id, $run);
+            self::work($order_id, $run, $wait);
         } catch (\Throwable $e) {
             self::log('run_failed', $order_id, 'warning');
             self::retry($order_id, $run);
         }
     }
 
-    private static function work(int $order_id, int $run): void
+    private static function work(int $order_id, int $run, int $wait): void
     {
         $order = self::load($order_id);
+        if (self::is_half_paused($order)) {
+            self::require_card($order_id, $run, 'pause_finished');
+            return;
+        }
         if (!self::is_pending($order)) {
+            self::drop_baseline($order_id);
             return;
         }
         $gateway = self::gateway();
@@ -172,6 +189,9 @@ final class RenewalCardCapture
         $cards = $gateway !== null && StatusRateGate::acquire($gateway, 'reconcile')
             ? RenewalCardBaseline::card_tokens($gateway, (string) Keys::read_order_meta($order, '_upay_customer_unique_token'))
             : null;
+        if ($cards === null && self::wait($order, $run, $wait)) {
+            return;
+        }
         $baseline = $gateway !== null ? RenewalCardBaseline::read($order, $gateway) : null;
         $new = $cards !== null && $baseline !== null ? RenewalCardBaseline::new_cards($gateway, $baseline, $cards) : null;
         if ($new === null || $new === array()) {
@@ -186,19 +206,32 @@ final class RenewalCardCapture
             self::require_card($order_id, $run, 'several_new_cards');
             return;
         }
-        if (self::has_overlapping_charge($order)) {
+        if (self::has_overlapping_charge($order_id, $baseline)) {
             self::require_card($order_id, $run, 'overlapping_charge');
             return;
         }
-        self::record($order_id, $run, $gateway, $new[0]);
+        self::record($order_id, $run, $wait, $gateway, $cards, $new[0]);
     }
 
-    /** Store the one new card, after every check passed again on a fresh order. */
-    private static function record(int $order_id, int $run, $gateway, string $card): void
+    /**
+     * Store the one new card, after every check passed again on a fresh order. A subscription
+     * the customer paused stays paused; it can then be resumed.
+     *
+     * @param int          $order_id Order.
+     * @param int          $run      This run.
+     * @param int          $wait     Earlier tries of this run.
+     * @param object       $gateway  Current gateway.
+     * @param list<string> $cards    The cards just read.
+     * @param string       $card     The only one that is not in the baseline.
+     */
+    private static function record(int $order_id, int $run, int $wait, $gateway, array $cards, string $card): void
     {
         $lock = OrderLock::acquire($order_id);
         if ($lock === null) {
-            self::retry($order_id, $run);
+            $order = self::load($order_id);
+            if ($order === null || !self::wait($order, $run, $wait)) {
+                self::retry($order_id, $run);
+            }
             return;
         }
         try {
@@ -209,7 +242,7 @@ final class RenewalCardCapture
             $doubt = self::doubt($order, $gateway);
             if ($doubt === null) {
                 $baseline = RenewalCardBaseline::read($order, $gateway);
-                if ($baseline === null || RenewalCardBaseline::new_cards($gateway, $baseline, array($card)) !== array($card)) {
+                if ($baseline === null || RenewalCardBaseline::new_cards($gateway, $baseline, $cards) !== array($card)) {
                     $doubt = 'baseline_changed';
                 }
             }
@@ -246,7 +279,7 @@ final class RenewalCardCapture
         }
         try {
             $order = self::load($order_id);
-            if (self::is_pending($order)) {
+            if (self::is_pending($order) || self::is_half_paused($order)) {
                 self::pause($order, $reason);
             }
         } finally {
@@ -255,21 +288,62 @@ final class RenewalCardCapture
     }
 
     /**
-     * The state is saved before the note, under the order lock, so the note is written once.
+     * An order cancelled or refunded before the check needs no card digests any more. Those
+     * of a newer payment attempt stay.
+     */
+    private static function drop_baseline(int $order_id): void
+    {
+        $lock = OrderLock::acquire($order_id);
+        if ($lock === null) {
+            return;
+        }
+        try {
+            $order = self::load($order_id);
+            if ($order === null || self::is_pending($order)) {
+                return;
+            }
+            $captured = $order->get_meta(self::CAPTURED_META);
+            $baseline = $order->get_meta(RenewalCardBaseline::META);
+            if (is_array($captured) && is_array($baseline)
+                && isset($captured['requested'], $baseline['requested']) && $captured['requested'] === $baseline['requested']
+            ) {
+                $order->delete_meta_data(RenewalCardBaseline::META);
+                $order->save();
+            }
+        } finally {
+            OrderLock::release($order_id, $lock);
+        }
+    }
+
+    /**
+     * The state is saved first and the status last. A process that ends in between leaves an
+     * order that already says "Card needed" and that is_half_paused() finds again, never one
+     * that looks like the customer's own pause and could be resumed.
+     *
      * `paused` is the existing status value: nothing is enrolled, and after a rollback the
      * official plugin does not charge the customer's first saved card.
      */
     private static function pause($order, string $reason): void
     {
-        Keys::update_order_meta($order, '_upay_subscription_status', 'paused');
         $order->update_meta_data(self::STATE_META, self::NEEDS_REAUTH);
         $order->delete_meta_data(RenewalCardBaseline::META);
         $order->save();
         self::log($reason, (int) $order->get_id(), 'warning');
-        $order->add_order_note(__('Card needed: SUPCheckout could not tell for certain which saved card belongs to this subscription, so it stored no renewal card and paused the subscription. No renewal was charged. To continue the subscription, the customer has to buy it again.', 'supcheckout'));
+        /* translators: %s: explanation for the merchant. */
+        $order->add_order_note(sprintf(__('Card needed: %s', 'supcheckout'), self::merchant_text()));
+        Keys::update_order_meta($order, '_upay_subscription_status', 'paused');
+        $order->save();
         if ($order instanceof \WC_Order) {
             LifecycleScheduler::cancel_after_state_change($order);
         }
+    }
+
+    /** Whether pause() did not get to its last write. */
+    private static function is_half_paused($order): bool
+    {
+        return self::needs_card($order)
+            && is_array($order->get_meta(self::CAPTURED_META))
+            && Keys::read_order_meta($order, '_upay_subscription_status') !== 'paused';
     }
 
     /** A subscription parent whose renewal card is still an open question. */
@@ -305,8 +379,8 @@ final class RenewalCardCapture
      */
     private static function doubt($order, $gateway): ?string
     {
-        if ((Keys::read_order_meta($order, '_upay_subscription_status') ?: 'active') !== 'active') {
-            return 'not_active';
+        if (!in_array(Keys::read_order_meta($order, '_upay_subscription_status') ?: 'active', array('active', 'paused'), true)) {
+            return 'unknown_status';
         }
         $baseline = RenewalCardBaseline::read($order, $gateway);
         if ($baseline === null) {
@@ -321,6 +395,11 @@ final class RenewalCardCapture
         }
         if ((int) $order->get_customer_id() !== $baseline['user']) {
             return 'other_customer';
+        }
+        // Another payment page of this order: a retry, or two submits at the same moment.
+        $since = RenewalCardBaseline::window_start($baseline['charge']);
+        if (RenewalCardBaseline::charges_since($order, $baseline['user'], $since) !== array($baseline['charge'])) {
+            return 'several_charges';
         }
 
         $tuple = array();
@@ -350,26 +429,28 @@ final class RenewalCardCapture
     }
 
     /**
-     * Whether another Charge of this customer may have added the new card. Every order status
-     * counts: a cancelled or trashed order's payment page can still be paid. The search must
-     * find this order itself; any other answer counts as an overlap.
+     * Whether another Charge with this customer's token may have added the new card. Every
+     * order counts, whoever it belongs to now and whatever its status: a cancelled or trashed
+     * order's payment page can still be paid. The search must find this order itself; any
+     * other answer counts as an overlap.
+     *
+     * The paying user is part of the meta key, so both order storages start from the few rows
+     * of that user on the meta-key index: one join, one query per checked card.
+     *
+     * @param int                                $order_id Order.
+     * @param array{user: int, charge: string} $baseline RenewalCardBaseline::read() result.
      */
-    private static function has_overlapping_charge($order): bool
+    private static function has_overlapping_charge(int $order_id, array $baseline): bool
     {
-        $charged = $order->get_meta(RenewalCardBaseline::CHARGE_META);
-        if (!is_numeric($charged) || (int) $charged <= 0) {
-            return true;
-        }
         $since = array(array(
-            'key'     => RenewalCardBaseline::CHARGE_META,
-            'value'   => (int) $charged - RenewalCardBaseline::OPEN_PAGE_SECONDS,
+            'key'     => RenewalCardBaseline::charge_key($baseline['user']),
+            'value'   => RenewalCardBaseline::window_start($baseline['charge']),
             'compare' => '>=',
             'type'    => 'NUMERIC',
         ));
         try {
             $found = wc_get_orders(array(
                 'type'        => 'shop_order',
-                'customer_id' => (int) $order->get_customer_id(),
                 'status'      => array_merge(array_keys(wc_get_order_statuses()), array('trash', 'auto-draft', 'checkout-draft')),
                 'limit'       => 2,
                 'return'      => 'ids',
@@ -379,7 +460,7 @@ final class RenewalCardCapture
         } catch (\Throwable $e) {
             return true;
         }
-        return !is_array($found) || array_map('intval', array_values($found)) !== array((int) $order->get_id());
+        return !is_array($found) || array_map('intval', array_values($found)) !== array($order_id);
     }
 
     /** Queue the next run; the last one only settles. */
@@ -393,25 +474,44 @@ final class RenewalCardCapture
         self::queue($order_id, $next, isset(self::READ_DELAYS[$next]) ? self::READ_DELAYS[$next] : self::CLOSING_DELAY);
     }
 
-    private static function queue(int $order_id, int $run, int $delay): void
+    /**
+     * Queue this run again because it could not read the cards: the local rate limit was used
+     * up, UPayments gave no usable answer or the order was busy. A long outage uses the run up.
+     *
+     * @param object $order Order.
+     * @return bool Whether the run waits; false when it counts as used up.
+     */
+    private static function wait($order, int $run, int $wait): bool
+    {
+        $captured = $order->get_meta(self::CAPTURED_META);
+        if ($wait >= self::MAX_WAITS || !is_array($captured) || !is_int($captured['at'] ?? null)
+            || time() + self::WAIT_DELAY >= $captured['at'] + self::OVERDUE_SECONDS
+        ) {
+            return false;
+        }
+        return self::queue((int) $order->get_id(), $run, self::WAIT_DELAY, $wait + 1);
+    }
+
+    private static function queue(int $order_id, int $run, int $delay, int $wait = 0): bool
     {
         try {
             if ($run <= self::LAST_RUN && ActionSchedulerBridge::is_ready()
-                && as_schedule_single_action(time() + $delay, self::JOB, self::args($order_id, $run), ActionSchedulerBridge::GROUP) > 0
+                && as_schedule_single_action(time() + $delay, self::JOB, self::args($order_id, $run, $wait), ActionSchedulerBridge::GROUP) > 0
             ) {
-                return;
+                return true;
             }
         } catch (\Throwable $e) {
             // Logged below; settle_overdue() finds the order.
             unset($e);
         }
         self::log('not_queued', $order_id, 'warning');
+        return false;
     }
 
-    /** @return array{order_id: int, run: int} */
-    private static function args(int $order_id, int $run): array
+    /** @return array{order_id: int, run: int, wait: int} */
+    private static function args(int $order_id, int $run, int $wait = 0): array
     {
-        return array('order_id' => $order_id, 'run' => $run);
+        return array('order_id' => $order_id, 'run' => $run, 'wait' => $wait);
     }
 
     private static function closing_run(): int
