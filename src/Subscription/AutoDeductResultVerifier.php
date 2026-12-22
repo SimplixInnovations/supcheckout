@@ -59,8 +59,9 @@ final class AutoDeductResultVerifier
      *    says. It never sends the charge again. It is also the way out of a hold that sent
      *    nothing and does not end by itself: missed periods, copies that differed when a rollback
      *    or a new takeover dropped one (it removes BillingStateDivergence::RECORD_META, which
-     *    keeps both values), copies of which one is gone after Finalize, a renewal order that could not be saved, a parent
-     *    that changed, an incomplete claim, an unclear history, an unfinished old attempt.
+     *    keeps both values), copies of which one is gone after Finalize, a renewal
+     *    order that could not be saved, a parent that changed, an incomplete claim, an unclear
+     *    history, an unfinished old attempt.
      * 6. What the store sees: whether a paid renewal sends the "New order" email, and the old
      *    WooCommerce reports (WooCommerce > Reports), which count an unpaid renewal order as a
      *    sale because they have no filter for one order. WooCommerce Analytics leaves it out.
@@ -94,9 +95,11 @@ final class AutoDeductResultVerifier
      * - A held cycle has one merchant note, and is released by itself only when it certainly sent
      *   nothing (OpenCycles). Missing customer details hold until they are added. Differing
      *   takeover copies (A5-01) hold until both exist and are the same again. When a rollback
-     *   runs first, due or not, the difference is recorded on the order before a copy is
-     *   removed, and no takeover step ends that hold. A new takeover records a later billing
-     *   date before it writes an older one over it (BillingStateDivergence).
+     *   runs first, due or not, it writes the difference it reads on the order in the save that
+     *   removes the copy, and no takeover step ends that hold. A difference that arises after it
+     *   read the order counts only when the copy it removes has the later billing date. A new
+     *   takeover records only a later billing date that it writes an older one over
+     *   (BillingStateDivergence).
      * - One subscription that cannot be read never stops the others, and the search for them is
      *   bounded (A3-04, HistoricalEnrollment).
      * - A takeover waits for a charge that has a track, and an answer that comes later is written

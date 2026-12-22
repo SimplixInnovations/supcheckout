@@ -15,10 +15,17 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * it again. The copy SUPCheckout reads could then be the old one, and the customer would pay
  * the same cycle twice.
  *
- * A rollback leaves only one of the two copies, and a takeover can write one over the other.
- * Before they do, a difference is recorded on the order itself (RECORD_META, not copied or
- * removed by any takeover step). From then on found() is true for that parent until a person
- * settles it: no later state of the copies proves anything.
+ * A rollback leaves only one of the two copies. It lists every order that has a copy to remove
+ * and whose billing values differ in its own progress before it switches (Rollback, TakeoverState::ROLLBACK_DIFFERED), and the clean-up
+ * writes the record (RECORD_META, which no takeover step copies or removes) in the same save
+ * that removes the copy. An order that cannot be saved keeps both copies and stays on the list
+ * while the clean-up is open. found() is true for a listed or recorded order until a person
+ * settles it: no later state of its copies proves anything.
+ *
+ * Once the rollback has read an order, SUPCheckout itself may change the old name, so from then
+ * on only a billing date that is later under the new name still counts. A new takeover copies
+ * the old name over the new one, and also records only such a later date; an older date and
+ * another attempt or status are overwritten without a record.
  *
  * Finalize records nothing, because it removes no copy that differs: it keeps the one under
  * the old name. A parent that has a value under the new name only loses nothing either; that
@@ -38,7 +45,7 @@ final class BillingStateDivergence {
      *              step dropped one of them.
      */
     public static function found($order) {
-        return self::is_recorded($order) || self::differs($order);
+        return self::is_recorded($order) || self::differing($order) !== array();
     }
 
     /**
@@ -46,41 +53,73 @@ final class BillingStateDivergence {
      * @return bool True when a rollback or a takeover met a difference on this order.
      */
     public static function is_recorded($order) {
-        return OrderCopier::values($order, self::RECORD_META) !== array();
+        return OrderCopier::values($order, self::RECORD_META) !== array()
+            || in_array((int) $order->get_id(), TakeoverState::rollback_differed(), true);
     }
 
     /**
-     * Rollback, before it fills or removes anything on this order.
+     * Adds the record in memory; the caller saves it together with the removal of the copy.
      *
      * @param \WC_Order $order Order, under its lock.
-     * @return bool False when there is a difference that could not be saved.
+     * @return bool Whether it changed. False when there is a record already and no other difference.
      */
-    public static function record($order) {
-        $copies = self::copies($order);
-        foreach ($copies as $pair) {
-            if (in_array(null, $pair, true)) {
-                // The rollback refuses a row it cannot read, and keeps both copies.
-                return true;
-            }
+    public static function add_record($order) {
+        $record = self::json(self::copies($order));
+        $rows = (array) OrderCopier::values($order, self::RECORD_META);
+        $unrecorded = array_filter(self::FIELDS, static function ($legacy) use ($order) {
+            $new = OrderCopier::values($order, Keys::order_meta()[$legacy]);
+            return $new !== array() && $new !== OrderCopier::values($order, $legacy);
+        });
+        if ($rows !== array() && ($unrecorded === array() || in_array($record, $rows, true))) {
+            return false;
         }
-        return !self::differs($order) || self::save($order, $copies);
+        $order->add_meta_data(self::RECORD_META, $record);
+        return true;
     }
 
     /**
-     * Where a takeover step is about to drop the copy under the new name, and the old name is
-     * the one SUPCheckout itself may have written alone since: only a billing date that is
-     * later under the new name is certainly not such a normal change.
+     * @param \WC_Order $order Order.
+     * @return bool True when the billing date under the new name is later than the one under the
+     *              old name, or one of them cannot be read.
+     */
+    public static function has_later_date($order) {
+        $old = self::values($order, self::BILLED);
+        $new = self::values($order, Keys::order_meta()[self::BILLED]);
+        if ($new === array() || ($new === $old && $new !== null)) {
+            return false;
+        }
+        return $new === null || $old === null || self::latest($new) > self::latest($old);
+    }
+
+    /**
+     * A takeover, before it writes the old billing date over a later one. Its own save, read
+     * back also after an exception: the caller drops the later date next.
      *
      * @param \WC_Order $order Order, under its lock.
-     * @return bool False when there is a later date that could not be saved.
+     * @return bool False when there is a later date that is not recorded.
      */
     public static function record_later_date($order) {
-        $copies = self::copies($order);
-        list($old, $new) = $copies[self::BILLED];
-        if ($new === array() || $new === $old || ($new !== null && $old !== null && self::latest($new) <= self::latest($old))) {
+        if (!self::has_later_date($order) || !self::add_record($order)) {
             return true;
         }
-        return self::save($order, $copies);
+        $record = self::json(self::copies($order));
+        try {
+            $order->save();
+        } catch (\Throwable $e) {
+            unset($e); // What is stored decides.
+        }
+        $saved = wc_get_order($order->get_id());
+        return is_object($saved) && in_array($record, (array) OrderCopier::values($saved, self::RECORD_META), true);
+    }
+
+    /**
+     * @param array<string, array{0:list<string>|null, 1:list<string>|null}> $copies Both copies.
+     * @return string The ones that differ; null stands for a value that cannot be read.
+     */
+    private static function json(array $copies) {
+        return (string) wp_json_encode(array_filter($copies, static function ($pair) {
+            return $pair[0] === null || $pair[0] !== $pair[1];
+        }));
     }
 
     /**
@@ -110,58 +149,33 @@ final class BillingStateDivergence {
     }
 
     /**
-     * Its own save, and read back: the caller removes a copy next.
-     *
-     * @param \WC_Order $order  Order.
-     * @param array<string, array{0:list<string>|null, 1:list<string>|null}> $copies Both copies.
-     * @return bool
-     */
-    private static function save($order, array $copies) {
-        $record = (string) wp_json_encode(array_filter($copies, static function ($pair) {
-            return $pair[0] !== $pair[1];
-        }));
-        if (in_array($record, (array) OrderCopier::values($order, self::RECORD_META), true)) {
-            return true;
-        }
-        $order->add_meta_data(self::RECORD_META, $record);
-        try {
-            $order->save();
-            $saved = wc_get_order($order->get_id());
-        } catch (\Throwable $e) {
-            return false;
-        }
-        return is_object($saved) && in_array($record, (array) OrderCopier::values($saved, self::RECORD_META), true);
-    }
-
-    /**
      * @param \WC_Order $order Subscription parent.
-     * @return bool True when the copies differ or cannot be read now.
+     * @return list<string> Old names of the values that differ or cannot be read now.
      */
-    private static function differs($order) {
+    public static function differing($order) {
         $status = TakeoverState::get()['status'];
         if ($status === TakeoverState::IDLE) {
             // Nothing was ever copied.
-            return false;
+            return array();
         }
         // While cut over both names must hold the same value. In every other state one of
         // them may be missing: not copied yet, or already removed by Finalize.
         $both_required = $status === TakeoverState::CUT_OVER || $status === TakeoverState::INVALID;
-        $names = Keys::order_meta();
-        foreach (self::FIELDS as $legacy) {
-            $old = self::values($order, $legacy);
-            $new = self::values($order, $names[$legacy]);
+        $differing = array();
+        foreach (self::copies($order) as $legacy => list($old, $new)) {
             if ($old === null || $new === null) {
-                return true;
+                $differing[] = $legacy;
+                continue;
             }
             $unread = TakeoverState::is_cut_over() ? $old : $new;
             if ($unread === array() && !$both_required) {
                 continue;
             }
             if (self::meaning($legacy, $old) !== self::meaning($legacy, $new)) {
-                return true;
+                $differing[] = $legacy;
             }
         }
-        return false;
+        return $differing;
     }
 
     /**

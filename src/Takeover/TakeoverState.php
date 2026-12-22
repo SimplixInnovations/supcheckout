@@ -62,6 +62,8 @@ final class TakeoverState {
 
     /** Rollback's progress field (Rollback::PROGRESS). */
     public const ROLLBACK_PROGRESS = 'rollback';
+    /** In that field: IDs of the orders whose billing copies differed (BillingStateDivergence). */
+    public const ROLLBACK_DIFFERED = 'billing_differed';
 
     /** Finalize waits this many days after cut_over unless forced. */
     public const FINALIZE_AFTER_DAYS = 30;
@@ -274,6 +276,21 @@ final class TakeoverState {
      */
     private static function removal_complete(array $state) {
         return isset($state[self::ROLLBACK_PROGRESS]['removal_pending']) && $state[self::ROLLBACK_PROGRESS]['removal_pending'] === false;
+    }
+
+    /**
+     * @return list<int> Orders whose billing copies differed, while the clean-up that records
+     *                   it on each of them is open.
+     */
+    public static function rollback_differed() {
+        $state = self::get();
+        $progress = isset($state[self::ROLLBACK_PROGRESS]) && is_array($state[self::ROLLBACK_PROGRESS]) ? $state[self::ROLLBACK_PROGRESS] : array();
+        // Before the transition both copies are still there, and speak for themselves.
+        if (!in_array($state['status'], array(self::ROLLED_BACK, self::PREFLIGHT_OK), true) || empty($progress['removal_pending'])
+            || !isset($progress[self::ROLLBACK_DIFFERED]) || !is_array($progress[self::ROLLBACK_DIFFERED])) {
+            return array();
+        }
+        return array_values(array_map('intval', $progress[self::ROLLBACK_DIFFERED]));
     }
 
     /**

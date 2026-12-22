@@ -25,8 +25,10 @@ defined('ABSPATH') || exit;
  *   names have callbacks, so nothing scheduled is lost;
  * - orders (ORDER_BATCH per step, under the per-order lock): a `supcheckout` payment_method
  *   that an in-flight cut-over request still wrote becomes `upayments` (journaled), and every
- *   new Keys::order_meta() key and Keys::takeover_markers() meta is deleted, in one save(); a
- *   billing date that is still later under the new name is recorded first (BillingStateDivergence);
+ *   new Keys::order_meta() key and Keys::takeover_markers() meta is deleted, in one save(). An
+ *   order in $differed gets its BillingStateDivergence record in that same save. An order that
+ *   is not in it but has a later billing date under the new name is left alone and returned in
+ *   `differed`: the caller saves it to its progress and calls again;
  * - users: every new user key, including H12 provenance under the new prefix;
  * - products: new Keys::product_meta() keys and takeover markers;
  * - options: every new-name option copy, except gateway settings kept for a
@@ -49,6 +51,7 @@ final class CopyRemoval {
     public const DONE = 'done';
     public const LOCKED = 'locked';
     public const FAILED = 'failed';
+    private const DIFFERS = 'differs';
 
     public const AUDIT = 'none:rollback_removal';
 
@@ -85,10 +88,11 @@ final class CopyRemoval {
      * @param RollbackSystem             $system   Cron.
      * @param array<string, mixed>       $progress {phase, cursor}.
      * @param list<string>               $keep     Option copies kept (gateway settings with a `settings_diverged` conflict).
-     * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int}
+     * @param list<int>                  $differed Orders whose billing copies differed.
+     * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int, differed?:int}
      * @throws \RuntimeException When an audit entry cannot be stored.
      */
-    public static function step(RollbackStore $store, RollbackSystem $system, array $progress, array $keep = array()) {
+    public static function step(RollbackStore $store, RollbackSystem $system, array $progress, array $keep = array(), array $differed = array()) {
         self::$removed = 0;
         $phase = isset($progress['phase']) && in_array($progress['phase'], self::ORDER, true) ? (string) $progress['phase'] : self::PHASE_CRON;
         $cursor = isset($progress['cursor']) ? $progress['cursor'] : 0;
@@ -96,7 +100,7 @@ final class CopyRemoval {
             case self::PHASE_CRON:
                 return self::cron($system);
             case self::PHASE_ORDERS:
-                return self::flush_after_batch($store, $phase, self::orders($store, (int) $cursor));
+                return self::flush_after_batch($store, $phase, self::orders($store, (int) $cursor, $differed));
             case self::PHASE_USERS:
                 return self::flush_after_batch($store, $phase, self::users($store, (int) $cursor));
             case self::PHASE_PRODUCTS:
@@ -170,9 +174,10 @@ final class CopyRemoval {
     /**
      * @param RollbackStore $store  Store.
      * @param int           $cursor Last order done.
-     * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int}
+     * @param list<int>     $differed Orders whose billing copies differed.
+     * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int, differed?:int}
      */
-    private static function orders(RollbackStore $store, $cursor) {
+    private static function orders(RollbackStore $store, $cursor, array $differed) {
         $ids = $store->rollback_order_ids_after($cursor, CopyRunner::ORDER_BATCH);
         if ($ids === array()) {
             return self::result(self::CONTINUE_RUN, self::PHASE_USERS, 0);
@@ -180,7 +185,11 @@ final class CopyRemoval {
         $done = $cursor;
         $keys = array_merge(array_values(Keys::order_meta()), Keys::takeover_markers());
         foreach ($ids as $order_id) {
-            $status = self::order($order_id, $keys);
+            $status = self::order($order_id, $keys, in_array((int) $order_id, $differed, true));
+            if ($status === self::DIFFERS) {
+                self::audit('orders', $cursor, $done);
+                return array('differed' => (int) $order_id) + self::result(self::CONTINUE_RUN, self::PHASE_ORDERS, $done);
+            }
             if ($status !== BackSync::SYNCED && $status !== BackSync::MISSING) {
                 self::audit('orders', $cursor, $done);
                 return self::result($status === BackSync::LOCKED ? self::LOCKED : self::FAILED, self::PHASE_ORDERS, $done);
@@ -194,9 +203,10 @@ final class CopyRemoval {
     /**
      * @param int          $order_id Order ID.
      * @param list<string> $keys     New keys and markers.
-     * @return string A BackSync status.
+     * @param bool         $differed Its billing copies differed.
+     * @return string A BackSync status, or self::DIFFERS (nothing written).
      */
-    private static function order($order_id, array $keys) {
+    private static function order($order_id, array $keys, $differed) {
         $token = OrderLock::acquire($order_id);
         if ($token === null) {
             return BackSync::LOCKED;
@@ -206,11 +216,12 @@ final class CopyRemoval {
             if (!is_object($order) || !method_exists($order, 'get_payment_method')) {
                 return BackSync::MISSING;
             }
-            // A date written after BackSync read this order.
-            if (!BillingStateDivergence::record_later_date($order)) {
-                return BackSync::FAILED;
+            if (!$differed && BillingStateDivergence::has_later_date($order)) {
+                // Written after BackSync read this order.
+                return self::DIFFERS;
             }
-            $changed = BackSync::repoint_payment_method($order);
+            $changed = $differed && BillingStateDivergence::add_record($order);
+            $changed = BackSync::repoint_payment_method($order) || $changed;
             $changed = self::delete_keys($order, $keys) || $changed;
             return self::counted(self::save($order, $changed), $changed);
         } finally {

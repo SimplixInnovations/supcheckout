@@ -29,6 +29,10 @@ final class FakeCrudObject {
     public $saves = 0;
     /** @var bool */
     public $fail_next_save = false;
+    /** @var bool save() stores nothing and reports success: WooCommerce swallows an Exception of a hook. */
+    public $lose_saves = false;
+    /** @var string save() stores everything but the rows of this key. */
+    public $lose_key = '';
     /** @var list<array{0:string,1:string}> Every meta mutation: [operation, key]. */
     public $writes = array();
     /** @var list<string> Every setter called on a non-meta field. */
@@ -130,6 +134,13 @@ final class FakeCrudObject {
             $this->fail_next_save = false;
             $this->rows = $this->copy_rows($this->persisted);
             throw new \RuntimeException('synthetic save failure');
+        }
+        if ($this->lose_saves) {
+            $this->rows = $this->copy_rows($this->persisted);
+            return $this->id;
+        }
+        if ($this->lose_key !== '') {
+            $this->remove($this->lose_key);
         }
         $this->persisted = $this->copy_rows($this->rows);
         ++$this->saves;

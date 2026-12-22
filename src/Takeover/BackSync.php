@@ -12,8 +12,10 @@ defined('ABSPATH') || exit;
  * Rollback's new → legacy back-sync (Sub-project 0b Task 10), run only while `cut_over`,
  * under the Quiesce lease and with the official plugin inactive.
  *
- * An order whose billing dates or subscription status differ under the two names is recorded
- * first, in its own save (BillingStateDivergence::record()), so its renewals stay held.
+ * An order whose billing dates or subscription status differ under the two names is reported
+ * as `differed`, so its renewals stay held (BillingStateDivergence). That adds no save here and
+ * stops nothing; when the absent-fill saves the order anyway, the record goes with it, because
+ * afterwards the two names are equal.
  *
  * Absent-fill only (amended after review). While cut over SUPCheckout writes order, user
  * and product meta and Keys::options() under BOTH names (the window model), so a name that
@@ -65,7 +67,7 @@ final class BackSync {
      *
      * @param int  $order_id Order ID.
      * @param bool $meta     Also absent-fill legacy meta (false after the transition).
-     * @return array{status:string, divergent:list<string>}
+     * @return array{status:string, divergent:list<string>, differed?:bool}
      * @throws \RuntimeException When a journal entry cannot be stored (nothing is written).
      */
     public static function order($order_id, $meta) {
@@ -79,19 +81,39 @@ final class BackSync {
             if (!is_object($order) || !method_exists($order, 'get_payment_method')) {
                 return self::outcome(self::MISSING);
             }
-            // The removal of the new names would drop the evidence that the two copies differed.
-            if ($meta && !BillingStateDivergence::record($order)) {
-                return self::outcome(self::FAILED);
+            $differing = $meta && self::has_new_name($order) ? BillingStateDivergence::differing($order) : array();
+            foreach ($differing as $legacy) {
+                if (OrderCopier::values($order, $legacy) === array() && OrderCopier::values($order, Keys::order_meta()[$legacy]) !== array()) {
+                    BillingStateDivergence::add_record($order);
+                    break;
+                }
             }
             $sync = $meta ? self::object_meta($order, Keys::order_meta(), 'order_meta', (string) $order_id) : array('changed' => false, 'divergent' => array());
             if ($sync === null) {
                 return self::outcome(self::FAILED);
             }
             $changed = self::repoint_payment_method($order) || $sync['changed'];
-            return self::outcome(self::save($order, $changed), $sync['divergent']);
+            $names = array_map(static function ($legacy) use ($order_id) {
+                return 'order_meta:' . $order_id . '/' . $legacy;
+            }, $differing);
+            return array('differed' => $differing !== array())
+                + self::outcome(self::save($order, $changed), array_values(array_unique(array_merge($sync['divergent'], $names))));
         } finally {
             OrderLock::release($order_id, $token);
         }
+    }
+
+    /**
+     * @param object $order WooCommerce order.
+     * @return bool False when the order was never copied, so the removal drops nothing of it.
+     */
+    private static function has_new_name($order) {
+        foreach (Keys::order_meta() as $new_key) {
+            if (OrderCopier::values($order, $new_key) !== array()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
