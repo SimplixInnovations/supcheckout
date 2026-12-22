@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-22T17:39:30+00:00\n"
+"POT-Creation-Date: 2026-12-22T22:06:37+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -808,134 +808,138 @@ msgstr ""
 msgid "UPayments accepted a payment request (order ID %s), but SUPCheckout could not record it because another process was updating the order, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:359
+#: src/Payment/PaymentLifecycle.php:387
 msgid "SUPCheckout has not received a UPayments callback for this order. This is usual for an abandoned payment; if the customer reports paying, check the UPayments merchant dashboard before fulfilling the order."
 msgstr ""
 
 #. translators: %s: UPayments order ID of the payment request.
-#: src/Payment/PaymentLifecycle.php:674
+#: src/Payment/PaymentLifecycle.php:699
 #, php-format
 msgid "SUPCheckout received no UPayments callback for a payment request on this order (order ID %s), and the automatic lookup returned a different payment. SUPCheckout did not use it and left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order."
 msgstr ""
 
 #. translators: %s: UPayments order ID of the payment request.
-#: src/Payment/PaymentLifecycle.php:677
+#: src/Payment/PaymentLifecycle.php:702
 #, php-format
 msgid "SUPCheckout received no UPayments callback for a payment request on this order (order ID %s). The automatic lookup found a payment, but the details UPayments returned could not be used, so SUPCheckout left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1552
+#: src/Payment/PaymentLifecycle.php:1580
 msgid "SUPCheckout dropped some queued UPayments payment checks for this order; review the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1591
+#: src/Payment/PaymentLifecycle.php:1619
 #, php-format
 msgid "SUPCheckout for UPayments could not verify a callback for another payment attempt on this order (track %s). Check the UPayments merchant dashboard for a captured payment."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1600
+#: src/Payment/PaymentLifecycle.php:1628
 #, php-format
 msgid "UPayments still reports another payment attempt on this order (track %s) as not completed. SUPCheckout stopped checking it automatically; if the UPayments dashboard later shows it captured, review this order."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1919
+#: src/Payment/PaymentLifecycle.php:1947
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not apply it. Review the order against the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1922
+#: src/Payment/PaymentLifecycle.php:1950
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s) whose amount or currency no longer matches the order. SUPCheckout did not apply it. Review it in the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1936
+#: src/Payment/PaymentLifecycle.php:1964
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not mark the order paid. Review the order against the UPayments merchant dashboard before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1939
+#: src/Payment/PaymentLifecycle.php:1967
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose currency does not match the order currency. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1942
+#: src/Payment/PaymentLifecycle.php:1970
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose amount does not match the order total. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2028
+#: src/Payment/PaymentLifecycle.php:2056
 msgid "UPayments confirmed a captured payment for this order, but WooCommerce could not record it. SUPCheckout for UPayments will retry; if the order stays unpaid, review it manually."
 msgstr ""
 
 #. translators: %s: UPayments payment ID.
-#: src/Payment/PaymentLifecycle.php:2083
+#: src/Payment/PaymentLifecycle.php:2111
 #, php-format
 msgid "UPayments captured a payment (payment ID %s) for this order after its payment method was changed. SUPCheckout did not mark the order paid. Check whether the customer also paid another way, and refund in the UPayments merchant dashboard if so."
 msgstr ""
 
 #. translators: %s: UPayments payment ID of the extra capture.
-#: src/Payment/PaymentLifecycle.php:2086
+#: src/Payment/PaymentLifecycle.php:2114
 #, php-format
 msgid "UPayments captured an additional payment (payment ID %s) for this already-paid order. The customer may have been charged twice. Refund it in the UPayments merchant dashboard; SUPCheckout does not refund automatically."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2296
+#: src/Payment/PaymentLifecycle.php:2324
 #, php-format
 msgid "UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2322
+#: src/Payment/PaymentLifecycle.php:2350
 msgid "UPayments reports this payment as cancelled. The result is not final, so the order is marked as failed and SUPCheckout checks it again for a limited time."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2324
+#: src/Payment/PaymentLifecycle.php:2352
 msgid "UPayments reports this payment as not completed. The result is not final, so SUPCheckout checks it again for a limited time."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2326
+#: src/Payment/PaymentLifecycle.php:2354
 msgid "UPayments authenticated payment result is terminal failure."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2328
+#: src/Payment/PaymentLifecycle.php:2356
 msgid "UPayments authenticated payment result is cancelled."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2411
+#: src/Payment/PaymentLifecycle.php:2439
 msgid "SUPCheckout could not schedule the automatic UPayments payment check for this order. Verify the payment in the UPayments merchant dashboard before fulfilling it."
 msgstr ""
 
 #. translators: %s: UPayments payment result, for example Partially Captured.
-#: src/Payment/PaymentLifecycle.php:2438
+#: src/Payment/PaymentLifecycle.php:2466
 #, php-format
 msgid "UPayments reports a final result for this payment (%s) that SUPCheckout does not apply automatically. The order was not marked as paid. Review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2442
+#: src/Payment/PaymentLifecycle.php:2470
 msgid "UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created, but only while the order is still pending or failed. If the order is not paid by then, or its status changes first, review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2444
+#: src/Payment/PaymentLifecycle.php:2472
 msgid "SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2712
+#: src/Payment/PaymentLifecycle.php:2741
 msgid "Your payment was cancelled. You can try again when you are ready."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2721
+#: src/Payment/PaymentLifecycle.php:2750
 msgid "We are confirming your payment with UPayments. You will receive your order confirmation once it is verified."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2736
+#: src/Payment/PaymentLifecycle.php:2765
 msgid "Your payment was not completed. Please try again or choose another payment method."
+msgstr ""
+
+#: src/Payment/UnpaidOrderHold.php:108
+msgid "UPayments sent a notification for this order, but SUPCheckout could not check it with UPayments yet, so the customer may have paid. The order stays pending instead of being cancelled as unpaid, until UPayments answers or for at most 48 hours after the order was created. Check the API key and the Secret Key (HMAC) in the gateway settings, and look up this payment in the UPayments merchant dashboard."
 msgstr ""
 
 #: src/Privacy/PersonalData.php:67
@@ -1494,7 +1498,7 @@ msgid "The store currency is supported by UPayments."
 msgstr ""
 
 #: src/Takeover/Onboarding/Checks.php:233
-#: src/Takeover/Preflight.php:527
+#: src/Takeover/Preflight.php:535
 msgid "The store currency is not supported by UPayments. Switch the store to a supported currency first."
 msgstr ""
 
@@ -1632,133 +1636,137 @@ msgstr ""
 msgid "The store is back on the UPayments gateway settings and SUPCheckout keeps taking payments. Activating the plugin named \"UPayments\" (by UPayments Company) is optional: an administrator can activate it on the Plugins screen if it should take payments instead. SUPCheckout then pauses, so do it only after the payments started before the rollback have completed."
 msgstr ""
 
-#: src/Takeover/Preflight.php:275
+#: src/Takeover/Preflight.php:276
 msgid "The official UPayments plugin is active. SUPCheckout stays paused until UPayments is deactivated on the Plugins screen; the switch stops before its last step until then."
 msgstr ""
 
-#: src/Takeover/Preflight.php:299
+#: src/Takeover/Preflight.php:300
 msgid "The official UPayments plugin is network-activated. The switch works one site at a time and deactivating the plugin would turn it off on every site, so it is not supported. Activate the official plugin per site first."
 msgstr ""
 
-#: src/Takeover/Preflight.php:324
+#: src/Takeover/Preflight.php:325
 msgid "Gateway settings the switch would copy."
 msgstr ""
 
-#: src/Takeover/Preflight.php:359
+#: src/Takeover/Preflight.php:360
 msgid "The takeover journal cannot be read, so the switch cannot tell its own earlier copies from other values. Nothing was changed. Restore the journal options (supcheckout_takeover_journal_v1*) from a backup before switching."
 msgstr ""
 
 #. translators: %s: comma-separated option names.
-#: src/Takeover/Preflight.php:362
+#: src/Takeover/Preflight.php:363
 #, php-format
 msgid "SUPCheckout options kept from an earlier switch differ from the UPayments values the switch would copy: %s. The switch would stop at the last step, after copying every order, so it is blocked now; nothing was changed. Before switching nothing reads these options: reconcile the UPayments gateway settings first if you want to keep a change made after the earlier switch, then delete each listed option (for example: wp option delete woocommerce_supcheckout_settings) and run the preflight again."
 msgstr ""
 
 #. translators: %d: number of orders.
-#: src/Takeover/Preflight.php:398
+#: src/Takeover/Preflight.php:399
 #, php-format
 msgid "The switch copies the UPayments data of up to %d orders and saves each changed order once; a rollback or Finalize saves them again. WooCommerce reports every save as an order update, so order.updated webhooks, analytics imports and other order-update automations run for these orders. No payment data or order status changes."
 msgstr ""
 
-#: src/Takeover/Preflight.php:422
+#: src/Takeover/Preflight.php:426
 msgid "No Secret Key (HMAC) is saved. UPayments rejects requests that are not signed with it, so SUPCheckout sends none and checkout cannot work. Enter your Secret Key (HMAC) from the UPayments dashboard → Payment Gateway Details → Merchant API Detail in the gateway settings before switching."
 msgstr ""
 
-#: src/Takeover/Preflight.php:439
+#: src/Takeover/Preflight.php:428
+msgid "If the UPayments plugin has no field for this key, deactivate that plugin and enter the key in the SUPCheckout gateway settings."
+msgstr ""
+
+#: src/Takeover/Preflight.php:447
 msgid "The saved API key was not checked: no Secret Key (HMAC) is saved, and every UPayments request must be signed with it."
 msgstr ""
 
-#: src/Takeover/Preflight.php:442
+#: src/Takeover/Preflight.php:450
 msgid "UPayments rejected the request signature: check the Secret Key (HMAC) and the server clock, then run the preflight again before switching."
 msgstr ""
 
-#: src/Takeover/Preflight.php:445
+#: src/Takeover/Preflight.php:453
 msgid "No UPayments API key is saved in the gateway settings. Save a valid key before switching."
 msgstr ""
 
-#: src/Takeover/Preflight.php:448
+#: src/Takeover/Preflight.php:456
 msgid "The saved API key could not be checked because UPayments allows one availability request per minute. Run the preflight again in a minute."
 msgstr ""
 
-#: src/Takeover/Preflight.php:462
+#: src/Takeover/Preflight.php:470
 msgid "UPayments did not confirm the saved API key. Check the key and the test-mode setting, wait a minute and run the preflight again before switching."
 msgstr ""
 
 #. translators: %d: HTTP status code UPayments (or its proxy) returned, for example 502.
-#: src/Takeover/Preflight.php:477
+#: src/Takeover/Preflight.php:485
 #, php-format
 msgid "UPayments did not answer (HTTP %d)."
 msgstr ""
 
-#: src/Takeover/Preflight.php:478
+#: src/Takeover/Preflight.php:486
 msgid "UPayments did not answer (no HTTP response)."
 msgstr ""
 
-#: src/Takeover/Preflight.php:479
+#: src/Takeover/Preflight.php:487
 msgid "The UPayments service looks unavailable right now; your key and settings were not judged. Run the preflight again later."
 msgstr ""
 
-#: src/Takeover/Preflight.php:500
+#: src/Takeover/Preflight.php:508
 msgid "UPayments account mode and the payment methods it enables."
 msgstr ""
 
 #. translators: %d: number of pending orders.
-#: src/Takeover/Preflight.php:543
+#: src/Takeover/Preflight.php:551
 #, php-format
 msgid "%d pending UPayments orders from the last 48 hours may still be paid through an open payment link. Their callbacks keep working after the switch."
 msgstr ""
 
 #. translators: 1: orders whose data differs, 2: orders compared.
-#: src/Takeover/Preflight.php:595
+#: src/Takeover/Preflight.php:603
 #, php-format
 msgid "%1$d of %2$d sampled orders hold UPayments data that differs between the order tables and the posts tables. The switch copies the values WooCommerce reads (the order tables)."
 msgstr ""
 
 #. translators: %d: number of orders.
-#: src/Takeover/Preflight.php:642
+#: src/Takeover/Preflight.php:650
 #, php-format
 msgid "%d orders hold several UPayments public-status rows. The switch keeps every row."
 msgstr ""
 
 #. translators: %d: number of subscriptions.
-#: src/Takeover/Preflight.php:674
+#: src/Takeover/Preflight.php:682
 #, php-format
 msgid "%d subscriptions have more than one renewal order on the same billing date. Review them before switching; the switch never merges or deletes orders."
 msgstr ""
 
-#: src/Takeover/Preflight.php:692
+#: src/Takeover/Preflight.php:700
 msgid "The official UPayments plugin left a debug.log file in its plugin folder that can contain your API key. Delete the file and rotate the API key. The switch never reads or copies it."
 msgstr ""
 
-#: src/Takeover/Preflight.php:733
+#: src/Takeover/Preflight.php:741
 msgid "WooCommerce gateway settings refer to the UPayments gateway. The switch translates them."
 msgstr ""
 
-#: src/Takeover/Preflight.php:737
+#: src/Takeover/Preflight.php:745
 msgid "Settings saved by other plugins refer to the UPayments gateway. Review them: the switch reports them and does not change them."
 msgstr ""
 
-#: src/Takeover/Preflight.php:813
+#: src/Takeover/Preflight.php:821
 msgid "The SUPCheckout payment callback address did not answer a test request with success, so UPayments could not reach it either. Check firewalls, maintenance mode, login walls, caches and security plugins."
 msgstr ""
 
-#: src/Takeover/Preflight.php:841
+#: src/Takeover/Preflight.php:849
 msgid "A cache answered the payment callback test request. Exclude wc-api requests from page, server and CDN caching so every callback reaches the store."
 msgstr ""
 
-#: src/Takeover/Preflight.php:857
+#: src/Takeover/Preflight.php:865
 msgid "Data written only by the official UPayments plugin was found. SUPCheckout never deletes another plugin's data, not even at Finalize: Finalize lists what remains so you can remove it with that plugin's own tools or leave it."
 msgstr ""
 
-#: src/Takeover/Preflight.php:903
+#: src/Takeover/Preflight.php:911
 msgid "User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept. SUPCheckout reads it only to include it, masked, in a shopper's personal data export, and never changes or deletes it. The count covers every user of this WordPress installation (the whole network on multisite)."
 msgstr ""
 
-#: src/Takeover/Preflight.php:928
+#: src/Takeover/Preflight.php:936
 msgid "An unused UPayments subscriptions table exists. It is reported only and never changed."
 msgstr ""
 
-#: src/Takeover/Preflight.php:945
+#: src/Takeover/Preflight.php:953
 msgid "Leftovers from the official UPayments plugin were found. Review them; the switch never deletes pages or changes checkout fields."
 msgstr ""
 
