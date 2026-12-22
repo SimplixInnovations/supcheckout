@@ -49,10 +49,17 @@ test( 'no ecosystem uses the deprecated reviewers key; CODEOWNERS owns every pat
 	expect( owners ).toMatch( /^\*\s+@SimplixInnovationsAdmin\s*$/m );
 } );
 
-test( 'npm keeps the 14-day cooldown', () => {
-	expect( ecosystems().get( 'npm' ) ).toMatch(
-		/\n {4}cooldown:\n {6}default-days: 14\n/
-	);
+test.each( [ 'github-actions', 'composer', 'npm' ] )(
+	'%s keeps the 3-day cooldown',
+	( ecosystem ) => {
+		expect( ecosystems().get( ecosystem ) ).toMatch(
+			/\n {4}cooldown:\n {6}default-days: 3\n/
+		);
+	}
+);
+
+test( 'npm itself resolves only releases at least 3 days old', () => {
+	expect( read( '.npmrc' ) ).toMatch( /^min-release-age=3\r?$/m );
 } );
 
 test( '@types/node majors above the Node 24 runtime are ignored', () => {

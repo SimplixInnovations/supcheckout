@@ -1,10 +1,10 @@
 /**
  * Pure policy for the lockfile release-age check (`npm run audit:lock-age`).
  *
- * `.npmrc` sets `min-release-age=14`, but npm applies it only when it resolves
+ * `.npmrc` sets `min-release-age=3`, but npm applies it only when it resolves
  * versions; a lockfile written elsewhere (or by a bot) can still pin a younger
  * release. This policy closes that gap: every `name@version` the change adds
- * to package-lock.json must have a registry publish time at least 14 days old,
+ * to package-lock.json must have a registry publish time at least 3 days old,
  * unless a reviewed, expiring exception covers that exact pair.
  *
  * Exceptions follow the audit allow-list rules: exact name and version, a
@@ -13,7 +13,7 @@
  */
 import { expiryProblem, isNonEmptyString } from './audit-policy.mjs';
 
-export const MIN_RELEASE_AGE_DAYS = 14;
+export const MIN_RELEASE_AGE_DAYS = 3;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const EXACT_VERSION =

@@ -1,5 +1,5 @@
 /**
- * Lockfile release-age check (the 14-day `min-release-age` floor, enforced on
+ * Lockfile release-age check (the 3-day `min-release-age` floor, enforced on
  * package-lock.json itself).
  *
  * Diffs package-lock.json against the merge-base with origin/main (against
