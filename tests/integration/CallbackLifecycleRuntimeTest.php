@@ -28,8 +28,10 @@ function supcheckout_r5_make_order($user_id, $suffix = '1') {
     return $fresh instanceof WC_Order ? $fresh : $order;
 }
 
-function supcheckout_r5_process($order, $result) {
+// $final: the JSON isTerminalStatus of the transaction; null leaves the field out.
+function supcheckout_r5_process($order, $result, $final = null) {
     $GLOBALS['supcheckout_r5_result'] = $result;
+    $GLOBALS['supcheckout_r5_final'] = $final;
     $GLOBALS['supcheckout_r5_requested'] = (string) $order->get_meta('UPayments_order_id');
     $GLOBALS['supcheckout_r5_order_id'] = (int) $order->get_id();
     $GLOBALS['supcheckout_r5_amount'] = wc_format_decimal($order->get_total(), 3);
@@ -52,6 +54,9 @@ function supcheckout_r5_process($order, $result) {
             'payment_type' => 'cc',
             'reference' => (string) $GLOBALS['supcheckout_r5_order_id'],
         );
+        if ($GLOBALS['supcheckout_r5_final'] !== null) {
+            $tx['isTerminalStatus'] = $GLOBALS['supcheckout_r5_final'];
+        }
         return array(
             'headers' => array(),
             'body' => json_encode(array('status' => true, 'data' => array('transaction' => $tx))),
@@ -169,18 +174,71 @@ if ($fresh_failed instanceof WC_Order) {
     supcheckout_cert_assert((string) $fresh_failed->get_meta('_upay_verified_capture') !== '1', 'FAILED has no verified capture');
 }
 
-// --- CANCELED on unpaid ---
+// --- CANCELED on unpaid, final ---
 $cancelled = supcheckout_r5_make_order($user_id, 'can');
-$outcome = supcheckout_r5_process($cancelled, 'CANCELED');
+$outcome = supcheckout_r5_process($cancelled, 'CANCELED', true);
 supcheckout_cert_note('canceled outcome=' . json_encode($outcome));
 supcheckout_cert_assert(is_array($outcome) && ($outcome['state'] ?? '') === 'cancelled', 'CANCELED outcome.state=cancelled');
 supcheckout_cert_assert(is_array($outcome) && ($outcome['reason'] ?? '') === 'provider_cancelled', 'CANCELED outcome.reason=provider_cancelled');
 $fresh_can = wc_get_order($cancelled->get_id());
 if ($fresh_can instanceof WC_Order) {
-    supcheckout_cert_assert($fresh_can->has_status('cancelled'), 'CANCELED persists Woo status cancelled');
+    supcheckout_cert_assert($fresh_can->has_status('cancelled'), 'a final CANCELED persists Woo status cancelled');
     supcheckout_cert_assert(!$fresh_can->is_paid(), 'CANCELED is not paid');
     supcheckout_cert_assert((string) $fresh_can->get_meta('_upay_verified_capture') !== '1', 'CANCELED has no verified capture');
 }
+
+// --- Negative results UPayments has not flagged as final: failed, re-checked, still payable ---
+// The sweep's own query, on whichever order storage this cell runs.
+function supcheckout_r5_sweep_selects($order_id) {
+    $query = new ReflectionMethod(\Simplixi\SUPCheckout\Payment\ReconciliationSweep::class, 'query');
+    if (PHP_VERSION_ID < 80100) {
+        $query->setAccessible(true);
+    }
+    $ids = $query->invoke(null, array('failed'), '>' . (time() - DAY_IN_SECONDS), PaymentLifecycle::sweep_candidate_meta_query('failed'), 100);
+    return in_array((int) $order_id, $ids, true);
+}
+$force_stock = static function () { return 'yes'; };
+add_filter('pre_option_woocommerce_manage_stock', $force_stock);
+$stocked = new WC_Product_Simple();
+$stocked->set_name('R5 stocked product');
+$stocked->set_regular_price('5');
+$stocked->set_manage_stock(true);
+$stocked->set_stock_quantity(10);
+$stocked->save();
+$expected_stock = 10;
+$late_orders = array();
+foreach (array('CANCELED' => 'cancelled', 'FAILED' => 'failed') as $r5_result => $r5_state) {
+    $late = supcheckout_r5_make_order($user_id, 'late-' . $r5_state);
+    $late->add_product(wc_get_product($stocked->get_id()), 1);
+    $late->calculate_totals();
+    $late->save();
+    $late_orders[] = $late;
+    $late_id = (int) $late->get_id();
+
+    $outcome = supcheckout_r5_process(wc_get_order($late_id), $r5_result, false);
+    $fresh_late = wc_get_order($late_id);
+    supcheckout_cert_assert(($outcome['state'] ?? '') === $r5_state, "a non-final {$r5_result} still reports {$r5_state} to the customer");
+    supcheckout_cert_assert($fresh_late->has_status('failed') && $fresh_late->needs_payment(), "a non-final {$r5_result} leaves the Woo order failed and payable");
+    supcheckout_cert_assert(PaymentLifecycle::has_scheduled_reconciliation($late_id), "a non-final {$r5_result} schedules a re-check");
+    supcheckout_cert_assert(supcheckout_r5_sweep_selects($late_id), "the hourly sweep query selects the non-final {$r5_result} order");
+    supcheckout_cert_assert((int) wc_get_product($stocked->get_id())->get_stock_quantity() === $expected_stock, "a non-final {$r5_result} does not change stock");
+
+    $outcome = supcheckout_r5_process($fresh_late, 'CAPTURED', true);
+    $expected_stock--;
+    $paid_late = wc_get_order($late_id);
+    supcheckout_cert_assert(($outcome['state'] ?? '') === 'captured' && $paid_late->is_paid(), "a late CAPTURED after a non-final {$r5_result} pays the order");
+    supcheckout_cert_assert((int) wc_get_product($stocked->get_id())->get_stock_quantity() === $expected_stock, "a late CAPTURED after a non-final {$r5_result} reduces stock once");
+    supcheckout_cert_assert(!PaymentLifecycle::has_scheduled_reconciliation($late_id), "a late CAPTURED after a non-final {$r5_result} ends the re-checks");
+    supcheckout_r5_process($paid_late, 'CAPTURED', true);
+    supcheckout_cert_assert((int) wc_get_product($stocked->get_id())->get_stock_quantity() === $expected_stock, "a duplicate CAPTURED after {$r5_result} reduces no more stock");
+}
+$final_failed = supcheckout_r5_make_order($user_id, 'final');
+supcheckout_r5_process($final_failed, 'NOT CAPTURED', true);
+$final_failed_id = (int) $final_failed->get_id();
+supcheckout_cert_assert(wc_get_order($final_failed_id)->has_status('failed'), 'a final NOT CAPTURED fails the order');
+supcheckout_cert_assert(!PaymentLifecycle::has_scheduled_reconciliation($final_failed_id), 'a final NOT CAPTURED schedules no re-check');
+supcheckout_cert_assert(!supcheckout_r5_sweep_selects($final_failed_id), 'the hourly sweep query leaves out a final NOT CAPTURED order');
+remove_filter('pre_option_woocommerce_manage_stock', $force_stock);
 
 // --- PENDING ---
 $pending = supcheckout_r5_make_order($user_id, 'pend');
@@ -243,11 +301,12 @@ if ($fresh_ref instanceof WC_Order) {
 }
 
 wp_set_current_user(0);
-foreach (array($order, $failed, $cancelled, $pending, $indet, $refunded) as $o) {
+foreach (array_merge(array($order, $failed, $cancelled, $final_failed, $pending, $indet, $refunded), $late_orders) as $o) {
     if ($o instanceof WC_Order) {
         $o->delete(true);
     }
 }
+$stocked->delete(true);
 wp_delete_user($user_id);
 
 supcheckout_cert_note('R5 real-Woo callback lifecycle certification complete');

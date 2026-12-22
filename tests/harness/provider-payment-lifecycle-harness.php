@@ -684,9 +684,9 @@ namespace {
     same($out['state'], 'failed', 'authenticated FAILED becomes Woo failed');
     same($order->get_status(), 'failed', 'Woo failed status');
     same($order->payment_complete_calls, 0, 'FAILED never completes payment');
-    list($gateway, $order) = reset_fixture(541); set_provider_transaction(transaction_for($order, 'CANCELED'));
+    list($gateway, $order) = reset_fixture(541); set_provider_transaction(array('isTerminalStatus' => true) + transaction_for($order, 'CANCELED'));
     $out = PaymentLifecycle::process_order_status($gateway, $order, 'track-abc', 'webhook');
-    same($out['state'], 'cancelled', 'authenticated CANCELED becomes Woo cancelled');
+    same($out['state'], 'cancelled', 'authenticated final CANCELED becomes Woo cancelled');
     same($order->get_status(), 'cancelled', 'Woo cancelled status');
     list($gateway, $order) = reset_fixture(542); set_provider_transaction(transaction_for($order, 'PENDING', 'track-pending', null));
     $out = PaymentLifecycle::process_order_status($gateway, $order, 'track-pending', 'webhook');
@@ -2559,7 +2559,7 @@ namespace {
         array('NOT CAPTURED', 'failed', 'provider_failed', 'failed', true, 'NOT CAPTURED', 'failed', 1, true),
         array('FAILED', 'failed', 'provider_failed', 'failed', true, 'FAILED', 'failed', 1, true),
         array('ERROR', 'failed', 'provider_failed', 'failed', true, 'ERROR', 'failed', 1, true),
-        array('CANCELED', 'cancelled', 'provider_cancelled', 'cancelled', true, 'CANCELED', 'cancelled', 1, false),
+        array('CANCELED', 'cancelled', 'provider_cancelled', 'failed', true, 'CANCELED', 'cancelled', 1, true),
         array('VOIDED', 'pending', 'indeterminate', 'pending', true, 'VOIDED', '', 0, true),
         array('Partially Captured', 'pending', 'indeterminate', 'pending', true, 'Partially Captured', '', 0, true),
         array('REFUND', 'pending', 'indeterminate', 'pending', true, 'REFUND', '', 0, true),
@@ -2567,7 +2567,7 @@ namespace {
         array('REFUND CANCELLED', 'pending', 'indeterminate', 'pending', true, 'REFUND CANCELLED', '', 0, true),
         // Not in the UPayments docs (the official plugin's spellings, and unknown values).
         array('FAILURE', 'failed', 'provider_failed', 'failed', true, 'FAILURE', 'failed', 1, true),
-        array('CANCELLED', 'cancelled', 'provider_cancelled', 'cancelled', true, 'CANCELLED', 'cancelled', 1, false),
+        array('CANCELLED', 'cancelled', 'provider_cancelled', 'failed', true, 'CANCELLED', 'cancelled', 1, true),
         array('SUCCESS', 'pending', 'indeterminate', 'pending', true, 'SUCCESS', '', 0, true),
         array('captured', 'pending', 'indeterminate', 'pending', true, 'captured', '', 0, true),
     );
@@ -2575,6 +2575,9 @@ namespace {
     foreach (array('NOT CAPTURED', 'FAILED', 'ERROR', 'CANCELED', 'FAILURE', 'CANCELLED') as $nt_result) {
         $nt_final[$nt_result] = array(4 => false, 8 => false);
     }
+    // C3: only a final cancellation cancels the WooCommerce order.
+    $nt_final['CANCELED'][3] = 'cancelled';
+    $nt_final['CANCELLED'][3] = 'cancelled';
     $nt_run_row = function ($id, $result, $flag) use ($nt_state, $nt_tx, $nt_webhook, $nt_scheduled, $nt_result_meta) {
         list($gateway, $order) = reset_fixture($id);
         $order->created = time() - 600;
@@ -2600,7 +2603,7 @@ namespace {
     }
 
     // NT-1 (P4): a late CAPTURED webhook for the same track still pays a failed or cancelled order.
-    foreach (array('NOT CAPTURED' => 'failed', 'FAILED' => 'failed', 'ERROR' => 'failed', 'CANCELED' => 'cancelled') as $nt_result => $nt_status) {
+    foreach (array('NOT CAPTURED' => 'failed', 'FAILED' => 'failed', 'ERROR' => 'failed', 'CANCELED' => 'failed') as $nt_result => $nt_status) {
         list($gateway, $order) = reset_fixture(++$nt_id);
         $nt_webhook($gateway, $order, $nt_tx($order, $nt_result));
         same($order->get_status(), $nt_status, "NT-1 {$nt_result} leaves the order {$nt_status}");
@@ -2764,6 +2767,26 @@ namespace {
     $u2_provider($nt_txs);
     $nt_lookups = $u2_sweep();
     same(array(count($nt_lookups), in_array('track-due', $nt_lookups, true), $order->get_status()), array(10, true, 'processing'), 'NT-5.10 a pending order that is due is swept before failed orders, inside the batch of 10');
+
+    // NT-6 (C3): a cancellation that is not final fails the order instead of cancelling it,
+    // so it stays payable and inside the sweep. The customer still lands on checkout with
+    // the cancellation notice.
+    foreach (array('CANCELED', 'CANCELLED') as $nt_result) {
+        foreach (array('absent' => 'failed', 'true' => 'cancelled') as $nt_flag => $nt_status) {
+            list($gateway, $order) = reset_fixture(++$nt_id);
+            $out = $nt_webhook($gateway, $order, $nt_tx($order, $nt_result, $nt_flag === 'true' ? true : 'absent'));
+            same(array($order->get_status(), $order->get_meta('UPayments_Result'), $order->get_meta('UPayments_WHS'), $nt_scheduled($nt_id)),
+                array($nt_status, $nt_result, 'cancelled', $nt_flag !== 'true'), "NT-6 {$nt_result} with the flag {$nt_flag} leaves the order {$nt_status}");
+            $r = PaymentLifecycle::browser_redirect(false, $out, $gw_with_return, $order);
+            same(array($r['url'], $r['notice']['type'], $r['notice']['message']),
+                array('https://shop.test/checkout/', 'notice', 'Your payment was cancelled. You can try again when you are ready.'), "NT-6 {$nt_result} with the flag {$nt_flag} returns the customer to checkout with the cancellation notice");
+        }
+    }
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_webhook($gateway, $order, $nt_tx($order, 'CANCELED'));
+    ok(strpos($order->notes[0], 'cancelled') !== false && strpos($order->notes[0], 'not final') !== false, 'NT-6 the order note says the payment was cancelled and that this is not final');
+    $nt_recheck($nt_id, $nt_tx($order, 'CANCELED', true));
+    same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_final_meta)), array('cancelled', false, 1), 'NT-6 a cancellation that becomes final cancels the order and ends the re-checks');
 
     \Simplixi\SUPCheckout\Payment\reset_state();
 

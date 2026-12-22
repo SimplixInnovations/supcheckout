@@ -1745,6 +1745,10 @@ final class PaymentLifecycle {
      * can pay again. Only a final result ends the re-checks: any other one can still
      * become CAPTURED, and UPayments does not resend a webhook that was lost.
      *
+     * Only a final cancellation cancels the WooCommerce order. One that can still become
+     * CAPTURED fails it: the customer can pay a failed order again, and the hourly sweep
+     * still covers it. What the customer sees stays "cancelled".
+     *
      * @param object $order           Fresh order, under the order lock.
      * @param string $track_id        The attempt's trusted track.
      * @param string $classification  ProviderResult::FAILED or ProviderResult::CANCELLED.
@@ -1753,7 +1757,8 @@ final class PaymentLifecycle {
      * @return array Lifecycle outcome.
      */
     private static function settle_negative($order, $track_id, $classification, $provider_result, $is_final) {
-        $target = $classification === ProviderResult::CANCELLED ? 'cancelled' : 'failed';
+        $shown = $classification === ProviderResult::CANCELLED ? 'cancelled' : 'failed';
+        $target = $is_final ? $shown : 'failed';
         $seen_before = (string) $order->get_meta(self::NEGATIVE_SINCE_META) !== '';
         if (!$is_final && !$seen_before) {
             $order->update_meta_data(self::NEGATIVE_SINCE_META, time());
@@ -1764,7 +1769,7 @@ final class PaymentLifecycle {
             $applied = false;
             $order->save();
         } else {
-            $applied = self::apply_terminal($order, $target, $provider_result, $is_final);
+            $applied = self::apply_terminal($order, $target, $provider_result, $is_final, $shown);
         }
 
         if ($is_final || (method_exists($order, 'is_paid') && $order->is_paid())) {
@@ -1772,10 +1777,10 @@ final class PaymentLifecycle {
         } else {
             self::schedule_reconciliation($order, self::NEGATIVE_RECHECK_REASON, $track_id);
         }
-        return self::outcome($applied ? $target : 'unchanged', $applied ? 'provider_' . $target : 'terminal_transition_blocked');
+        return self::outcome($applied ? $shown : 'unchanged', $applied ? 'provider_' . $shown : 'terminal_transition_blocked');
     }
 
-    private static function apply_terminal($order, $target_status, $provider_result, $is_final) {
+    private static function apply_terminal($order, $target_status, $provider_result, $is_final, $public_status) {
         if (self::is_verified_capture($order) || self::is_refunded($order)) {
             return false;
         }
@@ -1788,9 +1793,11 @@ final class PaymentLifecycle {
         }
 
         Keys::update_order_meta($order, 'UPayments_Result', (string) $provider_result);
-        Keys::update_order_meta($order, self::PUBLIC_STATUS_META, $target_status);
+        Keys::update_order_meta($order, self::PUBLIC_STATUS_META, $public_status);
         if ((string) $order->get_status() !== $target_status) {
-            if (!$is_final) {
+            if (!$is_final && $public_status === 'cancelled') {
+                $note = __('UPayments reports this payment as cancelled. The result is not final, so the order is marked as failed and SUPCheckout checks it again for a limited time.', 'supcheckout');
+            } elseif (!$is_final) {
                 $note = __('UPayments reports this payment as not completed. The result is not final, so SUPCheckout checks it again for a limited time.', 'supcheckout');
             } elseif ($target_status === 'failed') {
                 $note = __('UPayments authenticated payment result is terminal failure.', 'supcheckout');
