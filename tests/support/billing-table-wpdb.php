@@ -27,6 +27,8 @@ final class SUPCheckout_Test_Billing_WPDB {
     public $deltas = 0;
     /** @var callable|null function (string $sql, array $args): void, before a journal write. */
     public $before_write = null;
+    /** @var callable|null function (string $sql): void, after a journal write that changed a row. */
+    public $after_write = null;
     /** @var bool A read of the parent's rows fails, as wpdb reports it. */
     public $fail_reads = false;
     /** @var SUPCheckout_Test_WPDB */
@@ -143,6 +145,9 @@ final class SUPCheckout_Test_Billing_WPDB {
             } else {
                 unset($this->tables[$table]['rows'][$key]);
             }
+        }
+        if ($this->after_write !== null && $matches !== array()) {
+            ($this->after_write)($sql);
         }
         return count($matches);
     }

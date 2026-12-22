@@ -29,7 +29,10 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * charge reaches an end and never blocks a takeover for good.
  *
  * It can run at any moment and more than once: a webhook may have paid the order first, and a
- * process may have ended after any step. Each check repeats only what is not done yet.
+ * process may have ended after any step. Each check repeats only what is not done yet. The
+ * claim is closed last, because a closed claim is never looked at again: the orders are saved
+ * and the merchant's note is written before it. So a process that ends in between can give a
+ * second note, and never leaves one out.
  */
 final class RenewalSettlement {
     /** Action Scheduler hook; argument: the cycle key. */
@@ -53,6 +56,9 @@ final class RenewalSettlement {
     public const NOT_FINAL = 'not_final';
     /** UPayments was not asked: this plugin's own limit of requests in a minute was used up. */
     public const ASK_LATER = 'ask_later';
+
+    /** Set on a claim that a person asked about. Not a column. */
+    public const BY_HAND = 'is_checked_by_hand';
 
     /** @return void */
     public static function register(): void {
@@ -312,24 +318,51 @@ final class RenewalSettlement {
                 return OpenCycles::NOT_SAVED;
             }
         }
-        // The parent first: a claim that is resolved is never looked at again.
-        if (!self::bill_parent($claim)
-            || !CycleClaim::mark_resolved((string) $claim['cycle_key'], (string) $claim['owner_token'], $order_id, $payment_id)
-        ) {
+        return self::end_paid($claim, $payment_id, $has_order ? '' : sprintf(
+            /* translators: 1: amount, 2: currency code, 3: UPayments payment ID, 4: UPayments track ID, 5: order ID. */
+            __('UPayments took an automatic renewal payment of %1$s %2$s (payment ID %3$s, track ID %4$s), but its renewal order #%5$s was deleted or can no longer be paid. The period counts as paid and is not charged again. Create an order for it yourself, or refund the payment in the UPayments dashboard.', 'supcheckout'),
+            (string) $claim['expected_amount'],
+            (string) $claim['expected_currency'],
+            esc_html($payment_id),
+            esc_html((string) $claim['track_id']),
+            (string) $order_id
+        ));
+    }
+
+    /**
+     * Ends a cycle whose renewal order already has a payment that PaymentLifecycle verified
+     * with UPayments: a webhook was faster than the question, for example.
+     *
+     * @param array<string, mixed> $claim Claim whose charge was sent.
+     * @return string|null ENDED or NOT_SAVED. Null when the order has no such payment.
+     */
+    public static function record_paid_order(array $claim): ?string {
+        $order = self::order((int) $claim['renewal_order_id']);
+        if ($order === null || (string) Keys::read_order_meta($order, '_upay_verified_capture') !== '1') {
+            return null;
+        }
+        $payment_id = (string) $order->get_transaction_id();
+        return $payment_id !== '' && self::has_payment($order, $payment_id) ? self::end_paid($claim, $payment_id, '') : null;
+    }
+
+    /**
+     * @param array<string, mixed> $claim      Claim.
+     * @param string               $payment_id UPayments payment ID.
+     * @param string               $note       What the merchant has to know; empty for nothing.
+     * @return string ENDED or NOT_SAVED.
+     */
+    private static function end_paid(array $claim, string $payment_id, string $note): string {
+        if (!self::bill_parent($claim)) {
+            return OpenCycles::NOT_SAVED;
+        }
+        if ($note !== '') {
+            self::tell_parent($claim, $note);
+        }
+        self::note_check_by_hand($claim, true);
+        if (!CycleClaim::mark_resolved((string) $claim['cycle_key'], (string) $claim['owner_token'], (int) $claim['renewal_order_id'], $payment_id)) {
             return OpenCycles::NOT_SAVED;
         }
         self::schedule_next($claim);
-        if (!$has_order) {
-            self::tell_parent($claim, sprintf(
-                /* translators: 1: amount, 2: currency code, 3: UPayments payment ID, 4: UPayments track ID, 5: order ID. */
-                __('UPayments took an automatic renewal payment of %1$s %2$s (payment ID %3$s, track ID %4$s), but its renewal order #%5$s was deleted or can no longer be paid. The period counts as paid and is not charged again. Create an order for it yourself, or refund the payment in the UPayments dashboard.', 'supcheckout'),
-                (string) $claim['expected_amount'],
-                (string) $claim['expected_currency'],
-                esc_html($payment_id),
-                esc_html((string) $claim['track_id']),
-                (string) $order_id
-            ));
-        }
         return self::ENDED;
     }
 
@@ -351,18 +384,19 @@ final class RenewalSettlement {
                 return self::NOT_FINAL;
             }
         }
+        // A merchant who collected it another way said so on the order, and needs no note.
+        if ($order === null || !$order->is_paid()) {
+            self::tell_parent($claim, sprintf(
+                /* translators: %s: UPayments track ID. */
+                __('UPayments did not take an automatic renewal payment (track ID %s), so this period is not paid. SUPCheckout does not charge it again. Collect it manually or send the customer a payment link. The next automatic renewal is for the next period.', 'supcheckout'),
+                esc_html((string) $claim['track_id'])
+            ));
+        }
+        self::note_check_by_hand($claim, false);
         if (!CycleClaim::mark_not_charged((string) $claim['cycle_key'], (string) $claim['owner_token'])) {
             return self::NOT_FINAL;
         }
         self::schedule_next($claim);
-        if ($order !== null && $order->is_paid()) {
-            return self::ENDED; // The merchant collected it another way and said so on the order.
-        }
-        self::tell_parent($claim, sprintf(
-            /* translators: %s: UPayments track ID. */
-            __('UPayments did not take an automatic renewal payment (track ID %s), so this period is not paid. SUPCheckout does not charge it again. Collect it manually or send the customer a payment link. The next automatic renewal is for the next period.', 'supcheckout'),
-            esc_html((string) $claim['track_id'])
-        ));
         return self::ENDED;
     }
 
@@ -461,18 +495,40 @@ final class RenewalSettlement {
     }
 
     /**
-     * One private note on the subscription. The claim is already closed, so a note that fails
-     * is only logged.
+     * What came of a check that a person asked for, in that person's name.
      *
-     * @param array<string, mixed> $claim Claim.
-     * @param string               $note  Note.
+     * @param array<string, mixed> $claim   Claim; BY_HAND is set by RenewalReview.
+     * @param bool                 $is_paid What UPayments says.
      * @return void
      */
-    private static function tell_parent(array $claim, string $note): void {
+    private static function note_check_by_hand(array $claim, bool $is_paid): void {
+        if (empty($claim[self::BY_HAND])) {
+            return;
+        }
+        self::tell_parent($claim, sprintf(
+            $is_paid
+                /* translators: %s: order ID. */
+                ? __('An automatic renewal charge was checked by hand (renewal order #%s). UPayments confirms that it was paid.', 'supcheckout')
+                /* translators: %s: order ID. */
+                : __('An automatic renewal charge was checked by hand (renewal order #%s). UPayments confirms that it was not paid.', 'supcheckout'),
+            (string) $claim['renewal_order_id']
+        ), true);
+    }
+
+    /**
+     * One private note on the subscription. A note that cannot be written is only logged: it
+     * must not keep the cycle open.
+     *
+     * @param array<string, mixed> $claim   Claim.
+     * @param string               $note    Note, safe as HTML.
+     * @param bool                 $by_user In the name of the person who is logged in.
+     * @return void
+     */
+    public static function tell_parent(array $claim, string $note, bool $by_user = false): void {
         try {
             $parent = self::order((int) $claim['parent_order_id']);
             if ($parent !== null) {
-                $parent->add_order_note($note);
+                $parent->add_order_note($note, 0, $by_user);
             }
         } catch (\Throwable $e) {
             self::log('note_not_written', (string) $claim['cycle_key']);

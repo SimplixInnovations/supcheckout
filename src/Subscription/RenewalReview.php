@@ -32,8 +32,11 @@ final class RenewalReview {
     /** UPayments was not asked: this plugin's own limit of requests in a minute was used up. */
     public const ASK_LATER = 'ask_later';
     public const CLOSED = 'closed';
+    /** Closed on the merchant's word: UPayments gave no clear answer about the charge. */
+    public const CLOSED_UNCONFIRMED = 'closed_unconfirmed';
     /** Closed, but the reason is still saved on an order, so the next renewal is held too. */
     public const PARTLY_CLOSED = 'partly_closed';
+    public const PARTLY_CLOSED_UNCONFIRMED = 'partly_closed_unconfirmed';
     /** Nothing to do: it is settled, or it cannot be closed in this state. */
     public const GONE = 'gone';
     public const BUSY = 'busy';
@@ -65,6 +68,7 @@ final class RenewalReview {
         if (in_array($found, array(self::PAID, self::DECLINED, self::BUSY, self::ASK_LATER), true)) {
             return $found;
         }
+        $is_unconfirmed = !OpenCycles::was_never_sent($claim);
         if ($found === self::NOT_SAVED || $claim['hold_reason'] === OpenCycles::NOT_SAVED) {
             return self::NOT_SAVED;
         }
@@ -78,26 +82,63 @@ final class RenewalReview {
         if ($parent === null || $until === null) {
             return self::UNREADABLE;
         }
-        // The period first: a process that ends in between leaves the cycle held.
         $until_gmt = CycleClaim::format_gmt_datetime($until);
-        $owner_token = (string) $claim['owner_token'];
-        if (!CycleClaim::extend_held_period($cycle_key, $owner_token, $until_gmt) || !CycleClaim::mark_not_charged($cycle_key, $owner_token)) {
-            return self::GONE;
+        $is_closed = self::close_claim($claim, $until_gmt);
+        if (is_string($is_closed)) {
+            return $is_closed;
         }
         // Closed from here on. What fails below holds the next renewal again, and never
         // charges it.
-        $is_done = self::close_renewal_order($claim) && self::remove_reason($claim, $until_gmt);
-        self::note($claim, sprintf(
-            /* translators: 1: start of the billing period, 2: date before which there is no automatic charge. */
-            __('An automatic renewal (billing period from %1$s) was closed by hand without a payment, after a check of the UPayments dashboard. SUPCheckout sends no automatic charge before %2$s.', 'supcheckout'),
-            self::date((string) $claim['cycle_due_gmt']),
-            self::date($until_gmt)
-        ));
+        $is_done = self::remove_reason($claim, $until_gmt) && $is_closed;
         $parent = self::order($parent_id);
         if ($parent !== null && AutoDeductResultVerifier::can_verify_success()) {
             LifecycleScheduler::schedule_resume($parent);
         }
+        if ($is_unconfirmed) {
+            return $is_done ? self::CLOSED_UNCONFIRMED : self::PARTLY_CLOSED_UNCONFIRMED;
+        }
         return $is_done ? self::CLOSED : self::PARTLY_CLOSED;
+    }
+
+    /**
+     * Closes the claim, under the lock of its renewal order: from the last look at the order
+     * until the end no webhook can pay it. The claim comes last, because a closed one is never
+     * looked at again. A process that ends in between leaves the cycle held, so the merchant
+     * closes it once more.
+     *
+     * @param array<string, mixed> $claim     Held claim.
+     * @param string               $until_gmt Nothing before this date is charged any more.
+     * @return bool|string True when all is done; false when the renewal order could not be
+     *                     changed; a result when the claim was not closed.
+     */
+    private static function close_claim(array $claim, string $until_gmt) {
+        $order_id = (int) $claim['renewal_order_id'];
+        $lock = $order_id > 0 ? OrderLock::acquire($order_id) : null;
+        if ($order_id > 0 && $lock === null) {
+            return self::GONE;
+        }
+        try {
+            $paid = RenewalSettlement::record_paid_order(array(RenewalSettlement::BY_HAND => true) + $claim);
+            if ($paid !== null) {
+                return $paid === RenewalSettlement::ENDED ? self::PAID : self::NOT_SAVED;
+            }
+            $owner_token = (string) $claim['owner_token'];
+            if (!CycleClaim::extend_held_period((string) $claim['cycle_key'], $owner_token, $until_gmt)) {
+                return self::GONE;
+            }
+            $is_done = self::close_renewal_order($claim);
+            RenewalSettlement::tell_parent($claim, esc_html(sprintf(
+                /* translators: 1: start of the billing period, 2: date before which there is no automatic charge. */
+                __('An automatic renewal (billing period from %1$s) was closed by hand without a payment, after a check of the UPayments dashboard. SUPCheckout sends no automatic charge before %2$s.', 'supcheckout'),
+                self::date((string) $claim['cycle_due_gmt']),
+                self::date($until_gmt)
+            )), true);
+            return CycleClaim::mark_not_charged((string) $claim['cycle_key'], $owner_token) ? $is_done : self::GONE;
+        } finally {
+            if ($lock !== null) {
+                OrderLock::release($order_id, $lock);
+            }
+        }
     }
 
     /**
@@ -149,19 +190,10 @@ final class RenewalReview {
      * @return string One of the results above.
      */
     private static function ask(array $claim): string {
-        $found = RenewalSettlement::check_now($claim);
+        $found = RenewalSettlement::check_now(array(RenewalSettlement::BY_HAND => true) + $claim);
         if ($found === RenewalSettlement::ENDED) {
             $ended = CycleClaim::get((string) $claim['cycle_key']);
-            $is_paid = $ended !== null && !empty($ended['payment_id']);
-            self::note($claim, sprintf(
-                $is_paid
-                    /* translators: %s: order ID. */
-                    ? __('An automatic renewal charge was checked by hand (renewal order #%s). UPayments confirms that it was paid.', 'supcheckout')
-                    /* translators: %s: order ID. */
-                    : __('An automatic renewal charge was checked by hand (renewal order #%s). UPayments confirms that it was not paid.', 'supcheckout'),
-                (string) $claim['renewal_order_id']
-            ));
-            return $is_paid ? self::PAID : self::DECLINED;
+            return $ended !== null && !empty($ended['payment_id']) ? self::PAID : self::DECLINED;
         }
         $results = array(RenewalSettlement::ASK_LATER => self::ASK_LATER, OpenCycles::OTHER_PAYMENT => self::OTHER_PAYMENT, OpenCycles::NOT_SAVED => self::NOT_SAVED, OpenCycles::RESULT_UNKNOWN => self::NO_PAYMENT_NOW);
         return isset($results[$found]) ? $results[$found] : self::NOT_FINAL;
@@ -171,7 +203,7 @@ final class RenewalReview {
      * A renewal order without a charge is removed. One that was charged ends as failed, as
      * after a decline: if UPayments reports a payment later, it is still recorded there.
      *
-     * @param array<string, mixed> $claim Claim, as it was held.
+     * @param array<string, mixed> $claim Claim, as it was held. Its order is locked.
      * @return bool
      */
     private static function close_renewal_order(array $claim): bool {
@@ -179,13 +211,16 @@ final class RenewalReview {
         if (OpenCycles::was_never_sent($claim) && OpenCycles::discard_order((int) $claim['parent_order_id'], $claim)) {
             return true;
         }
-        return self::change($order_id, static function ($order) {
+        try {
+            $order = self::order($order_id);
             if (RenewalOrder::is_waiting($order)) {
                 $order->update_status('failed', __('Closed by hand without a payment.', 'supcheckout'));
             }
-        }, static function ($order) {
-            return !RenewalOrder::is_waiting($order);
-        });
+            return !RenewalOrder::is_waiting(self::order($order_id));
+        } catch (\Throwable $e) {
+            self::log('order_not_saved', $order_id);
+            return false;
+        }
     }
 
     /**
@@ -248,21 +283,6 @@ final class RenewalReview {
         } finally {
             OrderLock::release($order_id, $lock);
         }
-    }
-
-    /** One private note on the subscription, in the name of the person who is logged in. */
-    private static function note(array $claim, string $note): void {
-        $parent_id = (int) $claim['parent_order_id'];
-        try {
-            $parent = self::order($parent_id);
-            if ($parent !== null) {
-                $parent->add_order_note(esc_html($note), 0, true);
-                return;
-            }
-        } catch (\Throwable $e) {
-            unset($e);
-        }
-        self::log('note_not_written', $parent_id);
     }
 
     /** @phpstan-impure Another process may have saved or deleted it since. */

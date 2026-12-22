@@ -213,6 +213,10 @@ final class RenewalReviewBox {
                 return __('SUPCheckout has already asked UPayments about many payments in this minute, so it did not ask about this one. Nothing was changed. Try again in a minute.', 'supcheckout');
             case RenewalReview::CLOSED:
                 return __('The renewal is closed without a payment.', 'supcheckout');
+            case RenewalReview::CLOSED_UNCONFIRMED:
+                return self::result_text(RenewalReview::CLOSED) . ' ' . self::unconfirmed_text();
+            case RenewalReview::PARTLY_CLOSED_UNCONFIRMED:
+                return self::result_text(RenewalReview::PARTLY_CLOSED) . ' ' . self::unconfirmed_text();
             case RenewalReview::PARTLY_CLOSED:
                 return __('The renewal is closed without a payment, but not everything could be saved, so the next one can be on hold too. Another plugin may have stopped an order from being saved.', 'supcheckout');
             case RenewalReview::GONE:
@@ -228,6 +232,10 @@ final class RenewalReviewBox {
             default:
                 return '';
         }
+    }
+
+    private static function unconfirmed_text(): string {
+        return __('UPayments did not confirm this: it gave no clear answer about the charge, or none at all. If the UPayments dashboard shows a payment later, refund it or create an order for it.', 'supcheckout');
     }
 
     private function __construct() {}

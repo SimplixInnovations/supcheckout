@@ -161,10 +161,21 @@ final class RenewalReviewBoxTest extends TestCase {
         self::assertStringContainsString('role="status"', self::screen());
     }
 
+    /** The merchant must know that UPayments did not say so. */
+    public function test_closing_without_a_clear_answer_says_so(): void {
+        foreach (array('closed' => false, 'partly_closed' => false, 'closed_unconfirmed' => true, 'partly_closed_unconfirmed' => true) as $result => $is_said) {
+            $_GET['supcheckout_renewal'] = $result;
+            $screen = self::screen();
+            self::assertStringContainsString('closed without a payment', $screen);
+            self::assertSame($is_said, strpos($screen, 'UPayments did not confirm this') !== false, $result);
+            self::assertSame(strpos($result, 'partly') === 0, strpos($screen, 'not everything could be saved') !== false, $result);
+        }
+    }
+
     public function test_a_confirmed_click_closes_the_cycle(): void {
         $key = self::held();
 
-        self::assertSame('redirect:https://store.test/edit/70?supcheckout_renewal=closed', self::submit($key, 'close'));
+        self::assertSame('redirect:https://store.test/edit/70?supcheckout_renewal=closed_unconfirmed', self::submit($key, 'close'));
 
         self::assertSame('resolved', \supcheckout_test_claim()['state']);
         self::assertCount(1, \supcheckout_test_auto_deduct_posts(), 'only the first charge');

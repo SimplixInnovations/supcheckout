@@ -509,6 +509,37 @@ final class RenewalSettlementTest extends TestCase {
         self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
     }
 
+    public static function endings(): array {
+        return array(
+            'declined, before' => array('FAILED', false, 'before', 'did not take', 'failed'),
+            'declined, after' => array('FAILED', false, 'after', 'did not take', 'failed'),
+            'paid without an order, before' => array('CAPTURED', true, 'before', 'pay-1', null),
+            'paid without an order, after' => array('CAPTURED', true, 'after', 'pay-1', null),
+        );
+    }
+
+    /** A claim that is closed is never looked at again, so the note has to be there by then. */
+    #[DataProvider('endings')]
+    public function test_a_process_that_ends_at_closing_loses_no_note(string $result, bool $is_deleted, string $moment, string $text, ?string $status): void {
+        self::charge();
+        \supcheckout_test_status($result, true);
+        if ($is_deleted) {
+            unset(\WC_Order::$saved[self::RENEWAL]);
+        }
+        \supcheckout_test_end_at_closing($moment);
+        \supcheckout_test_settle();
+        self::assertSame($moment === 'before' ? 'dispatching' : 'resolved', self::state());
+
+        \supcheckout_test_start_again();
+        \supcheckout_test_settle();
+
+        self::assertSame('resolved', self::state());
+        self::assertSame($status, isset(\WC_Order::$saved[self::RENEWAL]) ? self::order_status() : null);
+        $notes = \supcheckout_test_notes(self::PARENT);
+        self::assertCount($moment === 'before' ? 2 : 1, $notes);
+        self::assertStringContainsString($text, $notes[0]);
+    }
+
     public static function changed_orders(): array {
         return array('failed' => array('failed', false), 'cancelled' => array('cancelled', false), 'by webhook' => array('failed', true));
     }
@@ -553,6 +584,67 @@ final class RenewalSettlementTest extends TestCase {
         self::assertStringContainsString('pay-1', $notes[0]);
         self::assertStringContainsString('#501', $notes[0]);
         self::assertSame(array(), \WC_Order::$transitions);
+    }
+
+    public static function other_payments_without_an_order(): array {
+        $cases = array();
+        foreach (self::other_payments() as $name => list($change)) {
+            foreach (array('deleted' => null, 'refunded by hand' => 'refunded') as $lost => $status) {
+                $cases[$name . ', ' . $lost] = array($change, $status);
+            }
+        }
+        return $cases;
+    }
+
+    /** Without the order only the claim says which payment it was. */
+    #[DataProvider('other_payments_without_an_order')]
+    public function test_another_payment_is_not_recorded_without_the_order_either(array $change, ?string $status): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true, $change);
+        if ($status === null) {
+            unset(\WC_Order::$saved[self::RENEWAL]);
+        } else {
+            \WC_Order::$saved[self::RENEWAL]['status'] = $status;
+        }
+
+        \supcheckout_test_settle();
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('held', 'other_payment', null), array($claim['state'], $claim['hold_reason'], $claim['payment_id']));
+        self::assertNull(\WC_Order::meta(self::PARENT, '_upay_last_billed_at'));
+        self::assertStringContainsString('does not match this renewal', \supcheckout_test_notes(self::PARENT)[0]);
+    }
+
+    /** Another plugin wrote the payment ID to the order; WooCommerce never took it as paid. */
+    public function test_an_order_with_the_payment_id_but_no_paid_date_is_still_paid(): void {
+        self::charge();
+        \WC_Order::$saved[self::RENEWAL]['transaction'] = 'pay-1';
+        \supcheckout_test_status('CAPTURED', true);
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+        self::assertNotNull(\WC_Order::$saved[self::RENEWAL]['paid']);
+    }
+
+    /** Another plugin puts the old date back: the period would be charged a second time. */
+    public function test_a_billing_date_that_was_not_saved_keeps_the_cycle_open(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        \WC_Order::$before_save = static function ($order) {
+            if ($order->get_id() === self::PARENT) {
+                $order->delete_meta_data('_upay_last_billed_at');
+            }
+        };
+
+        \supcheckout_test_settle();
+        self::assertSame(array('dispatching', 'processing'), array(self::state(), self::order_status()));
+
+        \WC_Order::$before_save = null;
+        \supcheckout_test_settle();
+        self::assertSame('resolved', self::state());
+        self::assertSame('2026-02-01 00:00:00', \WC_Order::meta(self::PARENT, '_upay_last_billed_at'));
+        self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
     }
 
     /** An order that the merchant refunded after the webhook had paid it did take the payment. */

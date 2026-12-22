@@ -66,6 +66,32 @@ function supcheckout_test_status(?string $result, $final, array $change = array(
     )));
 }
 
+/**
+ * The process ends right before or right after the write that closes the claim.
+ *
+ * @param string $moment 'before' or 'after'.
+ */
+function supcheckout_test_end_at_closing(string $moment): void {
+    $GLOBALS['wpdb']->{$moment . '_write'} = static function ($sql) {
+        if (strpos($sql, 'resolved_gmt = ') !== false) {
+            $GLOBALS['wpdb']->before_write = null;
+            $GLOBALS['wpdb']->after_write = null;
+            // Nothing runs any more in this process: no order and no note is saved.
+            WC_Order::$refuse_notes = true;
+            WC_Order::$before_save = static function () { throw new Error('the process has ended'); };
+            throw new Error('the process ends here');
+        }
+    };
+}
+
+/** The next process. */
+function supcheckout_test_start_again(): void {
+    $GLOBALS['wpdb']->before_write = null;
+    $GLOBALS['wpdb']->after_write = null;
+    WC_Order::$refuse_notes = false;
+    WC_Order::$before_save = null;
+}
+
 /** The time of the next status check has come. */
 function supcheckout_test_settle(): void {
     $claim = supcheckout_test_claim();

@@ -44,6 +44,12 @@ final class RenewalReviewTest extends TestCase {
 
     private static function check(): string { return RenewalReview::check(self::PARENT, (string) \supcheckout_test_claim()['cycle_key']); }
     private static function close(): string { return RenewalReview::close(self::PARENT, (string) \supcheckout_test_claim()['cycle_key']); }
+    /** The UPayments notification of this charge. */
+    private static function webhook(): array {
+        $gateway = \WC()->payment_gateways()->payment_gateways()['upayments'];
+        return \Simplixi\SUPCheckout\Payment\PaymentLifecycle::process_order_status($gateway, wc_get_order(self::RENEWAL), 'track-1', 'webhook');
+    }
+
     private static function renewal_status(): string { return \WC_Order::$saved[self::RENEWAL]['status']; }
 
     /** The first due date of a monthly subscription of 1 January that is still to come. */
@@ -162,7 +168,7 @@ final class RenewalReviewTest extends TestCase {
         self::held();
         \supcheckout_test_status('CAPTURED', false);
 
-        self::assertSame(RenewalReview::CLOSED, self::close());
+        self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
 
         $claim = \supcheckout_test_claim();
         self::assertSame(array('resolved', null, self::next_month()), array($claim['state'], $claim['payment_id'], $claim['period_end_gmt']));
@@ -182,6 +188,43 @@ final class RenewalReviewTest extends TestCase {
         self::assertSame(RenewalReview::PAID, self::close());
 
         self::assertSame(array('resolved', 'pay-1', 'processing'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['payment_id'], self::renewal_status()));
+    }
+
+    public function test_closing_a_declined_renewal_records_the_decline(): void {
+        self::held();
+        \supcheckout_test_status('FAILED', true);
+        $period = \supcheckout_test_claim()['period_end_gmt'];
+
+        self::assertSame(RenewalReview::DECLINED, self::close());
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('resolved', null, $period), array($claim['state'], $claim['payment_id'], $claim['period_end_gmt']));
+        self::assertSame('failed', self::renewal_status());
+        self::assertStringNotContainsString('closed by hand', implode(' ', \supcheckout_test_notes(self::PARENT)));
+    }
+
+    /** The hold did not know about the payment yet; the click finds it and cannot save it. */
+    public function test_a_payment_found_while_closing_that_cannot_be_saved_closes_nothing(): void {
+        self::held();
+        \supcheckout_test_status('CAPTURED', true);
+        \WC_Order::$refuse_payment = true;
+        $before = \supcheckout_test_claim();
+
+        self::assertSame(RenewalReview::NOT_SAVED, self::close());
+
+        self::assertSame(array($before, 'on-hold', array()), array(\supcheckout_test_claim(), self::renewal_status(), \supcheckout_test_notes(self::PARENT)));
+    }
+
+    /** The rollback could not save this order: a value is still there under its new name only. */
+    public function test_nothing_is_closed_while_a_rollback_left_a_value_behind(): void {
+        self::held();
+        \supcheckout_test_takeover_state(TakeoverState::ROLLED_BACK);
+        \WC_Order::$saved[self::PARENT]['meta']['_supcheckout_last_billed_at'] = array('2026-02-01 00:00:00');
+        self::assertTrue(BillingStateDivergence::has_value_left_behind(wc_get_order(self::PARENT)));
+
+        self::assertSame(RenewalReview::ROLLBACK_OPEN, self::close());
+
+        self::assertSame(array('held', 'on-hold'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
     }
 
     /** The claim has no track, but the notification has already paid the order. */
@@ -230,6 +273,130 @@ final class RenewalReviewTest extends TestCase {
         self::assertStringContainsString('already failed or cancelled', implode(' ', \supcheckout_test_notes(self::RENEWAL)));
     }
 
+    /** The payment arrives while the merchant's click is being worked on. */
+    #[DataProvider('second_answers')]
+    public function test_a_payment_that_arrives_during_closing_is_recorded_instead(bool $answers_again): void {
+        self::held();
+        \supcheckout_test_status('CAPTURED', false);
+        $early = $GLOBALS['supcheckout_test_status_answer'];
+        \supcheckout_test_status('CAPTURED', true);
+        $final = $GLOBALS['supcheckout_test_status_answer'];
+        $GLOBALS['supcheckout_test_status_answer'] = static function () use ($early, $final, $answers_again) {
+            $GLOBALS['supcheckout_test_status_answer'] = $final;
+            self::webhook();
+            $GLOBALS['supcheckout_test_status_answer'] = $answers_again ? $final : new \SUPCheckout_Test_WP_Error();
+            return $early;
+        };
+        $period = \supcheckout_test_claim()['period_end_gmt'];
+
+        self::assertSame(RenewalReview::PAID, self::close());
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('resolved', 'pay-1', '501', $period), array($claim['state'], $claim['payment_id'], $claim['renewal_order_id'], $claim['period_end_gmt']));
+        self::assertSame('processing', self::renewal_status());
+        self::assertSame('2026-02-01 00:00:00', \WC_Order::meta(self::PARENT, '_upay_last_billed_at'));
+        self::assertStringContainsString('checked by hand', implode(' ', \supcheckout_test_notes(self::PARENT)));
+        self::assertStringNotContainsString('was closed', implode(' ', \supcheckout_test_notes(self::PARENT)));
+    }
+
+    public static function second_answers(): array {
+        return array('UPayments says it again' => array(true), 'UPayments does not answer' => array(false));
+    }
+
+    /** From the last look at the order until the claim is closed, no payment gets in between. */
+    public function test_a_notification_waits_until_the_renewal_is_closed(): void {
+        self::held();
+        \supcheckout_test_status('CAPTURED', false);
+        $outcome = null;
+        $GLOBALS['wpdb']->before_write = static function ($sql) use (&$outcome) {
+            if (strpos($sql, 'resolved_gmt = ') !== false) {
+                \supcheckout_test_status('CAPTURED', true);
+                $outcome = self::webhook();
+            }
+        };
+
+        self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
+
+        self::assertSame('order_lock_contention', $outcome['reason']);
+        self::assertSame('failed', self::renewal_status());
+        $GLOBALS['wpdb']->before_write = null;
+        self::webhook();
+        self::assertSame('processing', self::renewal_status());
+        self::assertStringContainsString('already failed or cancelled', implode(' ', \supcheckout_test_notes(self::RENEWAL)));
+    }
+
+    public function test_nothing_is_closed_while_a_notification_is_working_on_the_order(): void {
+        self::held();
+        \supcheckout_test_status('CAPTURED', false);
+        $before = \supcheckout_test_claim();
+        $lock = \Simplixi\SUPCheckout\Payment\OrderLock::acquire(self::RENEWAL);
+
+        self::assertSame(RenewalReview::GONE, self::close());
+
+        self::assertSame(array($before, array()), array(\supcheckout_test_claim(), \supcheckout_test_notes(self::PARENT)));
+        \Simplixi\SUPCheckout\Payment\OrderLock::release(self::RENEWAL, $lock);
+        self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
+        self::assertNotNull(\Simplixi\SUPCheckout\Payment\OrderLock::acquire(self::RENEWAL), 'the lock is given back');
+    }
+
+    /** The merchant collected it another way: that is no payment of UPayments. */
+    public function test_an_order_marked_paid_by_hand_does_not_stop_closing(): void {
+        self::held();
+        \WC_Order::$saved[self::RENEWAL]['status'] = 'processing';
+        \WC_Order::$saved[self::RENEWAL]['paid'] = new \DateTime('now');
+
+        self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
+
+        self::assertSame(array('resolved', null, 'processing'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['payment_id'], self::renewal_status()));
+    }
+
+    public static function moments(): array {
+        return array('before' => array('before'), 'after' => array('after'));
+    }
+
+    /** The renewal order would stay on hold for good, and nobody would know who closed it. */
+    #[DataProvider('moments')]
+    public function test_a_process_that_ends_while_closing_leaves_nothing_undone(string $moment): void {
+        self::held();
+        \supcheckout_test_end_at_closing($moment);
+        try {
+            self::close();
+            self::fail('the process should have ended');
+        } catch (\Error $e) {
+            self::assertSame('the process ends here', $e->getMessage());
+        }
+        \supcheckout_test_start_again();
+        if ($moment === 'before') {
+            self::assertSame(array('held', 'failed'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
+            self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
+        }
+
+        self::assertSame(array('resolved', 'failed'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
+        self::assertCount($moment === 'before' ? 2 : 1, \supcheckout_test_notes(self::PARENT));
+        self::assertStringContainsString('closed by hand', \supcheckout_test_notes(self::PARENT)[0]);
+        self::assertTrue(\WC_Order::$notes_by_user[0], 'it names who did it');
+    }
+
+    /** @param string $result What UPayments says. */
+    #[DataProvider('final_answers')]
+    public function test_a_check_by_hand_is_noted_before_the_claim_is_closed(string $result, string $text): void {
+        self::held();
+        \supcheckout_test_status($result, true);
+        \supcheckout_test_end_at_closing('after');
+        try {
+            self::check();
+        } catch (\Error $e) {
+            unset($e);
+        }
+
+        self::assertSame('resolved', \supcheckout_test_claim()['state']);
+        self::assertStringContainsString($text, implode(' ', \supcheckout_test_notes(self::PARENT)));
+    }
+
+    public static function final_answers(): array {
+        return array('paid' => array('CAPTURED', 'confirms that it was paid'), 'declined' => array('FAILED', 'confirms that it was not paid'));
+    }
+
     public function test_a_charge_that_is_still_checked_is_not_closed(): void {
         self::held('', array('state' => 'dispatching', 'hold_reason' => null));
 
@@ -263,7 +430,7 @@ final class RenewalReviewTest extends TestCase {
         \WC_Order::$saved[self::PARENT]['meta']['_upay_last_attempt_at'] = array('2026-01-31 23:00:00');
         self::held_unsent('legacy_attempt');
 
-        self::assertSame(RenewalReview::CLOSED, self::close());
+        self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
 
         self::assertNull(\WC_Order::meta(self::PARENT, '_upay_last_attempt_at'));
         self::assert_nothing_charged_before_next_month();
@@ -347,7 +514,7 @@ final class RenewalReviewTest extends TestCase {
     public function test_an_old_held_claim_without_a_period_is_closed(): void {
         self::held('', array('hold_reason' => null, 'period_end_gmt' => null, 'track_id' => null, 'provider_order_id' => null, 'renewal_order_id' => null));
 
-        self::assertSame(RenewalReview::CLOSED, self::close());
+        self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
         self::assertSame(self::next_month(), \supcheckout_test_claim()['period_end_gmt']);
     }
 
