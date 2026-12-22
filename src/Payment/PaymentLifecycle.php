@@ -77,6 +77,13 @@ final class PaymentLifecycle {
     // expires (30 min by default) and a KNET result settles (about 13 min more).
     private const NEGATIVE_SETTLE_SECONDS = 2700;
     private const NEGATIVE_RECHECK_REASON = 'provider_negative_nonterminal';
+    // The hourly sweep's candidate groups in the order they take its slots, each with the
+    // order status it selects (sweep_candidate_meta_query()).
+    public const SWEEP_GROUPS = array(
+        'pending' => 'pending',
+        'failed_unverified' => 'failed',
+        'failed_declined' => 'failed',
+    );
 
     /** @var bool */
     private static $bootstrapped = false;
@@ -110,39 +117,43 @@ final class PaymentLifecycle {
     }
 
     /**
-     * Hourly-sweep candidates of one status (ReconciliationSweep).
+     * Hourly-sweep candidates of one group (ReconciliationSweep).
      *
-     * A pending order qualifies with any cursor. A failed order qualifies only with an
-     * unverified cursor or a trusted cursor whose stored result is not known to be final.
-     * Orders whose trusted transaction cannot bind, and declines whose payment link has
-     * settled, are parked. $checked_before null selects orders never swept; otherwise
-     * orders last swept before that time.
+     * - 'pending': a pending order with any cursor.
+     * - 'failed_unverified': a failed order whose callback was never verified. Nothing is
+     *   known about its payment, so it comes before every decline.
+     * - 'failed_declined': a failed order with a verified result that is not known to be
+     *   final, once its payment link has settled (the scheduled re-checks cover the time
+     *   before). Orders that failed before that time was stored are due at once.
      *
-     * @param string   $status         'pending' or 'failed'.
+     * Orders whose trusted transaction cannot bind, and declines that were still negative
+     * after their link settled, are parked. $checked_before null selects orders never
+     * swept; otherwise orders last swept before that time.
+     *
+     * @param string   $group          Key of SWEEP_GROUPS.
      * @param int|null $checked_before Unix time, or null.
      * @return array wc_get_orders() meta_query.
      */
-    public static function sweep_candidate_meta_query($status, $checked_before = null) {
-        $cursor = self::sweep_cursor_meta_query();
-        if ($status === 'failed') {
-            $cursor = array(
+    public static function sweep_candidate_meta_query($group, $checked_before = null) {
+        $query = array('relation' => 'AND');
+        if ($group === 'failed_unverified') {
+            $query[] = Keys::meta_exists_any(array(self::UNVERIFIED_TRACK_META));
+        } elseif ($group === 'failed_declined') {
+            $query[] = Keys::meta_exists_any(array(self::TRUSTED_TRACK_META));
+            $query[] = array('key' => self::PROVIDER_TERMINAL_META, 'compare' => 'NOT EXISTS');
+            $query[] = array(
                 'relation' => 'OR',
-                Keys::meta_exists_any(array(self::UNVERIFIED_TRACK_META)),
-                array(
-                    'relation' => 'AND',
-                    Keys::meta_exists_any(array(self::TRUSTED_TRACK_META)),
-                    array('key' => self::PROVIDER_TERMINAL_META, 'compare' => 'NOT EXISTS'),
-                ),
+                array('key' => self::NEGATIVE_SINCE_META, 'compare' => 'NOT EXISTS'),
+                array('key' => self::NEGATIVE_SINCE_META, 'value' => time() - self::NEGATIVE_SETTLE_SECONDS, 'compare' => '<=', 'type' => 'NUMERIC'),
             );
+        } else {
+            $query[] = self::sweep_cursor_meta_query();
         }
-        return array(
-            'relation' => 'AND',
-            $cursor,
-            array('key' => self::SWEEP_PARKED_META, 'compare' => 'NOT EXISTS'),
-            $checked_before === null
-                ? array('key' => self::SWEEP_CHECKED_META, 'compare' => 'NOT EXISTS')
-                : array('key' => self::SWEEP_CHECKED_META, 'value' => (int) $checked_before, 'compare' => '<', 'type' => 'NUMERIC'),
-        );
+        $query[] = array('key' => self::SWEEP_PARKED_META, 'compare' => 'NOT EXISTS');
+        $query[] = $checked_before === null
+            ? array('key' => self::SWEEP_CHECKED_META, 'compare' => 'NOT EXISTS')
+            : array('key' => self::SWEEP_CHECKED_META, 'value' => (int) $checked_before, 'compare' => '<', 'type' => 'NUMERIC');
+        return $query;
     }
 
     /**
@@ -1984,9 +1995,12 @@ final class PaymentLifecycle {
         ) {
             return false;
         }
+        // A decline is due only once its link has settled.
+        $since = $status === 'failed' ? (int) $order->get_meta(self::NEGATIVE_SINCE_META) : 0;
+        $due = max(time(), $since > 0 ? $since + self::NEGATIVE_SETTLE_SECONDS : 0);
         $created = method_exists($order, 'get_date_created') ? $order->get_date_created() : null;
         return $created instanceof \DateTimeInterface
-            && $created->getTimestamp() > time() - ReconciliationSweep::LOOKBACK_SECONDS;
+            && $created->getTimestamp() > $due - ReconciliationSweep::LOOKBACK_SECONDS;
     }
 
     private static function clear_reconciliation($order) {

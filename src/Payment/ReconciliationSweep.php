@@ -17,9 +17,10 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * - pending orders with any cursor, and failed orders with an unverified cursor or a
  *   result UPayments has not flagged as final (a decline can still become a capture
  *   until its payment link expires);
- * - pending orders come first, then never-swept ones; a swept order waits
- *   RECHECK_AFTER_SECONDS, so orders stuck at a non-final result cannot hold the batch
- *   every hour.
+ * - pending orders come first, then failed orders whose callback was never verified, then
+ *   declines whose payment link has settled; within each, never-swept ones first. A
+ *   swept order waits RECHECK_AFTER_SECONDS, so orders stuck at a non-final result
+ *   cannot hold the batch every hour.
  * It also leaves one neutral note on a charged pending order that never got a
  * callback (no provider call).
  */
@@ -134,8 +135,9 @@ final class ReconciliationSweep {
     }
 
     /**
-     * Pending before failed, so a busy hour of declines never keeps a pending order from
-     * its re-check. Within a status, never-swept orders first, then orders whose last
+     * Group by group (PaymentLifecycle::SWEEP_GROUPS): pending orders, then failed orders
+     * whose callback was never verified, then declines, so a busy hour of declines never
+     * keeps the others from their re-check. Within a group, never-swept orders first, then orders whose last
      * sweep is older than the recheck window; oldest first within each query.
      *
      * @return list<int>
@@ -143,13 +145,13 @@ final class ReconciliationSweep {
     private static function candidates() {
         $since = '>' . (time() - self::LOOKBACK_SECONDS);
         $ids = array();
-        foreach (array('pending', 'failed') as $status) {
+        foreach (PaymentLifecycle::SWEEP_GROUPS as $group => $status) {
             foreach (array(null, time() - self::RECHECK_AFTER_SECONDS) as $checked_before) {
                 $room = self::BATCH - count($ids);
                 if ($room <= 0) {
                     return $ids;
                 }
-                $meta_query = PaymentLifecycle::sweep_candidate_meta_query($status, $checked_before);
+                $meta_query = PaymentLifecycle::sweep_candidate_meta_query($group, $checked_before);
                 foreach (self::query(array($status), $since, $meta_query, $room) as $order_id) {
                     if (!in_array($order_id, $ids, true)) {
                         $ids[] = $order_id;

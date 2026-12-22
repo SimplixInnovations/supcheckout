@@ -138,12 +138,24 @@ final class ReconciliationSweepTest extends TestCase {
     }
 
     public function test_failed_orders_are_selected_by_the_finality_marker_never_by_a_result_list(): void {
-        $clauses = self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed'));
+        $clauses = self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_declined'));
 
         self::assertContains(array('_simplixpay_upayments_status_track_v1', 'EXISTS'), $clauses);
-        self::assertContains(array('_simplixpay_upayments_unverified_track_v1', 'EXISTS'), $clauses);
         self::assertContains(array(self::FINAL_MARKER, 'NOT EXISTS'), $clauses, 'a final result leaves the sweep; a missing marker is never read as final');
         self::assertNotContains('_simplixpay_upayments_provider_result_v1', array_column($clauses, 0), 'the result string alone says nothing about finality');
+    }
+
+    public function test_failed_orders_with_an_unverified_cursor_have_their_own_query_and_come_before_declines(): void {
+        self::assertSame(array('pending' => 'pending', 'failed_unverified' => 'failed', 'failed_declined' => 'failed'), PaymentLifecycle::SWEEP_GROUPS);
+
+        $unverified = self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_unverified'));
+        self::assertContains(array('_simplixpay_upayments_unverified_track_v1', 'EXISTS'), $unverified);
+        self::assertNotContains('_simplixpay_upayments_status_track_v1', array_column($unverified, 0));
+
+        // A decline waits until its link has settled; an order that failed before that time was stored is due.
+        $declined = self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_declined'));
+        self::assertContains(array('_supcheckout_provider_negative_since_v1', '<='), $declined);
+        self::assertContains(array('_supcheckout_provider_negative_since_v1', 'NOT EXISTS'), $declined);
     }
 
     public function test_pending_orders_keep_every_cursor_including_an_unapplied_capture(): void {
@@ -162,6 +174,9 @@ final class ReconciliationSweepTest extends TestCase {
         self::assertContains(array('_supcheckout_unverified_track_v1|_simplixpay_upayments_unverified_track_v1|_supcheckout_status_track_v1|_simplixpay_upayments_status_track_v1', 'EXISTS'), $pending);
         self::assertSame(1, self::unkeyed_joins($pending), 'never swept: only the cursor');
         self::assertSame(2, self::unkeyed_joins(self::flatten(PaymentLifecycle::sweep_candidate_meta_query('pending', 1000))), 'swept before: the cursor and the sweep time');
+
+        self::assertSame(1, self::unkeyed_joins(self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_unverified'))));
+        self::assertSame(2, self::unkeyed_joins(self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_declined'))), 'the cursor and the time of the first decline');
 
         $quiet = self::flatten(PaymentLifecycle::missing_callback_meta_query());
         self::assertSame(1, self::unkeyed_joins($quiet));
@@ -183,7 +198,7 @@ final class ReconciliationSweepTest extends TestCase {
 
     public function test_before_cutover_only_the_legacy_names_are_queried(): void {
         self::assertSame(array('key' => 'UPayments_order_id', 'compare' => 'EXISTS'), \Simplixi\SUPCheckout\Takeover\Keys::meta_exists_any(array('UPayments_order_id')));
-        foreach (self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed')) as $clause) {
+        foreach (self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_declined')) as $clause) {
             self::assertStringNotContainsString('_supcheckout_status_track_v1', $clause[0]);
         }
     }

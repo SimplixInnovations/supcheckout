@@ -150,6 +150,7 @@ namespace Simplixi\SUPCheckout\Payment {
                 case 'IN': return $exists && in_array((string) $value, array_map('strval', (array) $clause['value']), true);
                 case 'NOT IN': return $exists && !in_array((string) $value, array_map('strval', (array) $clause['value']), true);
                 case '<': return $exists && (float) $value < (float) $clause['value'];
+                case '<=': return $exists && (float) $value <= (float) $clause['value'];
                 default: return $exists && (string) $value === (string) $clause['value'];
             }
         }
@@ -2574,7 +2575,7 @@ namespace {
     // NT-0 (P1): every documented value on a fresh pending order. Columns: outcome state,
     // outcome reason, Woo status, re-check scheduled, stored result, public status, number
     // of order notes, and whether the hourly sweep re-checks the order once no check is
-    // scheduled any more. The rows are for a missing or false flag; $nt_final lists what a
+    // scheduled any more and a decline's payment link has settled. The rows are for a missing or false flag; $nt_final lists what a
     // true flag changes (C2).
     $nt_matrix = array(
         array('CAPTURED', 'captured', 'captured', 'processing', false, 'CAPTURED', 'completed', 0, false),
@@ -2618,6 +2619,10 @@ namespace {
         $row = array($result, $out['state'], $out['reason'], $order->get_status(), $nt_scheduled($id),
             $order->get_meta($nt_result_meta), $order->get_meta('UPayments_WHS'), count($order->notes));
         \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($id);
+        // A decline is swept once its payment link has settled.
+        if ($order->get_meta('_supcheckout_provider_negative_since_v1') !== '') {
+            $order->meta['_supcheckout_provider_negative_since_v1'] = time() - 2701;
+        }
         $calls = $nt_state()['remote_get_calls'];
         \Simplixi\SUPCheckout\Payment\ReconciliationSweep::run();
         $row[] = $nt_state()['remote_get_calls'] > $calls;
@@ -2800,13 +2805,13 @@ namespace {
     same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_attempt_meta), $order->get_meta($nt_final_meta), $order->get_meta($nt_parked_meta)),
         array('failed', false, '', 1, ''), 'NT-5.3 a final NOT CAPTURED ends the re-checks');
     same($nt_sweep($nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late')), 0, 'NT-5.3 a final negative result is not swept');
-    // 4 and 5: swept once the link has settled, then parked. Before that the order stays.
+    // 4 and 5: swept once the link has settled, then parked. Before that it is not swept.
     list($gateway, $order) = reset_fixture(++$nt_id);
     $order->created = time() - 1200;
     $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED'));
     $order->meta[$nt_attempt_meta] = 4;
     \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($nt_id);
-    same(array($nt_sweep($nt_tx($order, 'FAILED')), $order->get_meta($nt_parked_meta)), array(1, ''), 'NT-5.4 a sweep while the link can still be paid re-checks the order and does not park it');
+    same(array($nt_sweep($nt_tx($order, 'FAILED')), $order->get_meta($nt_parked_meta), $order->get_meta($nt_checked_meta)), array(0, '', ''), 'NT-5.4 the sweep leaves a decline to its scheduled re-checks while the link can still be paid, and does not park it');
     same(count($order->notes), 1, 'NT-5.4 an ordinary decline gets no exhaustion note while the sweep still checks it');
     $order->meta[$nt_since_meta] = time() - 2701;
     $order->meta[$nt_checked_meta] = time() - 7 * 3600;
@@ -2840,7 +2845,7 @@ namespace {
         $nt_sweeps += $nt_sweep($nt_tx($order, 'ERROR'));
         $order->meta[$nt_since_meta] = (int) $order->get_meta($nt_since_meta) - 6 * 3600;
     }
-    same(array($nt_sweeps, $nt_scheduled($nt_id)), array(2, false), 'NT-5.6 a decline is swept at most twice (before and after its link settled)');
+    same(array($nt_sweeps, $nt_scheduled($nt_id)), array(1, false), 'NT-5.6 a decline is swept once, after its link settled');
     // 7: a refunded or paid order is never touched by a non-final negative result.
     foreach (array('refunded', 'processing', 'completed') as $nt_status) {
         list($gateway, $order) = reset_fixture(++$nt_id);
@@ -2888,6 +2893,36 @@ namespace {
     $u2_provider($nt_txs);
     $nt_lookups = $u2_sweep();
     same(array(count($nt_lookups), in_array('track-due', $nt_lookups, true), $order->get_status()), array(10, true, 'processing'), 'NT-5.10 a pending order that is due is swept before failed orders, inside the batch of 10');
+
+    // 11 (review finding 2): declines never take a slot from a failed order whose callback
+    // could not be verified, however old they are, and wait until their link has settled.
+    $gateway = $u2_reset();
+    $nt_txs = array();
+    foreach (range(1040, 1051) as $id) {
+        $order = $u2_order($id, 'failed');
+        $order->created = time() - 10000;
+        $c_trust($order, 'track-' . $id, 'merchant-order-' . $id);
+        $order->meta[$nt_result_meta] = 'FAILED';
+        $order->meta[$nt_since_meta] = time() - 7200;
+        $nt_txs['track-' . $id] = transaction_for($order, 'FAILED', 'track-' . $id, null);
+    }
+    $order = $u2_order(1052, 'failed');
+    $order->created = time() - 3600;
+    $u2_unverified($order, 'track-unverified');
+    $nt_txs['track-unverified'] = transaction_for($order, 'CAPTURED', 'track-unverified', 'pay-unverified');
+    $u2_provider($nt_txs);
+    $nt_lookups = $u2_sweep();
+    same(array(count($nt_lookups), reset($nt_lookups), $order->get_status(), $order->get_transaction_id()), array(10, 'track-unverified', 'processing', 'pay-unverified'), 'NT-5.11 a failed order with an unverified capture is swept before 12 older declines');
+    foreach (array(2640 => 0, 2701 => 1) as $nt_age => $nt_calls) {
+        $gateway = $u2_reset();
+        $order = $u2_order(1053, 'failed');
+        $order->created = time() - 10000;
+        $c_trust($order, 'track-1053', 'merchant-order-1053');
+        $order->meta[$nt_result_meta] = 'FAILED';
+        $order->meta[$nt_since_meta] = time() - $nt_age;
+        $u2_provider(array('track-1053' => transaction_for($order, 'FAILED', 'track-1053', null)));
+        same(array(count($u2_sweep()), $order->get_meta($nt_checked_meta) !== ''), array($nt_calls, $nt_calls === 1), "NT-5.11 a decline first seen {$nt_age} seconds ago is swept only once its link has settled");
+    }
 
     // NT-6 (C3): a cancellation that is not final fails the order instead of cancelling it,
     // so it stays payable and inside the sweep. The customer still lands on checkout with
