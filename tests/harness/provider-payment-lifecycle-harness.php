@@ -3082,6 +3082,31 @@ namespace {
     $nt_recheck($nt_id, $nt_tx($order, 'PENDING', false));
     same(array($order->get_meta('_simplixpay_upayments_reconcile_exhausted_v1'), $order->notes), array(1, array()), 'NT-9 an unrecorded capture gets no second note while the sweep still checks the order');
 
+    // Review finding 3: WooCommerce can cancel an unpaid order long before 48 hours, and a
+    // cancelled order is not swept, so the note must not promise more than that.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->created = time() - 600;
+    for ($i = 0; $i < 6; $i++) { $nt_recheck($nt_id, $nt_tx($order, 'PENDING')); if ($i === 0) { $nt_webhook($gateway, $order, $nt_tx($order, 'PENDING')); } }
+    $nt_note = (string) end($order->notes);
+    ok(strpos($nt_note, 'only while the order is still pending or failed') !== false && strpos($nt_note, 'review it in the UPayments merchant dashboard') !== false, 'NT-9 the still-checked note states its limit and asks for a review: ' . $nt_note);
+    // Review finding 15: an ordinary decline never asks for a manual review, however old the
+    // order is (a pay link can be used days later). Its failure note is enough.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->created = time() - 3 * 86400;
+    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED'));
+    for ($i = 0; $i < 5; $i++) { $nt_recheck($nt_id, $nt_tx($order, 'FAILED')); }
+    same(array(count($order->notes), $nt_scheduled($nt_id), strpos($order->notes[0], 'not final') !== false), array(1, false, true), 'NT-9 a decline on an order older than 48 hours gets its failure note only');
+    // Review finding 13: a final result that SUPCheckout does not apply is named as such.
+    foreach (array(600, 3 * 86400) as $nt_age) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        $order->created = time() - $nt_age;
+        $nt_webhook($gateway, $order, $nt_tx($order, 'Partially Captured', true, 'track-nt', 'pay-part'));
+        for ($i = 0; $i < 5; $i++) { $nt_recheck($nt_id, $nt_tx($order, 'Partially Captured', true, 'track-nt', 'pay-part')); }
+        $nt_note = (string) end($order->notes);
+        same(array(count($order->notes), strpos($nt_note, 'final result') !== false, strpos($nt_note, 'Partially Captured') !== false, strpos($nt_note, 'has not confirmed') !== false, $order->get_status(), $nt_sweep($nt_tx($order, 'Partially Captured', true, 'track-nt', 'pay-part'))),
+            array(1, true, true, false, 'pending', 0), "NT-9 a final Partially Captured on an order {$nt_age} seconds old gets an accurate note and leaves the sweep");
+    }
+
     // NT-10 (C7): CAPTURED pays whatever the flag says. UPayments documents a captured
     // payment as terminal; refusing an explicit false would leave real money on an unpaid
     // order.

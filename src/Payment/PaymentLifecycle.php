@@ -1973,15 +1973,30 @@ final class PaymentLifecycle {
         }
         Keys::update_order_meta($order, self::RECONCILE_EXHAUSTED_META, 1);
         Keys::update_order_meta($order, self::RECONCILE_REASON_META, self::safe_code($reason));
+        $result = (string) Keys::read_order_meta($order, self::PROVIDER_RESULT_META);
+        $final_unapplied = self::stored_result_is_final($order) && $result !== 'CAPTURED';
+        if ($final_unapplied) {
+            // The answer will not change, so the hourly sweep has nothing to wait for.
+            $order->update_meta_data(self::SWEEP_PARKED_META, (string) $order->get_meta(self::PROVIDER_TERMINAL_META));
+        }
         $still_checked = self::sweep_still_checks($order);
-        // A decline's note already says that SUPCheckout checks it again, and a capture that
-        // WooCommerce could not record has its own note.
-        $already_noted = $still_checked && in_array($reason, array(self::NEGATIVE_RECHECK_REASON, 'capture_apply_failed'), true);
+        // A decline has its own note, whether or not the order is still young enough for the
+        // sweep, and so has a capture that WooCommerce could not record.
+        $already_noted = $reason === self::NEGATIVE_RECHECK_REASON
+            || ($still_checked && $reason === 'capture_apply_failed');
         if (!$already_noted && method_exists($order, 'add_order_note')) {
-            $order->add_order_note($still_checked
-                ? __('UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created. If the order is still unpaid after that, review it in the UPayments merchant dashboard.', 'supcheckout')
-                : __('SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required.', 'supcheckout')
-            );
+            if ($final_unapplied) {
+                $note = sprintf(
+                    /* translators: %s: UPayments payment result, for example Partially Captured. */
+                    __('UPayments reports a final result for this payment (%s) that SUPCheckout does not apply automatically. The order was not marked as paid. Review it in the UPayments merchant dashboard.', 'supcheckout'),
+                    esc_html($result)
+                );
+            } elseif ($still_checked) {
+                $note = __('UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created, but only while the order is still pending or failed. If the order is not paid by then, or its status changes first, review it in the UPayments merchant dashboard.', 'supcheckout');
+            } else {
+                $note = __('SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required.', 'supcheckout');
+            }
+            $order->add_order_note($note);
         }
         $order->save();
     }
