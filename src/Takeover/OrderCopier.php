@@ -227,6 +227,20 @@ final class OrderCopier {
     }
 
     /**
+     * @param mixed        $object CRUD object.
+     * @param list<string> $keys   Meta keys.
+     * @return bool Whether any of them has a row on it.
+     */
+    public static function holds_any($object, array $keys) {
+        foreach (is_object($object) ? $keys : array() as $key) {
+            if (self::values($object, $key) !== array()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Every value of one key, unwrapped from WooCommerce's WC_Meta_Data objects, in row
      * order. The 'edit' context reads the raw stored values (no view filters).
      *

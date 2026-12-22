@@ -24,7 +24,8 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
 
 /**
  * One order that cannot be saved, usually because of another plugin's hook: the takeover
- * step stops at it, names it, keeps the store working and finishes on a rerun.
+ * step names it, keeps its copies, keeps the store working and finishes on a rerun. A
+ * rollback gets exactly as far as it did before orders were named.
  *
  * An \Error leaves WooCommerce's save() (`error_saves`); an \Exception is caught by it, so
  * the save only looks successful (`lose_saves`).
@@ -90,19 +91,18 @@ final class UnsavableOrderTest extends TestCase {
         return array('error' => array('error_saves', array('TypeError')), 'caught by WooCommerce' => array('lose_saves', array()));
     }
 
-    #[DataProvider('save_failures')]
-    public function test_m1_a_rollback_stopped_by_an_order_names_it_and_a_rerun_completes(string $failure, array $exceptions): void {
+    public function test_m1_a_rollback_stopped_by_an_error_names_the_order_and_a_rerun_completes(): void {
         $this->cut_over();
         self::order_after_switch(8);
         $bad = self::order_after_switch(9);
         self::order_after_switch(10);
-        $bad->{$failure} = self::ALWAYS;
+        $bad->error_saves = self::ALWAYS;
 
         $result = $this->rollback();
 
         self::assertSame('back_sync_mismatch', $result['error']);
         self::assertSame(array('orders' => 1), $result['report']['back_sync']);
-        self::assertSame(array('count' => 1, 'ids' => array(9), 'exceptions' => $exceptions), $result['report']['blocked']['orders']);
+        self::assertSame(array('count' => 1, 'ids' => array(9), 'exceptions' => array('TypeError')), $result['report']['blocked']['orders']);
         self::assertStringContainsString('9', $result['report']['blocked']['hint']);
         self::assertSame(TakeoverState::CUT_OVER, self::takeover_status(), 'never past such an order');
         self::assertFalse(Quiesce::is_active($this->system->now));
@@ -115,7 +115,7 @@ final class UnsavableOrderTest extends TestCase {
         self::assertStringContainsString('9', $GLOBALS['supcheckout_test_log'][0][0]);
         self::assertSame('supcheckout-takeover', $GLOBALS['supcheckout_test_log'][0][1]['source']);
 
-        $bad->{$failure} = 0;
+        $bad->error_saves = 0;
         $again = $this->rollback();
 
         self::assertTrue($again['ok'], (string) json_encode($again));
@@ -124,6 +124,114 @@ final class UnsavableOrderTest extends TestCase {
         self::assertSame(array('m-9'), $bad->persisted_values('UPayments_order_id'));
         self::assertArrayNotHasKey('blocked', $again['report']);
         self::assertCount(1, $GLOBALS['supcheckout_test_log'], 'a run without such an order logs nothing');
+    }
+
+    public function test_m1_a_save_that_only_looks_successful_never_stops_the_switch_back(): void {
+        self::order(7);
+        $this->cut_over();
+        self::order_after_switch(8);
+        $bad = self::order_after_switch(9);
+        self::order_after_switch(10);
+        $bad->lose_saves = self::ALWAYS;
+
+        for ($run = 1; $run <= 2; $run++) {
+            $result = $this->rollback();
+
+            self::assertSame('removal_unsettled', $result['error'], "run $run");
+            self::assertSame(TakeoverState::ROLLED_BACK, self::takeover_status());
+            self::assertSame(array('count' => 1, 'ids' => array(9), 'exceptions' => array()), $result['report']['blocked']['orders']);
+            self::assertCount($run, $GLOBALS['supcheckout_test_log']);
+            self::assertTrue(Keys::is_our_gateway($bad->get_payment_method()), 'its payment is recorded meanwhile');
+            self::assertSame(array('m-9'), $bad->persisted_values('_supcheckout_provider_order_id'));
+            self::assertOrdersAreCleanedUp(array(7, 8, 10));
+        }
+
+        $bad->lose_saves = 0;
+        self::assertTrue($this->rollback()['ok']);
+        self::assertSame(TakeoverState::PREFLIGHT_OK, self::takeover_status());
+        self::assertOrdersAreCleanedUp(array(7, 8, 9, 10));
+    }
+
+    private static function assertOrdersAreCleanedUp(array $ids): void {
+        $new_keys = array_merge(array_values(Keys::order_meta()), Keys::takeover_markers());
+        foreach ($ids as $id) {
+            $order = $GLOBALS['supcheckout_test_status_orders'][$id];
+            self::assertSame('upayments', $order->get_payment_method(), "order $id");
+            foreach ($new_keys as $key) {
+                self::assertSame(array(), $order->persisted_values($key), "order $id $key");
+            }
+        }
+    }
+
+    public function test_m1_the_clean_up_goes_on_past_every_order_it_cannot_save_and_names_them_together(): void {
+        for ($id = 1; $id <= 120; $id++) {
+            self::order($id);
+        }
+        $this->cut_over();
+        $bad = array(3 => 'error_saves', 4 => 'lose_saves', 60 => 'error_saves', 119 => 'lose_saves');
+        $this->system->on_step = static function ($step) use ($bad) {
+            foreach ($step === 'rolled_back' ? $bad : array() as $id => $failure) {
+                $GLOBALS['supcheckout_test_status_orders'][$id]->{$failure} = self::ALWAYS;
+            }
+        };
+
+        $result = $this->rollback();
+
+        self::assertSame('removal_incomplete', $result['error']);
+        self::assertSame(array('count' => 4, 'ids' => array_keys($bad), 'exceptions' => array('TypeError')), $result['report']['blocked']['orders']);
+        self::assertCount(1, $GLOBALS['supcheckout_test_log']);
+        self::assertOrdersAreCleanedUp(array_diff(range(1, 120), array_keys($bad)));
+        self::assertFalse(get_option(Keys::SETTINGS_OPTION, false), 'the later phases ran too');
+
+        $this->system->on_step = null;
+        foreach ($bad as $id => $failure) {
+            $GLOBALS['supcheckout_test_status_orders'][$id]->{$failure} = 0;
+        }
+        self::assertTrue($this->rollback()['ok']);
+        self::assertOrdersAreCleanedUp(range(1, 120));
+    }
+
+    public function test_m1_a_clean_up_that_is_cut_into_many_runs_still_names_every_order(): void {
+        for ($id = 1; $id <= 120; $id++) {
+            self::order($id);
+        }
+        $this->cut_over();
+        $budgeted = new FakeBudgetedSystem();
+        $budgeted->official = null;
+        $budgeted->installed = array();
+        $budgeted->now = $this->system->now;
+        $budgeted->spent = static function () use ($budgeted) {
+            return $budgeted->budget_checks % 3 === 0;
+        };
+        $budgeted->on_step = static function ($step) {
+            foreach ($step === 'rolled_back' ? array(3, 119) : array() as $id) {
+                $GLOBALS['supcheckout_test_status_orders'][$id]->lose_saves = self::ALWAYS;
+            }
+        };
+        $runs = 0;
+        do {
+            $result = (new Rollback($this->store, $budgeted))->run();
+            $budgeted->now += 60;
+            if ($result['error'] === 'yielded') {
+                self::assertArrayNotHasKey('blocked', $result['report'], 'a pause is not a stop');
+            }
+        } while ($result['error'] === 'yielded' && ++$runs < 100);
+
+        self::assertGreaterThan(5, $runs);
+        self::assertSame('removal_unsettled', $result['error']);
+        self::assertSame(array(3, 119), $result['report']['blocked']['orders']['ids']);
+        self::assertCount(1, $GLOBALS['supcheckout_test_log']);
+    }
+
+    public function test_m1_an_order_that_fails_once_in_the_clean_up_does_not_need_a_rerun(): void {
+        $bad = self::order(7);
+        $this->cut_over();
+        $this->system->on_step = static function ($step) use ($bad) {
+            $bad->error_saves = $step === 'rolled_back' ? 1 : $bad->error_saves;
+        };
+        self::assertTrue($this->rollback()['ok']);
+        self::assertOrdersAreCleanedUp(array(7));
+        self::assertSame(array(), $GLOBALS['supcheckout_test_log']);
     }
 
     public function test_m1_the_list_is_bounded_and_the_total_is_kept(): void {
@@ -153,7 +261,7 @@ final class UnsavableOrderTest extends TestCase {
 
         $result = $this->rollback();
 
-        self::assertSame('removal_incomplete', $result['error']);
+        self::assertSame($exceptions === array() ? 'removal_unsettled' : 'removal_incomplete', $result['error']);
         self::assertSame(array('count' => 1, 'ids' => array(7), 'exceptions' => $exceptions), $result['report']['blocked']['orders']);
         self::assertSame(TakeoverState::ROLLED_BACK, self::takeover_status());
         self::assertNoPersonalData($result);
@@ -221,6 +329,20 @@ final class UnsavableOrderTest extends TestCase {
         return $step->tick(array('kind' => $kind, 'phase' => $phase, 'busy_retries' => $busy_retries));
     }
 
+    public function test_m1_an_operation_tries_a_hidden_failure_again_and_names_the_order_at_the_end(): void {
+        $bad = self::order(7);
+        $this->cut_over();
+        $this->system->on_step = static function ($step) use ($bad) {
+            $bad->lose_saves = $step === 'rolled_back' ? self::ALWAYS : $bad->lose_saves;
+        };
+        $this->rollback();
+
+        self::assertNotSame('failed', $this->tick(Operation::KIND_ROLLBACK, 'rewind')['outcome'], 'tried again by itself, as before');
+        $result = $this->tick(Operation::KIND_ROLLBACK, 'rewind', DriverStep::MAX_BUSY_RETRIES);
+        self::assertSame('failed', $result['outcome']);
+        self::assertStringContainsString('7 (1 in total)', $result['hint']);
+    }
+
     public function test_m1_an_operation_that_waited_for_a_locked_order_names_it_at_the_end(): void {
         self::order(7);
         $this->cut_over();
@@ -258,19 +380,41 @@ final class UnsavableOrderTest extends TestCase {
 
     // --- M3: a value that never arrived keeps its copy. ---
 
-    public function test_m3_a_value_that_did_not_arrive_under_the_old_name_keeps_its_copy(): void {
+    public function test_m3_a_value_that_was_not_saved_once_is_moved_by_the_same_run(): void {
         $this->cut_over();
         $order = self::order(8, 'upayments', array('_supcheckout_provider_order_id' => array('m-8')));
         $order->lose_saves = 1;
 
+        self::assertTrue($this->rollback()['ok']);
+        self::assertSame(array('m-8'), $order->persisted_values('UPayments_order_id'));
+        self::assertSame(array(), $order->persisted_values('_supcheckout_provider_order_id'));
+    }
+
+    public static function save_failures_in_the_clean_up(): array {
+        return array('error' => array('error_saves'), 'caught by WooCommerce' => array('lose_saves'));
+    }
+
+    #[DataProvider('save_failures_in_the_clean_up')]
+    public function test_m3_a_value_that_cannot_be_saved_keeps_its_copy_until_a_rerun_moves_it(string $failure): void {
+        $this->cut_over();
+        $order = self::order(8, 'upayments', array('_supcheckout_provider_order_id' => array('m-8')));
+        $order->lose_saves = 1;
+        $this->system->on_step = static function ($step) use ($order, $failure) {
+            if ($step === 'rolled_back') {
+                $order->lose_saves = 0;
+                $order->{$failure} = self::ALWAYS;
+            }
+        };
+
         $result = $this->rollback();
 
-        self::assertFalse($result['ok']);
-        self::assertSame('back_sync_mismatch', $result['error']);
+        self::assertSame($failure === 'lose_saves' ? 'removal_unsettled' : 'removal_incomplete', $result['error']);
         self::assertSame(array(8), $result['report']['blocked']['orders']['ids']);
+        self::assertSame(TakeoverState::ROLLED_BACK, self::takeover_status());
         self::assertSame(array('m-8'), $order->persisted_values('_supcheckout_provider_order_id'));
-        self::assertSame(TakeoverState::CUT_OVER, self::takeover_status());
 
+        $this->system->on_step = null;
+        $order->{$failure} = 0;
         self::assertTrue($this->rollback()['ok']);
         self::assertSame(array('m-8'), $order->persisted_values('UPayments_order_id'));
         self::assertSame(array(), $order->persisted_values('_supcheckout_provider_order_id'));
@@ -280,15 +424,83 @@ final class UnsavableOrderTest extends TestCase {
         $this->cut_over();
         $product = new FakeCrudObject(40, '', array('_supcheckout_disable_subscription' => array('yes')));
         $this->store->products[40] = $product;
-        $product->lose_saves = 1;
+        $product->lose_saves = self::ALWAYS;
 
         $result = $this->rollback();
 
-        self::assertSame('back_sync_mismatch', $result['error']);
+        self::assertSame(array('removal_unsettled', TakeoverState::ROLLED_BACK), array($result['error'], self::takeover_status()));
         self::assertSame(array(40), $result['report']['blocked']['products']['ids']);
         self::assertSame(array('yes'), $product->persisted_values('_supcheckout_disable_subscription'));
+        $product->lose_saves = 0;
         self::assertTrue($this->rollback()['ok']);
         self::assertSame(array('yes'), $product->persisted_values('_upay_disable_subscription'));
+        self::assertSame(array(), $product->persisted_values('_supcheckout_disable_subscription'));
+    }
+
+    public function test_m3_a_newer_value_written_at_the_same_time_stops_nothing_and_stays(): void {
+        $this->cut_over();
+        $order = self::order(8, 'upayments', array('_supcheckout_provider_order_id' => array('m-8')));
+        $order->on_saved = static function (FakeCrudObject $order) {
+            if ($order->persisted_values('UPayments_order_id') === array('m-8')) {
+                $order->external_write('UPayments_order_id', array('m-8-newer'));
+            }
+        };
+
+        $result = $this->rollback();
+
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertSame(array('m-8-newer'), $order->persisted_values('UPayments_order_id'));
+        self::assertSame(array(), $order->persisted_values('_supcheckout_provider_order_id'));
+    }
+
+    public function test_m3_a_copy_written_again_during_the_clean_up_check_stops_nothing(): void {
+        $order = self::order(7);
+        $this->cut_over();
+        $late = 0;
+        $this->system->on_step = static function ($step) use ($order, &$late) {
+            if ($step === 'copies_removed') {
+                $order->external_write('_supcheckout_payment_id', array('late'));
+                $order->on_saved = static function (FakeCrudObject $order) use (&$late) {
+                    if (++$late === 1) {
+                        $order->external_write('_supcheckout_payment_id', array('later'));
+                    }
+                };
+            }
+        };
+
+        $result = $this->rollback();
+
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertSame(2, $late);
+        self::assertOrdersAreCleanedUp(array(7));
+    }
+
+    public function test_m3_a_value_deleted_after_the_switch_back_is_not_brought_back(): void {
+        $order = self::order(7, 'upayments', array('UPayments_PaymentID' => array('pay'), '_simplixpay_upayments_secondary_pending_v1' => array('x')));
+        $this->cut_over();
+        $this->system->on_step = static function ($step) use ($order) {
+            if ($step === 'rolled_back') {
+                Keys::delete_order_meta($order, '_simplixpay_upayments_secondary_pending_v1');
+                $order->save();
+            }
+        };
+
+        self::assertTrue($this->rollback()['ok']);
+        self::assertSame(array(), $order->persisted_values('_simplixpay_upayments_secondary_pending_v1'));
+        self::assertOrdersAreCleanedUp(array(7));
+    }
+
+    public function test_m3_an_abort_never_fills_an_old_name_from_a_copy(): void {
+        $order = self::order(7);
+        \Simplixi\SUPCheckout\Takeover\OrderCopier::copy($order, false);
+        self::assertSame(array('pay'), $order->persisted_values('_supcheckout_payment_id'));
+        $order->external_write('UPayments_PaymentID', array());
+
+        $result = (new Rollback($this->store, $this->system))->abort();
+
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertSame(array(), $order->persisted_values('UPayments_PaymentID'));
+        self::assertSame(array(), $order->persisted_values('_supcheckout_payment_id'));
     }
 
     // --- The forward switch and Finalize. ---
@@ -346,7 +558,7 @@ final class UnsavableOrderTest extends TestCase {
 
         $outcome = $this->onboarding()->finalize(true);
 
-        self::assertSame('removal_incomplete', $outcome->reason());
+        self::assertSame($exceptions === array() ? 'removal_unsettled' : 'removal_incomplete', $outcome->reason());
         $blocked = $outcome->data()['result']['report']['blocked'];
         self::assertSame(array('count' => 1, 'ids' => array(7), 'exceptions' => $exceptions), $blocked['orders']);
         self::assertContains('next: ' . $blocked['hint'], $outcome->lines());
@@ -356,5 +568,33 @@ final class UnsavableOrderTest extends TestCase {
         $bad->{$failure} = 0;
         self::assertTrue((new Finalize($this->store, $this->system))->run(true)['ok']);
         self::assertSame(array(), $bad->persisted_values('UPayments_PaymentID'));
+    }
+
+    public function test_a_finalize_goes_on_past_every_order_it_cannot_save(): void {
+        for ($id = 1; $id <= 60; $id++) {
+            self::order($id);
+        }
+        $this->cut_over();
+        $bad = array(2 => 'error_saves', 3 => 'lose_saves', 59 => 'error_saves');
+        foreach ($bad as $id => $failure) {
+            $GLOBALS['supcheckout_test_status_orders'][$id]->{$failure} = self::ALWAYS;
+        }
+
+        for ($run = 1; $run <= 2; $run++) {
+            $result = (new Finalize($this->store, $this->system))->run(true);
+
+            self::assertSame('removal_incomplete', $result['error']);
+            self::assertSame(array('count' => 3, 'ids' => array(2, 3, 59), 'exceptions' => array('TypeError')), $result['report']['blocked']['orders']);
+            for ($id = 1; $id <= 60; $id++) {
+                $order = $GLOBALS['supcheckout_test_status_orders'][$id];
+                self::assertSame(isset($bad[$id]) ? array('pay') : array(), $order->persisted_values('UPayments_PaymentID'), "order $id");
+                self::assertSame(array('pay'), $order->persisted_values('_supcheckout_payment_id'), "order $id");
+            }
+        }
+        foreach ($bad as $id => $failure) {
+            $GLOBALS['supcheckout_test_status_orders'][$id]->{$failure} = 0;
+        }
+        self::assertTrue((new Finalize($this->store, $this->system))->run(true)['ok']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_status_orders'][59]->persisted_values('UPayments_PaymentID'));
     }
 }

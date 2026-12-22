@@ -44,7 +44,8 @@ defined('ABSPATH') || exit;
  * `rollback` (cut_over → rolled_back → preflight_ok) and `abort` (verified → preflight_ok)
  * run Rollback; both are rerunnable after a crash at any step. Their errors map to the
  * codes above: busy, lost lease, claims in flight, a contended order lock or late writers
- * still recreating copies after the settle time (`removal_unsettled`; rerun later) → 4, stale
+ * still recreating copies after the settle time, or orders whose save WooCommerce reports as
+ * done without saving (`removal_unsettled`; rerun later) → 4, stale
  * claims → 5, the wrong state → 6, a back-sync or table mismatch → 3, anything else → 1.
  * After their transition both wait in-process for CopyRemoval::SETTLE_SECONDS (120 s, a
  * `settling` line every 10 s) before the final rescans, so a late writer's copy is removed

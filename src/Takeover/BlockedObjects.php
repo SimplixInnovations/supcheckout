@@ -54,6 +54,26 @@ final class BlockedObjects {
         $this->groups[$group] = $entry;
     }
 
+    /** Forget the locked orders: the step tries them again. */
+    public function retry_locked() {
+        $this->groups[self::LOCKED_ORDERS] = self::none()[self::LOCKED_ORDERS];
+    }
+
+    /** @return bool Whether an order or product could not be saved. */
+    public function has_unsaved() {
+        return $this->groups[self::ORDERS]['count'] + $this->groups[self::PRODUCTS]['count'] > 0;
+    }
+
+    /** @return string|null The first group where a save threw an error WooCommerce did not catch. */
+    public function thrown() {
+        foreach (array(self::ORDERS, self::PRODUCTS) as $group) {
+            if ($this->groups[$group]['exceptions'] !== array()) {
+                return $group;
+            }
+        }
+        return null;
+    }
+
     /**
      * @param \Throwable $e Exception.
      * @return string Its class name, without the file path PHP adds to an anonymous class.
@@ -70,13 +90,12 @@ final class BlockedObjects {
     /**
      * Log the stop and return what the engine puts in its report as `blocked`.
      *
-     * @param string $step       Takeover step (rollback, abort, cutover, copy, finalize).
-     * @param string $error      Its error code.
-     * @param bool   $first_only The step stops at the first object it cannot save.
+     * @param string $step  Takeover step (rollback, abort, cutover, copy, finalize).
+     * @param string $error Its error code.
      * @return array<string, mixed> The groups that have an entry, plus `hint`; empty when nothing blocked.
      */
-    public function stopped($step, $error, $first_only = false) {
-        $report = $this->report($first_only);
+    public function stopped($step, $error) {
+        $report = $this->report();
         if ($report === array() || !function_exists('wc_get_logger')) {
             return $report;
         }
@@ -95,15 +114,12 @@ final class BlockedObjects {
         return $report;
     }
 
-    /**
-     * @param bool $first_only The step stops at the first object it cannot save.
-     * @return array<string, mixed> The groups that have an entry, plus `hint`; empty when there is none.
-     */
-    public function report($first_only = false) {
+    /** @return array<string, mixed> The groups that have an entry, plus `hint`; empty when there is none. */
+    public function report() {
         $report = array_filter($this->groups, static function ($entry) {
             return $entry['count'] > 0;
         });
-        return $report === array() ? array() : $report + array('hint' => $this->hint($first_only));
+        return $report === array() ? array() : $report + array('hint' => $this->hint());
     }
 
     /**
@@ -114,11 +130,8 @@ final class BlockedObjects {
         return is_array($report) && isset($report['blocked']['hint']) ? (string) $report['blocked']['hint'] : null;
     }
 
-    /**
-     * @param bool $first_only See report().
-     * @return string What stopped the step and what to do.
-     */
-    private function hint($first_only) {
+    /** @return string What stopped the step and what to do. */
+    private function hint() {
         $orders = $this->groups[self::ORDERS];
         $products = $this->groups[self::PRODUCTS];
         $locked = $this->groups[self::LOCKED_ORDERS];
@@ -132,9 +145,6 @@ final class BlockedObjects {
             $text[] = sprintf(__('Products that could not be saved: %1$s (%2$d in total).', 'supcheckout'), self::ids($products), $products['count']);
         }
         if ($text !== array()) {
-            if ($first_only) {
-                $text[] = __('The clean-up stops at the first one, so there may be more.', 'supcheckout');
-            }
             $exceptions = array_unique(array_merge($orders['exceptions'], $products['exceptions']));
             $text[] = $exceptions === array()
                 ? __('The order notes and WooCommerce > Status > Logs show the error.', 'supcheckout')

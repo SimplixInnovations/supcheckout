@@ -474,6 +474,7 @@ final class Finalize {
             $this->found = isset($progress['found']) ? (int) $progress['found'] : 0;
             $this->transitioned_at = isset($progress['transitioned_at']) ? (int) $progress['transitioned_at'] : $this->system->now();
             $this->settled = !empty($progress['settled']);
+            $this->blocked = new BlockedObjects(isset($progress['blocked']) && is_array($progress['blocked']) ? $progress['blocked'] : null);
             $removal = isset($progress['removal']) && is_array($progress['removal']) ? $progress['removal'] : FinalizeRemoval::start();
             $error = $this->remove($removal);
             if ($error !== null) {
@@ -507,12 +508,12 @@ final class Finalize {
             }
             if ($phase === FinalizeRemoval::PHASE_TABLE && !$this->settled) {
                 $next = $this->end_pass();
-                if ($next === 'removal_unsettled') {
+                if ($next === 'removal_unsettled' || $next === 'removal_incomplete') {
                     // The next run starts a fresh rescan (the settle time has long passed).
                     $this->pass = 2;
                     $this->found = 0;
                     $this->kept = array();
-                    return $this->save_progress(FinalizeRemoval::start(), true) ? $next : 'transition_refused';
+                    return $this->save_progress(FinalizeRemoval::start(), true, false) ? $next : 'transition_refused';
                 }
                 if (is_string($next)) {
                     return $next;
@@ -523,7 +524,7 @@ final class Finalize {
                 }
                 continue;
             }
-            $this->blocked = new BlockedObjects();
+            $this->blocked->retry_locked();
             $out = $phase === FinalizeRemoval::PHASE_TABLE ? $this->retire_table($removal) : FinalizeRemoval::step($this->store, $this->system, $removal, true, $this->blocked, $this->pass > 1);
             $this->absorb($out);
             if (in_array($out['status'], array('busy', 'lease_lost', 'official_active'), true)) {
@@ -571,7 +572,9 @@ final class Finalize {
      * After a removal pass: the cursor pass waits for the settle time; a rescan that found
      * nothing settles the removal (the table retirement follows); one that removed late legacy
      * names starts another rescan, at most CopyRemoval::MAX_RESCANS in all
-     * (`removal_unsettled`, exit 4: rerun later). Each rescan recomputes what is kept.
+     * (`removal_unsettled`, exit 4: rerun later). So it is while orders or products that
+     * cannot be saved still hold both names (`removal_incomplete` when a save threw an error
+     * WooCommerce did not catch); every other one is done. Each rescan recomputes what is kept.
      *
      * @return bool|string True once settled, false for another pass, or an error code.
      */
@@ -589,18 +592,27 @@ final class Finalize {
             }
         } else {
             $this->step('rescanned');
-            if ($this->found === 0) {
+            $unsaved = $this->blocked->has_unsaved();
+            if ($this->found === 0 && !$unsaved) {
                 $this->settled = true;
                 return true;
             }
-            $this->report['late_legacy_removed'] = (isset($this->report['late_legacy_removed']) ? (int) $this->report['late_legacy_removed'] : 0) + $this->found;
-            if ($this->pass > CopyRemoval::MAX_RESCANS) {
-                return 'removal_unsettled';
+            if ($this->found > 0) {
+                $this->report['late_legacy_removed'] = (isset($this->report['late_legacy_removed']) ? (int) $this->report['late_legacy_removed'] : 0) + $this->found;
+            }
+            if ($this->pass > CopyRemoval::MAX_RESCANS || ($unsaved && $this->found === 0)) {
+                $thrown = $this->blocked->thrown();
+                if ($thrown === null) {
+                    return 'removal_unsettled';
+                }
+                $this->report['removal_failed'] = $thrown;
+                return 'removal_incomplete';
             }
         }
         ++$this->pass;
         $this->found = 0;
         $this->kept = array();
+        $this->blocked = new BlockedObjects();
         return false;
     }
 
@@ -649,10 +661,13 @@ final class Finalize {
     /**
      * @param array<string, mixed> $removal Removal progress.
      * @param bool                 $pending Still pending.
+     * @param bool                 $blocked Keep the objects this pass could not save (false: the next run starts a new pass).
      * @return bool
      */
-    private function save_progress(array $removal, $pending) {
-        return TakeoverState::patch(array(self::PROGRESS => $this->progress($removal, $pending)), TakeoverState::FINALIZED);
+    private function save_progress(array $removal, $pending, $blocked = true) {
+        $progress = $this->progress($removal, $pending);
+        $progress['blocked'] = $blocked ? $this->blocked->groups() : BlockedObjects::none();
+        return TakeoverState::patch(array(self::PROGRESS => $progress), TakeoverState::FINALIZED);
     }
 
     /**
@@ -935,7 +950,8 @@ final class Finalize {
      * @return array{ok:bool, removed:array<string,int>, kept:list<array<string,mixed>>, reported:array<string,mixed>, forced:bool, error:string|null, steps:list<string>, report:array<string,mixed>}
      */
     private function result($error) {
-        $blocked = $error === null ? array() : $this->blocked->stopped('finalize', $error, $error === 'removal_incomplete');
+        // A yielded run has not stopped: the objects it met so far wait for the end of the pass.
+        $blocked = $error === null || $error === 'yielded' ? array() : $this->blocked->stopped('finalize', $error);
         return array(
             'ok' => $error === null && $this->kept === array(),
             'removed' => $this->removed,

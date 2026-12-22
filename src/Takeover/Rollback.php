@@ -45,6 +45,8 @@ defined('ABSPATH') || exit;
  *     CopyRemoval::SETTLE_SECONDS have passed since the transition (a late writer that read
  *     the old state may still dual-write), and run full rescans (not cursor-bound) until one
  *     finds nothing, at most CopyRemoval::MAX_RESCANS (`removal_unsettled`, exit 4: rerun);
+ *     an order or product that cannot be saved keeps its copies and is named in `blocked`,
+ *     and everything else is removed (end_pass());
  *     abort's removal settles the same way; with a BudgetedSystem (0c, never WP-CLI) it
  *     yields instead of sleeping, at the settle barrier and between saved units (`yielded`,
  *     report `resume_at`; see BudgetedSystem), and the rerun resumes;
@@ -528,15 +530,20 @@ final class Rollback {
             $this->pass = 2;
             $this->found = 0;
             $removal = CopyRemoval::start();
+        } elseif (isset($progress['blocked']) && is_array($progress['blocked'])) {
+            $this->blocked = new BlockedObjects($progress['blocked']);
         }
         $locked = 0;
         while (true) {
             $was = isset($removal['phase']) ? $removal['phase'] : CopyRemoval::PHASE_CRON;
-            $this->blocked = new BlockedObjects();
-            $out = CopyRemoval::step($this->store, $this->system, $removal, $keep, $this->blocked, $this->pass > 1);
+            $this->blocked->retry_locked();
+            $out = CopyRemoval::step($this->store, $this->system, $removal, $keep, $this->blocked, $status === TakeoverState::ROLLED_BACK, $this->pass > 1);
             $this->add_conflicts($out['conflicts']);
             $this->restored += $out['restored'];
+            $this->found += $this->pass > 1 ? $out['removed'] : 0;
             if ($out['status'] === CopyRemoval::LOCKED) {
+                // The orders before the locked one are done.
+                $removal = $out['progress'];
                 if (++$locked >= self::LOCK_ATTEMPTS) {
                     return 'removal_busy';
                 }
@@ -548,7 +555,6 @@ final class Rollback {
                 return 'removal_incomplete';
             }
             $locked = 0;
-            $this->found += $this->pass > 1 ? $out['removed'] : 0;
             $removal = $out['progress'];
             // Asked before the save so the `yielded` flag goes into the same write.
             $spent = $this->budget_spent();
@@ -588,10 +594,13 @@ final class Rollback {
 
     /**
      * After a removal pass: the cursor pass waits for the settle time; a rescan that found
-     * nothing completes the removal; one that removed late copies starts another rescan, at
-     * most CopyRemoval::MAX_RESCANS in all. A budgeted run yields at the settle barrier with
-     * the cursor pass still persisted, so its rerun settles (without a second wait once the
-     * deadline has passed) before the first rescan.
+     * nothing completes the removal, unless orders or products that cannot be saved still hold
+     * their copies (`removal_unsettled`, or `removal_incomplete` when a save threw an error
+     * that WooCommerce did not catch): every other one is done, and a rerun rescans. One that
+     * removed late copies starts another rescan, at most CopyRemoval::MAX_RESCANS in all. A
+     * budgeted run yields at the settle barrier with the cursor pass still persisted, so its
+     * rerun settles (without a second wait once the deadline has passed) before the first
+     * rescan.
      *
      * @param string $status Status the progress belongs to.
      * @return bool|string|null True when complete, an error code (`yielded` included), or null for another pass.
@@ -604,16 +613,25 @@ final class Rollback {
             }
         } else {
             $this->step('rescanned');
-            if ($this->found === 0) {
+            $unsaved = $this->blocked->has_unsaved();
+            if ($this->found === 0 && !$unsaved) {
                 return true;
             }
-            $this->report['late_copies_removed'] = $this->found;
-            if ($this->pass > CopyRemoval::MAX_RESCANS) {
-                return 'removal_unsettled';
+            if ($this->found > 0) {
+                $this->report['late_copies_removed'] = $this->found;
+            }
+            if ($this->pass > CopyRemoval::MAX_RESCANS || ($unsaved && $this->found === 0)) {
+                $thrown = $this->blocked->thrown();
+                if ($thrown === null) {
+                    return 'removal_unsettled';
+                }
+                $this->report['removal_failed'] = $thrown;
+                return 'removal_incomplete';
             }
         }
         ++$this->pass;
         $this->found = 0;
+        $this->blocked = new BlockedObjects();
         return $this->save_progress($status, CopyRemoval::start(), true) ? null : 'transition_refused';
     }
 
@@ -675,6 +693,7 @@ final class Rollback {
             'transitioned_at' => $this->transitioned_at,
             'pass' => $this->pass,
             'found' => $this->found,
+            'blocked' => $this->blocked->groups(),
         );
         if ($yielded) {
             $progress['yielded'] = true;
@@ -946,7 +965,8 @@ final class Rollback {
      */
     private function result($error) {
         $report = $this->report;
-        $blocked = $error === null ? array() : $this->blocked->stopped($this->mode, $error, $error === 'removal_incomplete');
+        // A yielded run has not stopped: the objects it met so far wait for the end of the pass.
+        $blocked = $error === null || $error === 'yielded' ? array() : $this->blocked->stopped($this->mode, $error);
         if ($blocked !== array()) {
             $report['blocked'] = $blocked;
         }

@@ -45,6 +45,8 @@ final class FakeCrudObject {
     public $reads = array();
     /** @var callable|null function (FakeCrudObject $object): void, an unlocked writer at save() time. */
     public $on_save = null;
+    /** @var callable|null function (FakeCrudObject $object): void, another writer right after a save that persisted. */
+    public $on_saved = null;
 
     /** @param array<string, list<mixed>> $meta Key => values, in row order. */
     public function __construct(int $id, string $payment_method = 'upayments', array $meta = array(), string $status = 'processing') {
@@ -151,6 +153,9 @@ final class FakeCrudObject {
         $this->persisted_payment_method = $this->payment_method;
         $this->persisted = $this->copy_rows($this->rows);
         ++$this->saves;
+        if (is_callable($this->on_saved)) {
+            call_user_func($this->on_saved, $this);
+        }
         return $this->id;
     }
 
