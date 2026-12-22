@@ -64,6 +64,27 @@ final class CycleHistory {
     }
 
     /**
+     * When the next period to charge starts. The engine charges by this date, and every date
+     * that is shown to a person comes from here too.
+     *
+     * A new period never starts inside one that is paid or closed. The dates of the parent can
+     * be edited; the period that a claim recorded cannot.
+     *
+     * @param \WC_Order $order    Subscription parent.
+     * @param string    $plan     Plan.
+     * @param int       $interval Interval.
+     * @return \DateTime|null Null when the order has no date at all.
+     * @throws \UnexpectedValueException When the saved date or the plan cannot be read.
+     */
+    public function next_due($order, string $plan, int $interval): ?\DateTime {
+        $due = BillingDates::next_due($order, $plan, $interval);
+        if ($due === null || $this->paid_until === null || $this->paid_until <= $due->getTimestamp()) {
+            return $due;
+        }
+        return (new \DateTime('@' . $this->paid_until))->setTimezone($due->getTimezone());
+    }
+
+    /**
      * A charge recorded before the period was: its key was made from the due date, the plan
      * and the interval, so they can be found again.
      *

@@ -202,13 +202,75 @@ final class RenewalNextPeriodTest extends TestCase {
         self::assertSame(array(), \supcheckout_test_notes(self::PARENT));
     }
 
+    /** The date in the order screen and in My Account, once charges are on. */
+    private static function shown(string $now = '2026-02-05 00:00:00', string $plan = 'monthly', int $interval = 1): ?string {
+        $date = (new \ReflectionMethod(Presentation::class, 'next_charge_date'))->invoke(null, wc_get_order(self::PARENT), $plan, $interval, new \DateTime('@' . strtotime($now . ' UTC')));
+        return $date === null ? null : gmdate('Y-m-d H:i:s', $date->getTimestamp());
+    }
+
     /** The date shown is the real next one, not one interval after the first payment. */
     public function test_the_next_billing_date_shown_follows_the_last_renewal(): void {
+        self::assertSame('2026-02-01 00:00:00', self::shown());
         self::renew();
-        $shown = new \ReflectionMethod(Presentation::class, 'next_billing_date');
 
-        $date = $shown->invoke(null, wc_get_order(self::PARENT), new \DateTime('2026-01-01'), 'monthly', 1);
+        self::assertSame('2026-03-01 00:00:00', self::shown());
+    }
 
-        self::assertSame('2026-03-01', $date->format('Y-m-d'));
+    /** A decline or a cycle closed by hand moves the next charge, and not the last billed date. */
+    public function test_the_date_shown_is_the_one_the_engine_charges(): void {
+        self::renew('FAILED');
+        self::assertSame('2026-02-01 00:00:00', self::next_due());
+
+        $shown = self::shown();
+
+        self::assertSame('2026-03-01 00:00:00', $shown);
+        self::at(gmdate('Y-m-d H:i:s', strtotime($shown . ' UTC') - 1));
+        self::assertSame('not_due', \supcheckout_test_renew_gate_open(self::PARENT));
+        self::at($shown);
+        self::assertSame('dispatching_or_ambiguous', \supcheckout_test_renew_gate_open(self::PARENT));
+        self::assertSame($shown, \supcheckout_test_claim()['cycle_due_gmt']);
+    }
+
+    public static function no_next_charge(): array {
+        return array(
+            'paused' => array(array('_upay_subscription_status' => 'paused'), array()),
+            'cancelled' => array(array('_upay_subscription_status' => 'cancelled'), array()),
+            'order refunded' => array(array(), array('status' => 'refunded')),
+            'order cancelled' => array(array(), array('status' => 'cancelled')),
+            'paid with another gateway' => array(array(), array('method' => 'cod')),
+            'a renewal order' => array(array('UPayments_AutoDeduction' => 'yes'), array()),
+            'a date that cannot be read' => array(array('_upay_last_billed_at' => 'soon'), array()),
+        );
+    }
+
+    /**
+     * @param array<string, string> $meta
+     * @param array<string, string> $state
+     */
+    #[DataProvider('no_next_charge')]
+    public function test_no_date_is_shown_when_nothing_is_charged(array $meta, array $state): void {
+        self::assertNotNull(self::shown());
+        foreach ($meta as $key => $value) {
+            \WC_Order::$saved[self::PARENT]['meta'][$key] = array($value);
+        }
+        \WC_Order::$saved[self::PARENT] = $state + \WC_Order::$saved[self::PARENT];
+
+        self::assertNull(self::shown());
+    }
+
+    public function test_no_date_is_shown_while_a_cycle_is_open_or_a_period_was_missed(): void {
+        self::assertNull(self::shown('2026-03-01 00:00:00'), 'the whole period is over: it is held, not charged');
+        \supcheckout_test_renew_gate_open(self::PARENT);
+        self::assertSame('dispatching', \supcheckout_test_claim()['state']);
+        self::assertNull(self::shown());
+        \supcheckout_test_change_claim(array('state' => 'held'));
+        self::assertNull(self::shown());
+        $GLOBALS['wpdb']->fail_reads = true;
+        self::assertNull(self::shown());
+    }
+
+    /** The engine charges a daily plan every day, whatever interval was saved. */
+    public function test_a_daily_plan_shows_the_next_day(): void {
+        self::assertSame('2026-01-02 00:00:00', self::shown('2026-01-01 12:00:00', 'daily', 3));
     }
 }

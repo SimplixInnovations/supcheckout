@@ -388,8 +388,22 @@ class Scheduler
                 return;
             }
 
+            // ---- One open cycle per parent ----
+            // Read before the card lookup: a cycle that waits or is held must not
+            // ask UPayments for the cards every hour.
             try {
-                $next_billing_date = BillingDates::next_due($order, (string) $subscriptionPlan, $subscriptionInterval);
+                $history = CycleHistory::of((int) $order->get_id());
+            } catch (\RuntimeException $e) {
+                self::set_outcome(self::OUTCOME_PRE_DISPATCH_NO_ATTEMPT);
+                $logger->error(
+                    'The billing history cannot be read; no auto-deduct POST.',
+                    $context + ['order_id' => $order->get_id()]
+                );
+                return;
+            }
+
+            try {
+                $next_billing_date = $history->next_due($order, (string) $subscriptionPlan, $subscriptionInterval);
             } catch (\UnexpectedValueException $e) {
                 $logger->warning(
                     'The billing dates or the plan cannot be read; no auto-deduct POST.',
@@ -406,25 +420,6 @@ class Scheduler
                 return;
             }
 
-            // ---- One open cycle per parent ----
-            // Checked before the card lookup: a cycle that waits or is held must not
-            // ask UPayments for the cards every hour.
-            $history = null;
-            try {
-                $history = CycleHistory::of((int) $order->get_id());
-            } catch (\RuntimeException $e) {
-                self::set_outcome(self::OUTCOME_PRE_DISPATCH_NO_ATTEMPT);
-                $logger->error(
-                    'The billing history cannot be read; no auto-deduct POST.',
-                    $context + ['order_id' => $order->get_id()]
-                );
-                return;
-            }
-            // A new period never starts inside one that is paid. The dates of the parent can
-            // be edited; the period that a claim recorded cannot.
-            if ($history->paid_until !== null && $history->paid_until > $next_billing_date->getTimestamp()) {
-                $next_billing_date = (new \DateTime('@' . $history->paid_until))->setTimezone($next_billing_date->getTimezone());
-            }
             $cycle_due_gmt = CycleClaim::format_gmt_datetime($next_billing_date);
             // next_due() has proven that the plan moves a date forward.
             $period_end = BillingDates::after($next_billing_date, (string) $subscriptionPlan, $subscriptionInterval) ?: $next_billing_date;

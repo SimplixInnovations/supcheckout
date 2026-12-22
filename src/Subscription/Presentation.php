@@ -3,8 +3,9 @@
 namespace Simplixi\SUPCheckout\Subscription;
 
 use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
-use Simplixi\SUPCheckout\Subscription\Cron\Scheduler;
+use Simplixi\SUPCheckout\Subscription\Cron\CycleHistory;
 use Simplixi\SUPCheckout\Subscription\Helpers\Utils;
+use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
 use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
@@ -235,22 +236,30 @@ final class Presentation {
     }
 
     /**
-     * The date the engine would charge next. A subscription it cannot read shows one interval
-     * after the start, as before; the engine sends no charge for it.
+     * The date of the next automatic charge, by the engine's own rule (CycleHistory). Ask only
+     * while automatic charges are on: it reads the billing table.
      *
-     * @param \WC_Order $order      Subscription parent.
-     * @param \DateTime $started_at Start of the subscription.
-     * @param string    $plan       Plan.
-     * @param int       $interval   Interval.
-     * @return \DateTime|null
+     * @param \WC_Order          $order    Subscription parent.
+     * @param string             $plan     Plan.
+     * @param int                $interval Interval.
+     * @param \DateTimeInterface $now      Now.
+     * @return \DateTime|null Null when no charge would follow: the subscription is paused,
+     *                        cancelled or ended, a charge is still open or on hold, a whole
+     *                        period was missed, or the dates cannot be read.
      */
-    private static function next_billing_date($order, $started_at, $plan, $interval) {
+    private static function next_charge_date($order, $plan, $interval, \DateTimeInterface $now) {
         try {
-            $due = BillingDates::next_due($order, $plan, $interval);
+            if (!HistoricalEnrollment::parent_qualifies($order)) {
+                return null;
+            }
+            $interval = $plan === 'daily' ? 1 : $interval;
+            $history = CycleHistory::of((int) $order->get_id());
+            $due = $history->next_due($order, $plan, $interval);
+            $period_end = $due === null ? null : BillingDates::after($due, $plan, $interval);
+            return $history->open === array() && $history->is_clear && $period_end !== null && $now < $period_end ? $due : null;
         } catch (\Throwable $e) {
-            $due = null;
+            return null;
         }
-        return $due ?? Scheduler::getNextBillingDate($started_at, $plan, $interval);
     }
 
     /** @return void */
@@ -292,10 +301,6 @@ final class Presentation {
         $timezone = wp_timezone();
         $last_billed_dt = !empty($last_billed) ? self::date_time_or_null($last_billed, $timezone) : null;
         if (!empty($last_billed) && !$last_billed_dt) {
-            return;
-        }
-        $next_billing_dt = self::next_billing_date($order, $started_at, $plan, $interval);
-        if (!$next_billing_dt) {
             return;
         }
         $raw_status = Keys::read_order_meta($order, '_upay_subscription_status');
@@ -343,8 +348,11 @@ final class Presentation {
                         ? esc_html__('Paused. An earlier automatic charge could not be confirmed: check the UPayments dashboard before you collect this renewal manually or send a payment link.', 'supcheckout')
                         : esc_html__('Paused. Collect this renewal manually or send the customer a payment link.', 'supcheckout'))
                     . '</p>';
-            } elseif ($raw_status !== 'cancelled') {
-                echo '<p><strong>' . esc_html__('Next Billing Date', 'supcheckout') . ':</strong> ' . esc_html(self::format_date_time($next_billing_dt)) . '</p>';
+            } elseif (AutoDeductResultVerifier::can_verify_success()) {
+                $next_billing_dt = self::next_charge_date($order, $plan, $interval, new \DateTimeImmutable('now'));
+                if ($next_billing_dt !== null) {
+                    echo '<p><strong>' . esc_html__('Next Billing Date', 'supcheckout') . ':</strong> ' . esc_html(self::format_date_time($next_billing_dt)) . '</p>';
+                }
             }
             if (!empty($last_billed_dt)) {
                 echo '<p><strong>' . esc_html__('Last Billed at', 'supcheckout') . ':</strong> ' . esc_html(self::format_date_time($last_billed_dt)) . '</p>';
@@ -445,13 +453,12 @@ final class Presentation {
         if (!empty($last_billed) && !$last_billed_dt) {
             return;
         }
-        $next_billing_dt = self::next_billing_date($order, $started_at, $plan, $interval);
-        if (!$next_billing_dt) {
-            return;
-        }
         $plan_labels = self::subscription_plan_labels();
         $interval_labels = self::subscription_interval_labels();
         $card_needed = RenewalCardCapture::needs_card($order);
+        $next_billing_dt = !$card_needed && AutoDeductResultVerifier::can_verify_success()
+            ? self::next_charge_date($order, $plan, $interval, new \DateTimeImmutable('now'))
+            : null;
         ?>
         <section class="woocommerce-subscription-details">
             <h2><?php esc_html_e('Subscription Details', 'supcheckout'); ?></h2>
@@ -466,7 +473,7 @@ final class Presentation {
                             <tr><th style="border: 1px solid;"><?php esc_html_e('Subscription Status', 'supcheckout'); ?></th><td style="border: 1px solid;"><strong><?php echo esc_html(self::card_needed_label()); ?></strong><br><?php echo esc_html(RenewalCardCapture::customer_text()); ?></td></tr>
                         <?php } elseif (!AutoDeductResultVerifier::can_verify_success()) { ?>
                             <tr><th style="border: 1px solid;"><?php esc_html_e('Automatic Renewal', 'supcheckout'); ?></th><td style="border: 1px solid;"><?php esc_html_e('Paused. Renewals are not charged to your card automatically.', 'supcheckout'); ?></td></tr>
-                        <?php } else { ?>
+                        <?php } elseif ($next_billing_dt !== null) { ?>
                             <tr><th style="border: 1px solid;"><?php esc_html_e('Next Billing Date', 'supcheckout'); ?></th><td style="border: 1px solid;"><?php echo esc_html($next_billing_dt->format('Y-m-d H:i:s')); ?></td></tr>
                         <?php } ?>
                     <?php } ?>
