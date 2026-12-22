@@ -151,12 +151,64 @@ final class ReconciliationSweepTest extends TestCase {
     }
 
     /**
+     * Review finding 1: every unkeyed join on the order meta table multiplies the rows by
+     * the metas of each order. After the switch to the new names an existence check must
+     * stay one clause (one join) that lists both names.
+     */
+    public function test_after_cutover_each_existence_check_is_one_clause_over_both_names(): void {
+        self::cut_over();
+
+        $pending = self::flatten(PaymentLifecycle::sweep_candidate_meta_query('pending'));
+        self::assertContains(array('_supcheckout_unverified_track_v1|_simplixpay_upayments_unverified_track_v1|_supcheckout_status_track_v1|_simplixpay_upayments_status_track_v1', 'EXISTS'), $pending);
+        self::assertSame(1, self::unkeyed_joins($pending), 'never swept: only the cursor');
+        self::assertSame(2, self::unkeyed_joins(self::flatten(PaymentLifecycle::sweep_candidate_meta_query('pending', 1000))), 'swept before: the cursor and the sweep time');
+
+        $quiet = self::flatten(PaymentLifecycle::missing_callback_meta_query());
+        self::assertSame(1, self::unkeyed_joins($quiet));
+        foreach (array('_supcheckout_unverified_track_v1', '_simplixpay_upayments_unverified_track_v1', '_supcheckout_status_track_v1', '_simplixpay_upayments_status_track_v1') as $name) {
+            self::assertContains(array($name, 'NOT EXISTS'), $quiet, 'absent means absent under both names');
+        }
+    }
+
+    public function test_an_array_of_names_is_compared_with_in(): void {
+        self::cut_over();
+        $clause = \Simplixi\SUPCheckout\Takeover\Keys::meta_exists_any(array('UPayments_order_id'));
+
+        self::assertSame(array(
+            'key' => array('_supcheckout_provider_order_id', 'UPayments_order_id'),
+            'compare_key' => 'IN',
+            'compare' => 'EXISTS',
+        ), $clause);
+    }
+
+    public function test_before_cutover_only_the_legacy_names_are_queried(): void {
+        self::assertSame(array('key' => 'UPayments_order_id', 'compare' => 'EXISTS'), \Simplixi\SUPCheckout\Takeover\Keys::meta_exists_any(array('UPayments_order_id')));
+        foreach (self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed')) as $clause) {
+            self::assertStringNotContainsString('_supcheckout_status_track_v1', $clause[0]);
+        }
+    }
+
+    private static function cut_over(): void {
+        $GLOBALS['supcheckout_test_options'][\Simplixi\SUPCheckout\Takeover\TakeoverState::OPTION] = (string) json_encode(array('status' => 'cut_over', 'cut_over_at' => 1, 'cursor' => 0, 'totals' => array()));
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+    }
+
+    /**
+     * Joins whose ON condition is the order ID alone: every clause but NOT EXISTS.
+     *
+     * @param list<array{0: string, 1: string}> $clauses
+     */
+    private static function unkeyed_joins(array $clauses): int {
+        return count(array_filter($clauses, static function ($clause) { return $clause[1] !== 'NOT EXISTS'; }));
+    }
+
+    /**
      * @param array<mixed> $clause
      * @return list<array{0: string, 1: string}> Every [key, compare] in the meta query.
      */
     private static function flatten(array $clause) {
         if (isset($clause['key'])) {
-            return array(array((string) $clause['key'], (string) ($clause['compare'] ?? '=')));
+            return array(array(implode('|', (array) $clause['key']), (string) ($clause['compare'] ?? '=')));
         }
         $found = array();
         foreach ($clause as $child) {

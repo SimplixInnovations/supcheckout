@@ -812,6 +812,26 @@ final class Keys {
     }
 
     /**
+     * One meta_query clause: the order carries any of these keys, under any current name.
+     *
+     * Order meta queries join on the order ID alone, so each separate EXISTS clause
+     * multiplies the rows by the number of metas an order has. All names therefore share
+     * one clause. Not for absence: NOT EXISTS takes one key per clause.
+     *
+     * @param list<string> $legacy_keys Legacy names.
+     * @return array<string,mixed>
+     */
+    public static function meta_exists_any(array $legacy_keys) {
+        $names = array();
+        foreach ($legacy_keys as $legacy) {
+            $names = array_merge($names, TakeoverState::is_cut_over() ? self::meta_names($legacy) : array($legacy));
+        }
+        return count($names) === 1
+            ? array('key' => $names[0], 'compare' => 'EXISTS')
+            : array('key' => $names, 'compare_key' => 'IN', 'compare' => 'EXISTS');
+    }
+
+    /**
      * The `payment_method` value for an order query: today's 'upayments' before cutover
      * (no order carries 'supcheckout' yet; Rollback rewrites post-cutover orders back),
      * both identities after it.

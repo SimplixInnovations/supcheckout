@@ -133,6 +133,13 @@ namespace Simplixi\SUPCheckout\Payment {
     // how a meta query arrives: HPOS ('hpos' true) reads the meta_query argument, while the
     // legacy post storage ignores it and applies woocommerce_order_data_store_cpt_get_orders_query.
     function fake_meta_clause_matches($order, array $clause) {
+        if (isset($clause['key']) && is_array($clause['key'])) {
+            // compare_key IN: one meta row under any of the names satisfies the clause.
+            foreach ($clause['key'] as $name) {
+                if (fake_meta_clause_matches($order, array('key' => $name) + $clause)) { return true; }
+            }
+            return false;
+        }
         if (isset($clause['key'])) {
             $exists = array_key_exists($clause['key'], $order->meta);
             $value = $exists ? $order->meta[$clause['key']] : null;

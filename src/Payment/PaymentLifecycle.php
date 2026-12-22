@@ -106,11 +106,7 @@ final class PaymentLifecycle {
      * @return array wc_get_orders() meta_query.
      */
     public static function sweep_cursor_meta_query() {
-        return array(
-            'relation' => 'OR',
-            Keys::meta_clause_any(array('key' => self::UNVERIFIED_TRACK_META, 'compare' => 'EXISTS')),
-            Keys::meta_clause_any(array('key' => self::TRUSTED_TRACK_META, 'compare' => 'EXISTS')),
-        );
+        return Keys::meta_exists_any(array(self::UNVERIFIED_TRACK_META, self::TRUSTED_TRACK_META));
     }
 
     /**
@@ -131,10 +127,10 @@ final class PaymentLifecycle {
         if ($status === 'failed') {
             $cursor = array(
                 'relation' => 'OR',
-                Keys::meta_clause_any(array('key' => self::UNVERIFIED_TRACK_META, 'compare' => 'EXISTS')),
+                Keys::meta_exists_any(array(self::UNVERIFIED_TRACK_META)),
                 array(
                     'relation' => 'AND',
-                    Keys::meta_clause_any(array('key' => self::TRUSTED_TRACK_META, 'compare' => 'EXISTS')),
+                    Keys::meta_exists_any(array(self::TRUSTED_TRACK_META)),
                     array('key' => self::PROVIDER_TERMINAL_META, 'compare' => 'NOT EXISTS'),
                 ),
             );
@@ -159,7 +155,7 @@ final class PaymentLifecycle {
     public static function missing_callback_meta_query() {
         return array(
             'relation' => 'AND',
-            Keys::meta_clause_any(array('key' => 'UPayments_order_id', 'compare' => 'EXISTS')),
+            Keys::meta_exists_any(array('UPayments_order_id')),
             self::meta_absent_clause(self::UNVERIFIED_TRACK_META),
             self::meta_absent_clause(self::TRUSTED_TRACK_META),
             array('key' => self::NO_CALLBACK_NOTED_META, 'compare' => 'NOT EXISTS'),
@@ -168,7 +164,7 @@ final class PaymentLifecycle {
 
     /**
      * NOT EXISTS under every current name of a mapped meta key (both after cutover).
-     * Keys::meta_clause_any() is for positive clauses only.
+     * Each NOT EXISTS is a join on that one key, so it adds no rows.
      */
     private static function meta_absent_clause($legacy) {
         $absent = array('key' => $legacy, 'compare' => 'NOT EXISTS');

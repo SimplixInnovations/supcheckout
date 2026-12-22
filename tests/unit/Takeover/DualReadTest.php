@@ -639,7 +639,12 @@ final class DualReadTest extends TestCase {
             if ($index === 'relation') {
                 continue;
             }
-            if (isset($clause['key'])) {
+            if (isset($clause['key']) && is_array($clause['key'])) {
+                // compare_key IN: one meta row under any of the names satisfies the clause.
+                $results[] = in_array(true, array_map(static function ($name) use ($clause, $meta) {
+                    return self::meta_query_matches(array(array('key' => $name) + $clause), $meta);
+                }, $clause['key']), true);
+            } elseif (isset($clause['key'])) {
                 $compare = isset($clause['compare']) ? $clause['compare'] : '=';
                 $exists = array_key_exists($clause['key'], $meta);
                 if ($compare === 'EXISTS') {
