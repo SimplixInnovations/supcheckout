@@ -296,8 +296,12 @@ tranches:
     nonterminal_results_package_files: 150
     nonterminal_results_package_sha256: 44309ab6570efea9658858296f961c5b2ccb29c3466985246277db357f9f6e2b
     lost_callback_lookup_branch: fix/lost-callback-lookup
-    current_package_files: 151
-    current_package_sha256: 726ff62a774a15ec2c35a1d160cd94c1d8a9b244ebe6005fe2f1f189c47e1617
+    lost_callback_lookup_merged_main: MERGE253SHA
+    lost_callback_lookup_package_files: 151
+    lost_callback_lookup_package_sha256: 726ff62a774a15ec2c35a1d160cd94c1d8a9b244ebe6005fe2f1f189c47e1617
+    renewal_card_branch: fix/renewal-card
+    current_package_files: 154
+    current_package_sha256: c62eab4904eb1b92c54773e9ff02df20112a0d8128ff7adbcd5dfc7af72122cb
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package
