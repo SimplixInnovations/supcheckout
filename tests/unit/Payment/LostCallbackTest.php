@@ -492,6 +492,16 @@ final class LostCallbackTest extends TestCase {
                 self::assertSame(array('payment-new'), $this->saved()['completed_with'], "$other, $status");
                 self::assertLessThanOrEqual(1, count(preg_grep('/has not received/', $this->saved()['notes'])));
                 $this->assert_lookup_ended();
+
+                \supcheckout_test_reset_lost_callback();
+                $this->order(array('status' => $status), array(), array($this->entry(array('track' => 'track-hint'))));
+                $this->overlap('track-hint', array('response' => array('code' => 404), 'body' => '{}'), null, $other);
+                $this->hour();
+                $this->make_due();
+                $this->hour();
+                self::assertCount(2, $this->urls(), "$other, $status: the track, then the session");
+                $this->assert_only_the_missing_callback_note();
+                $this->assert_lookup_ended();
             }
         }
     }
