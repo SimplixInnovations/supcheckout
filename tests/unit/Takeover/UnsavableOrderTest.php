@@ -433,6 +433,26 @@ final class UnsavableOrderTest extends TestCase {
         self::assertSame(array(), $order->persisted_values('_supcheckout_provider_order_id'));
     }
 
+    /**
+     * The save that moves the value is lost, and the next one works: the back-sync and one move
+     * (2), or the back-sync, both moves of the first pass and one of the rescan (4).
+     */
+    #[DataProvider('lost_saves_before_one_that_works')]
+    public function test_m3_the_copy_stays_until_the_moved_value_is_read_back(int $lost): void {
+        $this->cut_over();
+        $order = self::order(8, 'upayments', array('_supcheckout_provider_order_id' => array('m-8')));
+        $order->lose_saves = $lost;
+
+        self::assertTrue($this->rollback()['ok']);
+        self::assertSame(0, $order->lose_saves);
+        self::assertSame(array('m-8'), $order->persisted_values('UPayments_order_id'), 'the only copy was removed');
+        self::assertSame(array(), $order->persisted_values('_supcheckout_provider_order_id'));
+    }
+
+    public static function lost_saves_before_one_that_works(): array {
+        return array('2 lost saves' => array(2), '4 lost saves' => array(4));
+    }
+
     public static function save_failures_in_the_clean_up(): array {
         return array('error' => array('error_saves'), 'caught by WooCommerce' => array('lose_saves'));
     }
