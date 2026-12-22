@@ -129,7 +129,9 @@ namespace Simplixi\SUPCheckout\Payment {
     // insertion order (models 'date ASC'): honours status, payment_method, limit,
     // date_created ('>ts' or 'ts...ts', only for orders with a $created time) and a
     // nested meta_query (relation AND/OR; EXISTS, NOT EXISTS, IN, NOT IN, <).
-    // 'wc_get_orders_calls' counts queries.
+    // 'wc_get_orders_calls' counts queries. Like WooCommerce, the order storage decides
+    // how a meta query arrives: HPOS ('hpos' true) reads the meta_query argument, while the
+    // legacy post storage ignores it and applies woocommerce_order_data_store_cpt_get_orders_query.
     function fake_meta_clause_matches($order, array $clause) {
         if (isset($clause['key'])) {
             $exists = array_key_exists($clause['key'], $order->meta);
@@ -156,6 +158,12 @@ namespace Simplixi\SUPCheckout\Payment {
     function wc_get_orders($args = array()) {
         state()['wc_get_orders_calls'] = (isset(state()['wc_get_orders_calls']) ? state()['wc_get_orders_calls'] : 0) + 1;
         $ids = array();
+        $meta_query = isset($args['meta_query']) ? $args['meta_query'] : array();
+        if (empty(state()['hpos'])) {
+            state()['cpt_meta_query_args'] = (isset(state()['cpt_meta_query_args']) ? state()['cpt_meta_query_args'] : 0) + (isset($args['meta_query']) ? 1 : 0);
+            $wp_query = apply_test_filter('woocommerce_order_data_store_cpt_get_orders_query', array('meta_query' => array()), $args);
+            $meta_query = $wp_query['meta_query'];
+        }
         foreach (state()['orders'] as $id => $order) {
             if (isset($args['status']) && !in_array($order->status, (array) $args['status'], true)) { continue; }
             if (isset($args['payment_method']) && !in_array($order->get_payment_method(), (array) $args['payment_method'], true)) { continue; }
@@ -167,7 +175,7 @@ namespace Simplixi\SUPCheckout\Payment {
                     if ($order->created < $from || $order->created > $to) { continue; }
                 }
             }
-            if (isset($args['meta_query']) && !fake_meta_clause_matches($order, $args['meta_query'])) { continue; }
+            if ($meta_query !== array() && !fake_meta_clause_matches($order, $meta_query)) { continue; }
             $ids[] = $id;
         }
         return array_slice($ids, 0, isset($args['limit']) ? (int) $args['limit'] : 10);
@@ -210,6 +218,12 @@ namespace Simplixi\SUPCheckout\Payment {
 
     class FakeWpdb {
         public $options = 'wp_options';
+        public $prefix = 'wp_';
+        // StatusVerifier's stored-total read on HPOS: the order ID is the last argument.
+        public function get_var($prepared) {
+            $id = (int) end($prepared['args']);
+            return isset(state()['orders'][$id]) ? (string) state()['orders'][$id]->total : null;
+        }
         public function prepare($query) {
             $args = func_get_args();
             array_shift($args);
@@ -322,6 +336,13 @@ namespace Simplixi\SUPCheckout\Payment {
     }
 
     reset_state();
+}
+
+namespace Automattic\WooCommerce\Utilities {
+    // WooCommerce's storage switch: state()['hpos'].
+    final class OrderUtil {
+        public static function custom_orders_table_usage_is_enabled() { return !empty(\Simplixi\SUPCheckout\Payment\state()['hpos']); }
+    }
 }
 
 namespace Simplixi\SUPCheckout\Gateway {
@@ -2787,6 +2808,27 @@ namespace {
     ok(strpos($order->notes[0], 'cancelled') !== false && strpos($order->notes[0], 'not final') !== false, 'NT-6 the order note says the payment was cancelled and that this is not final');
     $nt_recheck($nt_id, $nt_tx($order, 'CANCELED', true));
     same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_final_meta)), array('cancelled', false, 1), 'NT-6 a cancellation that becomes final cancels the order and ends the re-checks');
+
+    // NT-7: the sweep's order selection holds on both WooCommerce order storages.
+    foreach (array(false, true) as $nt_hpos) {
+        $gateway = $u2_reset();
+        $nt_state()['hpos'] = $nt_hpos;
+        $nt_txs = array();
+        foreach (range(1020, 1031) as $id) {
+            $order = $u2_order($id);
+            $u2_unverified($order, 'track-' . $id);
+            $order->meta[$nt_parked_meta] = 'track-' . $id;
+            $nt_txs['track-' . $id] = transaction_for($order, 'PENDING', 'track-' . $id, null);
+        }
+        $order = $u2_order(1032);
+        $u2_unverified($order, 'track-1032');
+        $nt_txs['track-1032'] = transaction_for($order, 'CAPTURED', 'track-1032', 'pay-1032');
+        $u2_provider($nt_txs);
+        $nt_storage = $nt_hpos ? 'HPOS' : 'the legacy post storage';
+        same($u2_sweep(), array('track-1032'), "NT-7 on {$nt_storage} parked orders are left out and do not hold the batch");
+        same(isset($nt_state()['cpt_meta_query_args']) ? $nt_state()['cpt_meta_query_args'] : 0, 0, "NT-7 on {$nt_storage} no unsupported meta_query argument is sent");
+        same(count(isset($nt_state()['filters']['woocommerce_order_data_store_cpt_get_orders_query']) ? $nt_state()['filters']['woocommerce_order_data_store_cpt_get_orders_query'] : array()), 0, "NT-7 on {$nt_storage} the query filter is removed again");
+    }
 
     \Simplixi\SUPCheckout\Payment\reset_state();
 
