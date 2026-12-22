@@ -2119,7 +2119,7 @@ namespace {
     }
     same(count($u2_sweep()), 10, 'U2 A3-03 S2 a stuck order is re-checked once its recheck window has passed (a late capture is still seen)');
     same(count($u2_sweep()), 0, 'U2 A3-03 S2 re-checked orders wait out the window again');
-    ok(\Simplixi\SUPCheckout\Payment\state()['wc_get_orders_calls'] <= 4 * 5, 'U2 A3-03 S2 each run makes a bounded number of order queries');
+    ok(\Simplixi\SUPCheckout\Payment\state()['wc_get_orders_calls'] <= 4 * 8, 'U2 A3-03 S2 each run makes a bounded number of order queries (six candidate, one quiet-order, one lookup)');
 
     // S3 (A1-06(b), verify-P correction): a failed order is swept only with an
     // unverified cursor or a trusted cursor whose result is not terminal. A failed

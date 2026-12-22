@@ -22,12 +22,14 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  *   swept order waits RECHECK_AFTER_SECONDS, so orders stuck at a non-final result
  *   cannot hold the batch every hour.
  * It also leaves one neutral note on a charged pending order that never got a
- * callback (no provider call).
+ * callback (no provider call), and in a batch of its own looks up accepted Charges whose
+ * callback never came (PaymentLifecycle::recover_lost_callback()).
  */
 final class ReconciliationSweep {
     public const HOOK = 'supcheckout_reconciliation_sweep';
     private const GROUP = 'supcheckout';
     private const BATCH = 10;
+    private const LOOKUP_BATCH = 10;
     // Rows read per query: orders left to their scheduled check take no place in the batch.
     private const SCAN = 50;
     public const LOOKBACK_SECONDS = 172800;
@@ -134,6 +136,26 @@ final class ReconciliationSweep {
         foreach ($quiet as $order_id) {
             PaymentLifecycle::note_missing_callback($order_id);
         }
+        foreach (self::lookups_due() as $order_id) {
+            if (!PaymentLifecycle::recover_lost_callback($order_id)) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Orders with a Charge to look up, longest due first. No status, payment method or
+     * creation date: WooCommerce may have cancelled the order, another attempt may have paid
+     * it, and an old order can be charged today. ChargeLookup removes the key within 48 hours.
+     *
+     * @return list<int>
+     */
+    private static function lookups_due() {
+        $due = ChargeLookup::due_meta_query(time());
+        return self::order_ids(array(
+            'limit' => self::LOOKUP_BATCH,
+            'orderby' => array(key($due) => 'ASC'),
+        ), $due);
     }
 
     /**
@@ -174,13 +196,23 @@ final class ReconciliationSweep {
      * @return list<int>
      */
     private static function query(array $statuses, $date_created, array $meta_query, $limit) {
-        $order_ids = wc_get_orders(array(
+        return self::order_ids(array(
             'limit' => (int) $limit,
             'status' => $statuses,
             'payment_method' => Keys::payment_method_query(),
             'date_created' => $date_created,
             'orderby' => 'date',
             'order' => 'ASC',
+        ), $meta_query);
+    }
+
+    /**
+     * @param array<string,mixed> $args       wc_get_orders() arguments.
+     * @param array               $meta_query
+     * @return list<int>
+     */
+    private static function order_ids(array $args, array $meta_query) {
+        $order_ids = wc_get_orders($args + array(
             'return' => 'ids',
             'meta_query' => OrderMetaQuery::hpos($meta_query),
             OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($meta_query),

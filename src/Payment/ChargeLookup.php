@@ -178,6 +178,19 @@ final class ChargeLookup {
     }
 
     /**
+     * Orders with a lookup due. One join on one key; the clause has a name so that the
+     * query can sort by it.
+     *
+     * @param int $now Unix time.
+     * @return array<string,array<string,mixed>> Conditions for OrderMetaQuery.
+     */
+    public static function due_meta_query($now) {
+        return array(
+            'supcheckout_lookup_due' => array('key' => self::DUE_META, 'value' => (int) $now, 'compare' => '<=', 'type' => 'NUMERIC'),
+        );
+    }
+
+    /**
      * The attempt has a verified track or a recorded capture: nothing is left to look up.
      *
      * @param object $order     Order.

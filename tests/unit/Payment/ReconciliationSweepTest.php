@@ -5,6 +5,8 @@ namespace Simplixi\SUPCheckout\Tests\Payment;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Payment\ChargeLookup;
+use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 
@@ -201,6 +203,108 @@ final class ReconciliationSweepTest extends TestCase {
         foreach (self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_declined')) as $clause) {
             self::assertStringNotContainsString('_supcheckout_status_track_v1', $clause[0]);
         }
+    }
+
+    private function load_lost_callback_fixture(): void {
+        require_once dirname(__DIR__, 2) . '/support/wordpress-payment-runtime.php';
+        require_once dirname(__DIR__, 2) . '/support/lost-callback-fixture.php';
+        \supcheckout_test_reset_lost_callback();
+    }
+
+    private static function charged_order(int $id, int $due, array $state = array()): void {
+        \SUPCheckout_Test_Lost_Callback_Order::create($id, 'attempt-' . $id, $state + array('meta' => array(
+            ChargeLookup::ENTRIES_META => array(array(
+                'requested' => 'attempt-' . $id, 'session' => 'session-' . $id, 'track' => null,
+                'charged_at' => time() - 3000, 'tries' => 0, 'runs' => 0, 'due' => $due,
+            )),
+            ChargeLookup::DUE_META => $due,
+            ChargeLookup::NOTE_FLAG_META => ChargeLookup::NOTE_PENDING,
+        )));
+    }
+
+    /** @return list<string> Sessions asked about, in order. */
+    private static function looked_up(): array {
+        $sessions = array();
+        foreach (array_column($GLOBALS['supcheckout_test_http_calls'], 'url') as $url) {
+            if (preg_match('/\?session_id=session-([0-9]+)$/', $url, $match)) {
+                $sessions[] = (int) $match[1];
+            }
+        }
+        return $sessions;
+    }
+
+    public function test_lookup_batch_is_separate_and_capped_at_ten(): void {
+        $this->load_lost_callback_fixture();
+        for ($id = 1; $id <= 12; $id++) {
+            \SUPCheckout_Test_Lost_Callback_Order::create($id, 'attempt-' . $id, array('status' => 'failed', 'meta' => array(
+                '_simplixpay_upayments_status_track_v1' => 'track-' . $id,
+                '_simplixpay_upayments_status_requested_v1' => 'attempt-' . $id,
+            )));
+        }
+        // Due in reverse order of creation: the oldest due comes first, whatever the status.
+        for ($id = 101; $id <= 112; $id++) {
+            self::charged_order($id, time() - $id, $id % 3 === 0 ? array('status' => 'cancelled', 'payment_method' => 'cod') : array());
+        }
+        self::charged_order(200, time() + 600);
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) {
+            // The declines use ten re-check slots; a new minute starts before the lookups.
+            if (strpos($url, 'track-') !== false) {
+                \supcheckout_test_reset_wp_options();
+            }
+            return array('response' => array('code' => 404), 'body' => '{}');
+        };
+
+        ReconciliationSweep::run();
+
+        self::assertSame(range(112, 103), self::looked_up(), 'twelve declines take none of the ten lookups');
+    }
+
+    public function test_the_lookup_batch_stops_when_no_lookup_can_work(): void {
+        $this->load_lost_callback_fixture();
+        for ($id = 1; $id <= 4; $id++) {
+            self::charged_order($id, time() - 100 + $id);
+        }
+        $GLOBALS['supcheckout_test_http_response'] = new \SUPCheckout_Test_WP_Error();
+
+        ReconciliationSweep::run();
+
+        self::assertSame(array(1), self::looked_up(), 'an outage costs one request, not one per order');
+    }
+
+    public function test_the_due_query_reads_one_meta_key_and_nothing_else(): void {
+        $this->load_lost_callback_fixture();
+
+        foreach (array(false, true) as $cut_over) {
+            if ($cut_over) {
+                self::cut_over();
+            }
+            $GLOBALS['supcheckout_test_order_queries'] = array();
+            ReconciliationSweep::run();
+
+            $query = end($GLOBALS['supcheckout_test_order_queries']);
+            $clauses = $query[OrderMetaQuery::POSTS_ARG];
+            self::assertCount(1, $clauses, 'one join');
+            $name = key($clauses);
+            self::assertIsString($name);
+            self::assertSame(array('key', 'value', 'compare', 'type'), array_keys($clauses[$name]));
+            self::assertSame(array(ChargeLookup::DUE_META, '<=', 'NUMERIC'), array($clauses[$name]['key'], $clauses[$name]['compare'], $clauses[$name]['type']));
+            self::assertSame(array($name => 'ASC'), $query['orderby']);
+            self::assertSame(10, $query['limit']);
+            foreach (array('status', 'payment_method', 'date_created') as $filter) {
+                self::assertArrayNotHasKey($filter, $query, 'paid, cancelled and switched orders are looked up too');
+            }
+        }
+    }
+
+    public function test_order_with_identifier_gets_no_early_missing_callback_note(): void {
+        $this->load_lost_callback_fixture();
+        self::charged_order(1, time() + 600);
+        \SUPCheckout_Test_Lost_Callback_Order::create(2, 'attempt-2');
+
+        ReconciliationSweep::run();
+
+        self::assertSame(array(), \SUPCheckout_Test_Lost_Callback_Order::$saved[1]['notes'], 'its note waits for the lookup');
+        self::assertCount(1, \SUPCheckout_Test_Lost_Callback_Order::$saved[2]['notes'], 'an order with no identifier keeps the note it has today');
     }
 
     private static function cut_over(): void {
