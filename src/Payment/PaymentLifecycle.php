@@ -454,9 +454,11 @@ final class PaymentLifecycle {
             return array();
         }
         return array_values(array_filter(ChargeLookup::entries($order), static function ($entry) use ($order, $now) {
-            return ChargeLookup::is_open($entry, $now)
-                && self::is_known_attempt($order, $entry['requested'])
-                && !self::attempt_has_track($order, $entry['requested']);
+            if (!self::is_known_attempt($order, $entry['requested'])) {
+                return false;
+            }
+            return ChargeLookup::is_being_checked($entry, $now)
+                || (ChargeLookup::is_open($entry, $now) && !self::attempt_has_track($order, $entry['requested']));
         }));
     }
 
@@ -648,20 +650,20 @@ final class PaymentLifecycle {
             if (!self::trusted_cursor_present($order) && self::unverified_cursor_matches($order, $track_id)) {
                 self::clear_reconciliation($order);
             }
-            if ($claim['note_owed'] && self::no_callback_known($order)) {
+            if ($claim['note_owed'] && !self::callback_note_written($order) && self::no_callback_known($order)) {
                 $order->update_meta_data(self::NO_CALLBACK_NOTED_META, ChargeLookup::NOTE_PENDING);
             }
         } elseif ($state === 'unusable' || $state === 'mismatch') {
             self::add_lookup_review_note($order, $state, $claim['entry']['requested']);
         } elseif ($state === 'found') {
-            $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
+            self::settle_callback_note($order);
         } elseif ($claim['note_owed'] && !ChargeLookup::note_owed($order)) {
             self::write_missing_callback_note($order, $track_id);
         }
     }
 
     private static function add_lookup_review_note($order, $state, $requested_order_id) {
-        $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
+        $order->update_meta_data(self::NO_CALLBACK_NOTED_META, ChargeLookup::NOTE_WRITTEN);
         if ($state === 'mismatch') {
             /* translators: %s: UPayments order ID of the payment request. */
             $message = __('SUPCheckout received no UPayments callback for a payment request on this order (order ID %s), and the automatic lookup returned a different payment. SUPCheckout did not use it and left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order.', 'supcheckout');
@@ -686,21 +688,36 @@ final class PaymentLifecycle {
     }
 
     /**
-     * Settles the owed note, and writes it only if no callback is known by now. The caller
-     * saves the order.
+     * Settles the owed note, and writes it only if no callback is known by now and no other
+     * run has written it. The caller holds the order lock with a fresh read, and saves.
      *
      * @param object      $order     Order.
      * @param string|null $own_track A track the lookup itself stored; not a callback.
      * @return void
      */
     private static function write_missing_callback_note($order, $own_track = null) {
+        if (self::callback_note_written($order)) {
+            return;
+        }
         $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
         if (Keys::is_our_gateway((string) $order->get_payment_method())
             && !$order->is_paid()
             && !self::is_refunded($order)
             && self::no_callback_known($order, $own_track)
         ) {
+            $order->update_meta_data(self::NO_CALLBACK_NOTED_META, ChargeLookup::NOTE_WRITTEN);
             self::add_missing_callback_note($order);
+        }
+    }
+
+    private static function callback_note_written($order) {
+        return (string) $order->get_meta(self::NO_CALLBACK_NOTED_META) === ChargeLookup::NOTE_WRITTEN;
+    }
+
+    /** No missing-callback note is needed any more; the record of a written one stays. */
+    private static function settle_callback_note($order) {
+        if (!self::callback_note_written($order)) {
+            $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
         }
     }
 
@@ -1054,7 +1071,7 @@ final class PaymentLifecycle {
                 // A callback did arrive, so the hourly sweep must not later call
                 // the order "no callback received" (saved by clear_reconciliation).
                 if (method_exists($order, 'update_meta_data')) {
-                    $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
+                    self::settle_callback_note($order);
                 }
                 self::clear_reconciliation($order);
             }
@@ -1341,7 +1358,7 @@ final class PaymentLifecycle {
         Keys::update_order_meta($order, self::UNVERIFIED_REQUESTED_META, $current_requested);
         // A callback has arrived for this order: the sweep's "no callback received"
         // note must never be added later, even after the cursor is reset or cleared.
-        $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
+        self::settle_callback_note($order);
         $saved = $order->save();
         if ($saved === false || $saved === null || $saved === 0) {
             return false;
@@ -2477,7 +2494,7 @@ final class PaymentLifecycle {
         // order would look like "no callback received" to the sweep's missing-callback
         // query, possibly in the same run that just queued that callback's track.
         if (method_exists($order, 'update_meta_data')) {
-            $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
+            self::settle_callback_note($order);
         }
         $order->save();
     }

@@ -111,7 +111,7 @@ final class LostCallbackTest extends TestCase {
     private function assert_only_the_missing_callback_note(): void {
         self::assertCount(1, $this->saved()['notes']);
         self::assertStringContainsString('has not received a UPayments callback', $this->saved()['notes'][0]);
-        self::assertSame('1', (string) $this->saved()['meta'][ChargeLookup::NOTE_FLAG_META]);
+        self::assertSame(ChargeLookup::NOTE_WRITTEN, $this->saved()['meta'][ChargeLookup::NOTE_FLAG_META]);
     }
 
     public function test_session_result_captured_alone_never_pays_the_order(): void {
@@ -396,34 +396,130 @@ final class LostCallbackTest extends TestCase {
         self::assertSame(array(), $this->saved()['notes'], 'not before the first lookup is due');
     }
 
-    /** The documented answer for a session whose customer chose a method and left. */
-    private function not_processed(): array {
-        return $this->transaction(array('result' => 'NOT CAPTURED', 'status' => 'PENDING', 'error_message' => 'Not Processed', 'payment_id' => null, 'isTerminalStatus' => false));
+    /**
+     * The documented answer for a session whose customer chose a method and left.
+     *
+     * @param bool|null $final isTerminalStatus; null leaves the flag out.
+     */
+    private function not_processed(?bool $final): array {
+        $transaction = $this->transaction(array('result' => 'NOT CAPTURED', 'status' => 'PENDING', 'error_message' => 'Not Processed', 'payment_id' => null));
+        unset($transaction['isTerminalStatus']);
+        return $transaction + ($final === null ? array() : array('isTerminalStatus' => $final));
     }
 
-    public function test_an_opened_but_unpaid_session_never_fails_the_order(): void {
-        foreach (array('session', 'track', 'webhook', 're-check') as $path) {
-            \supcheckout_test_reset_lost_callback();
-            $this->order(array(), array(), array($this->entry($path === 'track' ? array('session' => null, 'track' => 'track-new') : array())));
-            $this->respond($this->http($this->not_processed()), $this->http($this->not_processed()));
-
-            if ($path === 'webhook' || $path === 're-check') {
-                PaymentLifecycle::route_callback(\WC()->gateway, \wc_get_order(42), 'track-new', 'attempt-1', 'webhook');
-            } else {
-                PaymentLifecycle::recover_lost_callback(42);
+    /** @return array<string,array{0:string,1:bool|null}> */
+    public static function unpaid_answers(): array {
+        $cases = array();
+        foreach (array('session', 'track', 'browser', 'webhook', 're-check') as $path) {
+            foreach (array('no flag' => null, 'not final' => false, 'final' => true) as $label => $final) {
+                $cases[$path . ', ' . $label] = array($path, $final);
             }
-            if ($path === 're-check') {
-                $GLOBALS['supcheckout_test_cron'] = array();
-                PaymentLifecycle::reconcile_order(42);
-            }
-
-            self::assertSame('pending', $this->saved()['status'], $path);
-            self::assertSame(array(), $this->saved()['notes'], $path);
-            foreach (array('_supcheckout_provider_terminal_v1', '_supcheckout_provider_negative_since_v1', '_supcheckout_sweep_parked_v1') as $key) {
-                self::assertArrayNotHasKey($key, $this->saved()['meta'], $path . ': still re-checked by the sweep');
-            }
-            self::assertNotSame(array(), $GLOBALS['supcheckout_test_cron'], $path . ': re-checked soon');
         }
+        return $cases;
+    }
+
+    /** Not paid yet and never failed, unless UPayments flags the result as final. */
+    #[DataProvider('unpaid_answers')]
+    public function test_an_opened_but_unpaid_session_fails_the_order_only_when_it_is_final(string $path, ?bool $final): void {
+        $this->order(array(), array(), array($this->entry($path === 'track' ? array('session' => null, 'track' => 'track-new') : array())));
+        $answer = $this->http($this->not_processed($final));
+        $this->respond($answer, $path === 're-check' ? $this->http($this->not_processed(null)) : $answer);
+
+        $outcome = null;
+        if ($path === 'session' || $path === 'track') {
+            PaymentLifecycle::recover_lost_callback(42);
+        } else {
+            $outcome = PaymentLifecycle::route_callback(\WC()->gateway, \wc_get_order(42), 'track-new', 'attempt-1', $path === 'browser' ? 'browser' : 'webhook');
+        }
+        if ($path === 're-check') {
+            $GLOBALS['supcheckout_test_cron'] = array();
+            $this->respond($answer, $answer);
+            PaymentLifecycle::reconcile_order(42);
+        }
+
+        $meta = $this->saved()['meta'];
+        self::assertSame(array(), $this->saved()['completed_with']);
+        self::assertArrayNotHasKey('_supcheckout_provider_negative_since_v1', $meta);
+        self::assertSame($final === true ? 'failed' : 'pending', $this->saved()['status']);
+        self::assertSame($final === true, isset($meta['_supcheckout_provider_terminal_v1']));
+        self::assertSame($final === true, isset($meta['_supcheckout_sweep_parked_v1']), 'the sweep goes on only while it is not final');
+        self::assertSame($final === true, $GLOBALS['supcheckout_test_cron'] === array(), 'and so do the re-checks');
+        if ($final !== true) {
+            self::assertSame(array(), $this->saved()['notes']);
+        }
+        if ($path === 'browser') {
+            self::assertSame($final === true ? 'failed' : 'pending', $outcome['state']);
+            self::assertTrue(\wc_get_order(42)->needs_payment(), 'the customer can still pay this order');
+        }
+    }
+
+    /** Review R2: the hourly run and a follow-up can work at the same moment. */
+    public function test_an_overlapping_run_never_repeats_the_note(): void {
+        foreach (array(
+            'no payment' => array(array('response' => array('code' => 404), 'body' => '{}'), null),
+            'no answer' => array(array('response' => array('code' => 503), 'body' => ''), null),
+            'the check is refused' => array($this->http($this->transaction()), array('response' => array('code' => 401), 'body' => '{}')),
+        ) as $label => list($lookup, $check)) {
+            foreach (array('pending', 'cancelled') as $status) {
+                foreach (array('session_id', 'track-new') as $during) {
+                    \supcheckout_test_reset_lost_callback();
+                    $this->order(array('status' => $status));
+                    $this->overlap($during, $lookup, $check);
+
+                    $this->hour();
+                    $this->hour();
+
+                    self::assertCount(1, $this->saved()['notes'], "$label, $status, during $during");
+                    self::assertStringContainsString('has not received a UPayments callback', $this->saved()['notes'][0]);
+                }
+            }
+        }
+    }
+
+    public function test_an_overlapping_run_never_drops_the_session_fallback(): void {
+        foreach (array('tidy_lookups', 'recover_lost_callback') as $other) {
+            foreach (array('pending', 'cancelled') as $status) {
+                \supcheckout_test_reset_lost_callback();
+                $this->order(array('status' => $status), array(), array($this->entry(array('track' => 'track-hint'))));
+                $this->overlap('track-hint', $this->http($this->transaction()), $this->http($this->transaction()), $other);
+
+                PaymentLifecycle::recover_lost_callback(42);
+                self::assertCount(1, $this->saved()['meta'][ChargeLookup::ENTRIES_META] ?? array(), "$other, $status: the session is still to be asked");
+                self::assertNull($this->saved()['meta'][ChargeLookup::ENTRIES_META][0]['track']);
+
+                $this->make_due();
+                PaymentLifecycle::recover_lost_callback(42);
+                self::assertSame(array('payment-new'), $this->saved()['completed_with'], "$other, $status");
+                self::assertLessThanOrEqual(1, count(preg_grep('/has not received/', $this->saved()['notes'])));
+                $this->assert_lookup_ended();
+            }
+        }
+    }
+
+    public function test_a_check_that_died_protects_its_entry_only_for_two_minutes(): void {
+        $cursor = array('_simplixpay_upayments_unverified_track_v1' => 'track-x', '_simplixpay_upayments_unverified_requested_v1' => 'attempt-1');
+        foreach (array(5 => 1, 125 => 0) as $age => $left) {
+            \supcheckout_test_reset_lost_callback();
+            list($entries) = ChargeLookup::claim(array($this->entry()), time() - $age);
+            $this->order(array(), $cursor, $entries);
+
+            PaymentLifecycle::tidy_lookups(42);
+
+            self::assertCount($left, $this->saved()['meta'][ChargeLookup::ENTRIES_META] ?? array(), $age . ' seconds');
+        }
+    }
+
+    /** Answers as respond(), and runs $other for the same order while a request to $during is open. */
+    private function overlap(string $during, $lookup, $check, string $other = 'tidy_lookups'): void {
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($during, $lookup, $check, $other) {
+            if (strpos($url, $during) !== false) {
+                PaymentLifecycle::$other(42);
+            }
+            if (strpos($url, 'track-hint') !== false) {
+                return array('response' => array('code' => 404), 'body' => '{}');
+            }
+            return strpos($url, '?session_id=') !== false ? $lookup : $check;
+        };
     }
 
     public function test_two_empty_lookups_close_with_one_note_and_no_status_change(): void {

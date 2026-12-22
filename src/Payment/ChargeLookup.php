@@ -29,10 +29,12 @@ final class ChargeLookup {
     /**
      * The once-per-order missing-callback note (PaymentLifecycle). NOTE_PENDING means the
      * note is owed: PaymentLifecycle::tidy_lookups() writes it once the newest Charge has
-     * had time for its first lookup.
+     * had time for its first lookup. NOTE_WRITTEN means the merchant has a note, so an
+     * overlapping run never writes it again. Any other value: a callback has arrived.
      */
     public const NOTE_FLAG_META = '_supcheckout_no_callback_noted_v1';
     public const NOTE_PENDING = 'lookup';
+    public const NOTE_WRITTEN = 'noted';
 
     public const MAX_ENTRIES = 3;
     // By then the default payment link (30 min) has expired and a KNET result has settled.
@@ -45,6 +47,8 @@ final class ChargeLookup {
     // due but the short follow-up runs before it do not use up the six runs.
     private const NEXT_RUN_SECONDS = 3300;
     private const MAX_RUNS = 6;
+    // A claimed entry's two requests take at most 30 seconds; after this its run has died.
+    private const CHECK_SECONDS = 120;
     private const SESSION_PATTERN = '/^[A-Za-z0-9_-]{8,128}\z/';
 
     /**
@@ -287,6 +291,20 @@ final class ChargeLookup {
         return $entry['charged_at'] > $now - self::MAX_AGE_SECONDS
             && $entry['tries'] < self::MAX_TRIES
             && $entry['runs'] < self::MAX_RUNS;
+    }
+
+    /**
+     * Whether a run may be asking UPayments about this entry right now. claim() derives the
+     * due time from the moment of the claim. Another run must then leave the entry alone:
+     * the cursor it sees may be the check's own, not a callback's.
+     *
+     * @param array $entry Entry.
+     * @param int   $now   Unix time.
+     * @return bool
+     */
+    public static function is_being_checked(array $entry, $now) {
+        $claimed_at = $entry['due'] - self::NEXT_RUN_SECONDS;
+        return $entry['runs'] > 0 && $claimed_at <= $now && $now < $claimed_at + self::CHECK_SECONDS;
     }
 
     /**
