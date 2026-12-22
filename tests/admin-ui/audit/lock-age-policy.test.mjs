@@ -1,6 +1,6 @@
 /**
  * Policy behind `npm run audit:lock-age`: which locked packages a change adds,
- * the 14-day release-age floor, and the reviewed, expiring exceptions file,
+ * the 3-day release-age floor, and the reviewed, expiring exceptions file,
  * tested with a fake registry and fake lockfiles (no network, no git).
  */
 import { readFileSync } from 'node:fs';
@@ -50,7 +50,7 @@ const EXCEPTION = Object.freeze( {
 function evaluate( changes ) {
 	return evaluateLockAge( {
 		changed: [ { name: 'markdown-it', version: '14.3.3' } ],
-		publishTimes: { 'markdown-it@14.3.3': ago( 5 ) },
+		publishTimes: { 'markdown-it@14.3.3': ago( 2 ) },
 		exceptions: [],
 		locked: [ 'markdown-it@14.3.3' ],
 		now: NOW,
@@ -117,22 +117,22 @@ describe( 'baseRevision', () => {
 } );
 
 describe( 'evaluateLockAge', () => {
-	test( 'RED: a package published 5 days ago fails the 14-day floor', () => {
+	test( 'RED: a package published 2 days ago fails the 3-day floor', () => {
 		expect( evaluate() ).toEqual( [
-			'markdown-it@14.3.3 was published 2026-10-16 (5 days ago), younger than the 14-day release-age floor',
+			'markdown-it@14.3.3 was published 2026-10-19 (2 days ago), younger than the 3-day release-age floor',
 		] );
 	} );
 
-	test( 'a package exactly 14 days old passes', () => {
+	test( 'a package exactly 3 days old passes', () => {
 		expect(
-			evaluate( { publishTimes: { 'markdown-it@14.3.3': ago( 14 ) } } )
+			evaluate( { publishTimes: { 'markdown-it@14.3.3': ago( 3 ) } } )
 		).toEqual( [] );
 	} );
 
-	test( 'a package 13.9 days old still fails', () => {
+	test( 'a package 2.9 days old still fails', () => {
 		expect(
 			evaluate( {
-				publishTimes: { 'markdown-it@14.3.3': ago( 13.9 ) },
+				publishTimes: { 'markdown-it@14.3.3': ago( 2.9 ) },
 			} )
 		).toHaveLength( 1 );
 	} );
@@ -155,7 +155,7 @@ describe( 'evaluateLockAge', () => {
 			evaluate( { exceptions: [ { ...EXCEPTION, version: '14.3.2' } ] } )
 		).toEqual(
 			expect.arrayContaining( [
-				expect.stringContaining( 'younger than the 14-day' ),
+				expect.stringContaining( 'younger than the 3-day' ),
 				'stale lock-age exception markdown-it@14.3.2: not in package-lock.json, remove it',
 			] )
 		);

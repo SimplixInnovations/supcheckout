@@ -226,8 +226,8 @@ wporg_assert(
     false !== $cooldown_at
         && false !== $plugin_check_at
         && $cooldown_at < $plugin_check_at
-        && strpos($submission_workflow, "date -u -d '14 days ago'") !== false,
-    'Plugin Check installs its unpinned wp-env toolchain under the 14-day npm dependency cooldown'
+        && strpos($submission_workflow, "date -u -d '3 days ago'") !== false,
+    'Plugin Check installs its unpinned wp-env toolchain under the 3-day npm dependency cooldown'
 );
 wporg_assert(
     strpos($submission_workflow, 'bash scripts/build-release.sh submission-output') !== false

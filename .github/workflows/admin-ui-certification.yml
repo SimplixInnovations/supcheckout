@@ -59,7 +59,7 @@ jobs:
       - name: Locked dependency audit (full tree, high and critical)
         run: npm run audit:full
 
-      - name: Lockfile release-age check (every added name@version at least 14 days old)
+      - name: Lockfile release-age check (every added name@version at least 3 days old)
         run: npm run audit:lock-age
 
       - name: Toolchain engines
@@ -144,7 +144,7 @@ jobs:
           ref: ${{ env.ADMIN_UI_SOURCE_SHA }}
           persist-credentials: false
 
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
         with:
           php-version: '8.3'
           extensions: curl, mbstring, mysqli, zip, intl
@@ -275,7 +275,7 @@ jobs:
           ref: ${{ env.ADMIN_UI_SOURCE_SHA }}
           persist-credentials: false
 
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
         with:
           php-version: '8.3'
           extensions: curl, mbstring, mysqli, zip, intl

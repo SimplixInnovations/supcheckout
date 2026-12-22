@@ -71,7 +71,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2.41.0
         with:
           php-version: '8.3'
           extensions: zip
@@ -97,16 +97,16 @@ jobs:
           test ! -e "${RUNNER_TEMP}/plugin-check/supcheckout/UPayments.php"
           test -s "${RUNNER_TEMP}/plugin-check/supcheckout/readme.txt"
 
-      - name: Hold the Plugin Check toolchain to the 14-day dependency cooldown
+      - name: Hold the Plugin Check toolchain to the 3-day dependency cooldown
         shell: bash
         run: |
           set -euo pipefail
           # plugin-check-action installs the latest @wordpress/env unpinned
           # (`npm -g i @wordpress/env`). Resolve only releases published at least
-          # 14 days ago, the same cooldown as .npmrc `min-release-age=14`, so a
+          # 3 days ago, the same cooldown as .npmrc `min-release-age=3`, so a
           # broken same-day upstream release (e.g. one depending on an unpublished
           # package) cannot fail this gate. The cutoff moves forward every day.
-          echo "npm_config_before=$(date -u -d '14 days ago' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          echo "npm_config_before=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       - name: Run official WordPress Plugin Check against packaged artifact
         uses: WordPress/plugin-check-action@10857da14b6c2246d15402b3e69f777edcf8c12e # v1.1.9

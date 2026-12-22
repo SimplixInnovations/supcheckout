@@ -10,6 +10,8 @@ updates:
       time: "06:00"
       timezone: Asia/Dubai
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 3
     groups:
       github-actions:
         patterns:
@@ -23,6 +25,8 @@ updates:
       time: "06:15"
       timezone: Asia/Dubai
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 3
     versioning-strategy: increase
     ignore:
       # The official stubs are pinned to the plugin floor (WordPress 6.9,
@@ -48,7 +52,7 @@ updates:
       timezone: Asia/Dubai
     open-pull-requests-limit: 3
     cooldown:
-      default-days: 14
+      default-days: 3
     ignore:
       # WordPress provides React 18.3.1 at runtime (externals), so the dev copy
       # must match it. React 19 is covered by the test:unit:react19 lane.

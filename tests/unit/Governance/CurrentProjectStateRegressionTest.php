@@ -1244,7 +1244,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         foreach ($allowlist as $entry) {
             self::assertStringContainsString('| ' . $entry['id'] . ' |', $release, 'every allow-list entry has a current-entries row: ' . $entry['id']);
         }
-        self::assertStringContainsString('PHPStan 2.3.4', $release);
+        self::assertStringContainsString('PHPStan 2.4.0', $release);
 
         $contract = self::read_repository_file('.ai-architect/architecture-contract.yaml');
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
