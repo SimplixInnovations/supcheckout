@@ -44,38 +44,55 @@ final class AutoDeductResultVerifier
      *    that one renewal order. The answer to the auto-deduct POST is never proof of payment.
      *    The job stops while a takeover is running (Quiesce), and reads the claim and its owner
      *    token from the table in use on every run, because a claim can change tables.
-     * 2. The end of a cycle. Settlement marks the claim resolved and writes the billing dates of
-     *    the parent with one fixed meaning (GMT), never earlier than the claim's
-     *    `period_end_gmt`, and then schedules the next cycle. Until then nothing sets
-     *    OUTCOME_RESOLVED, so DueParentWorker never schedules one.
+     * 2. The end of a cycle. Settlement marks the claim resolved and sets the last billed date
+     *    of the parent to the START of the period that was paid (the claim's `cycle_due_gmt`).
+     *    The next due date is one interval after the last billed date, so it is then the end of
+     *    that period. The end itself would skip every second period. The date is in GMT, and a
+     *    test must show that this keeps the next due date at `period_end_gmt` at a month end in
+     *    a store timezone other than UTC. Then settlement schedules the next cycle. Until then
+     *    nothing sets OUTCOME_RESOLVED, so DueParentWorker never schedules one.
      * 3. A `dispatching` claim without a track, left by a process that ended: it becomes held,
      *    and the merchant is told.
      * 4. A renewal order that was failed, cancelled or deleted before its capture arrives: the
      *    payment is recorded and the merchant is told. It is never charged again.
      * 5. A way for the merchant to settle a held cycle by hand, with what the UPayments dashboard
-     *    says. It never sends the charge again.
+     *    says. It never sends the charge again. It is also the way out of a hold that sent
+     *    nothing and does not end by itself: missed periods, copies of which one is gone after a
+     *    rollback, a new takeover or Finalize, a renewal order that could not be saved, a parent
+     *    that changed, an incomplete claim, an unclear history, an unfinished old attempt.
      * 6. What the store sees: whether a paid renewal sends the "New order" email, and the old
      *    WooCommerce reports (WooCommerce > Reports), which count an unpaid renewal order as a
      *    sale because they have no filter for one order. WooCommerce Analytics leaves it out.
      *
+     * To be decided by the owner:
+     *
+     * 7. Missed periods (charges were off, a pause, a store that was down). They are held and
+     *    never collected. Collecting them, or skipping them and going on with the current
+     *    period, is a separate decision. Without it every subscription that is a whole period
+     *    behind on the day of the switch stays held until condition 5 settles it, and so does a
+     *    daily plan after one day without a run.
+     *
      * To be proven:
      *
-     * 7. The renewal card is trustworthy (RenewalCardCapture), seen with real UPayments answers.
-     * 8. The claim's SQL on MySQL and MariaDB with parallel workers
+     * 8. The renewal card is trustworthy (RenewalCardCapture), seen with real UPayments answers.
+     * 9. The claim's SQL on MySQL and MariaDB with parallel workers
      *    (tests/integration/cycleclaim-concurrency.sh), and the takeover matrix.
-     * 9. The owner's test in docs/project/RECURRING-LIVE-CERTIFICATION-PLAN.md has passed:
-     *    UPayments enabled auto-deduct for the account, and a real charge returned a track
-     *    whose status shows the reference, the amount and isTerminalStatus.
+     * 10. The owner's test in docs/project/RECURRING-LIVE-CERTIFICATION-PLAN.md has passed:
+     *     UPayments enabled auto-deduct for the account, and a real charge returned a track
+     *     whose status shows the reference, the amount and isTerminalStatus.
      *
      * Already in place, and to be kept:
      *
      * - One open cycle per parent, in the INSERT itself, under a key that no date, timezone or
-     *   interval changes, and no charge before the period that the last one paid for has ended
-     *   (CycleClaim, CycleHistory).
+     *   interval changes. A new period starts at the due date or at the end of the last period
+     *   that was charged, whichever is later, so charged periods never overlap (CycleClaim,
+     *   CycleHistory).
+     * - One charge per run and per period, and never for a period that is already over.
      * - A renewal order that equals its parent before the charge and that the customer can never
      *   pay, cancel or re-order before it is paid (RenewalOrder).
      * - A held cycle has one merchant note, and is released by itself only when it certainly sent
-     *   nothing (OpenCycles). Differing takeover copies (A5-01) and missing customer details hold.
+     *   nothing (OpenCycles). Differing takeover copies (A5-01) hold until both exist and are the
+     *   same again, and missing customer details until they are added.
      * - One subscription that cannot be read never stops the others, and the search for them is
      *   bounded (A3-04, HistoricalEnrollment).
      * - A takeover waits for a charge that has a track, and an answer that comes later is written

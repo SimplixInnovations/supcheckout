@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-22T10:07:46+00:00\n"
+"PO-Revision-Date: 2026-12-22T11:12:51+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -1112,66 +1112,70 @@ msgstr "نوع الدفع المحدد غير صالح."
 msgid "Invalid billing interval selected for the chosen plan."
 msgstr "فترة الفوترة المحددة غير صالحة للخطة المختارة."
 
-#: src/Subscription/Cron/OpenCycles.php:237
-msgid "This automatic renewal is on hold and no charge was sent. The billing dates or the status saved by SUPCheckout and by the official UPayments plugin differ, so the customer may already have paid. Check the UPayments dashboard. When both are the same again, SUPCheckout continues by itself."
-msgstr "هذا التجديد التلقائي قيد الانتظار ولم تُرسل أي عملية خصم. تختلف تواريخ الفوترة أو الحالة المحفوظة لدى SUPCheckout عن المحفوظة لدى إضافة UPayments الرسمية، لذا ربما دفع العميل بالفعل. تحقق من لوحة تحكم UPayments. عندما تتطابقان من جديد، يتابع SUPCheckout تلقائيًا."
+#: src/Subscription/Cron/OpenCycles.php:239
+msgid "This automatic renewal is on hold and no charge was sent. The billing dates or the status saved by SUPCheckout and by the official UPayments plugin differ, so the customer may already have paid. Check the UPayments dashboard. SUPCheckout continues by itself only if both copies are still there and are the same again before the next billing date."
+msgstr "هذا التجديد التلقائي قيد الانتظار ولم تُرسل أي عملية خصم. تختلف تواريخ الفوترة أو الحالة المحفوظة لدى SUPCheckout عن المحفوظة لدى إضافة UPayments الرسمية، لذا ربما دفع العميل بالفعل. تحقق من لوحة تحكم UPayments. لا يتابع SUPCheckout تلقائيًا إلا إذا بقيت النسختان موجودتين وتطابقتا من جديد قبل تاريخ الفوترة التالي."
 
 #. translators: %s: list of the missing details, for example "name, phone number".
-#: src/Subscription/Cron/OpenCycles.php:242
+#: src/Subscription/Cron/OpenCycles.php:244
 #, php-format
-msgid "This automatic renewal is on hold and no charge was sent, because UPayments needs customer details that this order does not have: %s. Add them to the billing details of this order. SUPCheckout then continues by itself."
-msgstr "هذا التجديد التلقائي قيد الانتظار ولم تُرسل أي عملية خصم، لأن UPayments تحتاج إلى بيانات للعميل غير موجودة في هذا الطلب: %s. أضفها إلى تفاصيل الفوترة في هذا الطلب، وسيتابع SUPCheckout بعدها تلقائيًا."
+msgid "This automatic renewal is on hold and no charge was sent, because UPayments needs customer details that this order does not have: %s. Add them to the billing details of this order. If you do this before the next billing date, SUPCheckout continues by itself."
+msgstr "هذا التجديد التلقائي قيد الانتظار ولم تُرسل أي عملية خصم، لأن UPayments تحتاج إلى بيانات للعميل غير موجودة في هذا الطلب: %s. أضفها إلى تفاصيل الفوترة في هذا الطلب. إذا فعلت ذلك قبل تاريخ الفوترة التالي، يتابع SUPCheckout تلقائيًا."
 
-#: src/Subscription/Cron/OpenCycles.php:248
+#: src/Subscription/Cron/OpenCycles.php:250
 msgid "The result of an automatic renewal charge is not known, and SUPCheckout does not send it again. Before you collect this renewal, check the UPayments dashboard for the payment, so the customer is not charged twice."
 msgstr "نتيجة إحدى عمليات الخصم التلقائي للتجديد غير معروفة، ولن يرسلها SUPCheckout مرة أخرى. قبل أن تحصّل مبلغ هذا التجديد، تحقق من الدفعة في لوحة تحكم UPayments حتى لا يُخصم المبلغ من العميل مرتين."
 
-#: src/Subscription/Cron/OpenCycles.php:250
+#: src/Subscription/Cron/OpenCycles.php:252
 msgid "This automatic renewal is on hold and no charge was sent. Collect it manually or send the customer a payment link."
 msgstr "هذا التجديد التلقائي قيد الانتظار ولم تُرسل أي عملية خصم. حصّل المبلغ يدويًا أو أرسل إلى العميل رابط دفع."
 
 #. translators: %s: order ID.
-#: src/Subscription/Cron/OpenCycles.php:255
+#: src/Subscription/Cron/OpenCycles.php:257
 #, php-format
 msgid "Renewal order: #%s."
 msgstr "طلب التجديد: #%s."
 
 #. translators: %s: track ID given by UPayments.
-#: src/Subscription/Cron/OpenCycles.php:259
+#: src/Subscription/Cron/OpenCycles.php:261
 #, php-format
 msgid "UPayments track ID: %s."
 msgstr "معرّف التتبع في UPayments: %s."
 
-#: src/Subscription/Cron/OpenCycles.php:268
+#: src/Subscription/Cron/OpenCycles.php:270
+msgid "At least one whole billing period passed without an automatic charge. SUPCheckout does not collect missed renewals. Check first whether the customer already paid for them another way."
+msgstr "انقضت فترة فوترة كاملة واحدة على الأقل دون عملية خصم تلقائي. لا يحصّل SUPCheckout التجديدات الفائتة. تحقق أولًا مما إذا كان العميل قد دفعها بالفعل بطريقة أخرى."
+
+#: src/Subscription/Cron/OpenCycles.php:272
 msgid "The period that the last automatic charge paid for cannot be read."
 msgstr "تعذّرت قراءة الفترة التي غطّتها آخر عملية خصم تلقائي."
 
-#: src/Subscription/Cron/OpenCycles.php:270
+#: src/Subscription/Cron/OpenCycles.php:274
 msgid "The total or the currency of this order changed while the renewal was being prepared."
 msgstr "تغيّر إجمالي هذا الطلب أو عملته أثناء تجهيز التجديد."
 
-#: src/Subscription/Cron/OpenCycles.php:272
+#: src/Subscription/Cron/OpenCycles.php:276
 msgid "The renewal order could not be saved as it should be. Another plugin may have changed it."
 msgstr "تعذّر حفظ طلب التجديد بالشكل الصحيح. ربما غيّرته إضافة أخرى."
 
-#: src/Subscription/Cron/OpenCycles.php:274
+#: src/Subscription/Cron/OpenCycles.php:278
 msgid "The saved data of this renewal is not complete."
 msgstr "البيانات المحفوظة لهذا التجديد غير مكتملة."
 
-#: src/Subscription/Cron/OpenCycles.php:281
+#: src/Subscription/Cron/OpenCycles.php:285
 msgid "name"
 msgstr "الاسم"
 
-#: src/Subscription/Cron/OpenCycles.php:282
+#: src/Subscription/Cron/OpenCycles.php:286
 msgid "email address"
 msgstr "البريد الإلكتروني"
 
-#: src/Subscription/Cron/OpenCycles.php:283
+#: src/Subscription/Cron/OpenCycles.php:287
 msgid "phone number"
 msgstr "رقم الهاتف"
 
 #. translators: Between the items of a list.
-#: src/Subscription/Cron/OpenCycles.php:287
+#: src/Subscription/Cron/OpenCycles.php:291
 msgctxt "list separator"
 msgid ", "
 msgstr "، "
