@@ -373,7 +373,8 @@ final class StatusVerifier {
             return $result;
         }
 
-        $classification = ProviderResult::classify($transaction['result']);
+        $not_processed = ProviderResult::is_not_processed($transaction);
+        $classification = $not_processed ? ProviderResult::PENDING : ProviderResult::classify($transaction['result']);
         if ($classification === ProviderResult::CAPTURED) {
             if (!array_key_exists('payment_id', $transaction)
                 || !is_scalar($transaction['payment_id'])
@@ -387,8 +388,8 @@ final class StatusVerifier {
         $result['bound'] = true;
         $result['classification'] = $classification;
         // UPayments documents a result as final only with a JSON true here. A missing or
-        // differently typed flag is never read as final.
-        $result['terminal'] = array_key_exists('isTerminalStatus', $transaction)
+        // differently typed flag is never read as final, nor is a payment nobody has made yet.
+        $result['terminal'] = !$not_processed && array_key_exists('isTerminalStatus', $transaction)
             && $transaction['isTerminalStatus'] === true;
         $result['transaction'] = $transaction;
         $result['reason'] = strtolower($classification);

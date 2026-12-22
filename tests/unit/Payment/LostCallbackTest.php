@@ -219,6 +219,36 @@ final class LostCallbackTest extends TestCase {
         $this->assert_lookup_ended();
     }
 
+    /** The documented answer for a session whose customer chose a method and left. */
+    private function not_processed(): array {
+        return $this->transaction(array('result' => 'NOT CAPTURED', 'status' => 'PENDING', 'error_message' => 'Not Processed', 'payment_id' => null, 'isTerminalStatus' => false));
+    }
+
+    public function test_an_opened_but_unpaid_session_never_fails_the_order(): void {
+        foreach (array('session', 'track', 'webhook', 're-check') as $path) {
+            \supcheckout_test_reset_lost_callback();
+            $this->order(array(), array(), array($this->entry($path === 'track' ? array('session' => null, 'track' => 'track-new') : array())));
+            $this->respond($this->http($this->not_processed()), $this->http($this->not_processed()));
+
+            if ($path === 'webhook' || $path === 're-check') {
+                PaymentLifecycle::route_callback(\WC()->gateway, \wc_get_order(42), 'track-new', 'attempt-1', 'webhook');
+            } else {
+                PaymentLifecycle::recover_lost_callback(42);
+            }
+            if ($path === 're-check') {
+                $GLOBALS['supcheckout_test_cron'] = array();
+                PaymentLifecycle::reconcile_order(42);
+            }
+
+            self::assertSame('pending', $this->saved()['status'], $path);
+            self::assertSame(array(), $this->saved()['notes'], $path);
+            foreach (array('_supcheckout_provider_terminal_v1', '_supcheckout_provider_negative_since_v1', '_supcheckout_sweep_parked_v1') as $key) {
+                self::assertArrayNotHasKey($key, $this->saved()['meta'], $path . ': still re-checked by the sweep');
+            }
+            self::assertNotSame(array(), $GLOBALS['supcheckout_test_cron'], $path . ': re-checked soon');
+        }
+    }
+
     public function test_two_empty_lookups_close_with_one_note_and_no_status_change(): void {
         foreach (array(
             'no track yet' => $this->http($this->transaction(array('track_id' => null, 'result' => 'NOT CAPTURED', 'payment_id' => null))),

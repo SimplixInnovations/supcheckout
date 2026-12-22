@@ -561,6 +561,29 @@ final class StatusVerifierTest extends TestCase {
         }
     }
 
+    public function test_not_captured_with_status_pending_is_not_paid_yet_and_never_final(): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $classify = function ($provider_result, array $fields) use ($gateway, $order) {
+            $bound = StatusVerifier::bind_transaction($gateway, $order, 'track-abc', $fields + $this->transaction($order, $provider_result));
+            return array($bound['bound'], $bound['classification'], $bound['terminal'], $bound['reason']);
+        };
+
+        $waiting = array(true, ProviderResult::PENDING, false, 'pending');
+        foreach (array('PENDING', 'pending', 'Pending', " PENDING\n") as $status) {
+            self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => $status, 'error_message' => 'Not Processed')), var_export($status, true));
+            self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => $status, 'isTerminalStatus' => true)), 'a contradictory final flag');
+        }
+        // A real decline: any other status, or none.
+        foreach (array(array(), array('status' => 'done'), array('status' => 'error'), array('status' => null), array('status' => array('PENDING')), array('status' => 'PENDING REVIEW')) as $fields) {
+            self::assertSame(array(true, ProviderResult::FAILED, true, 'failed'), $classify('NOT CAPTURED', array('isTerminalStatus' => true) + $fields), json_encode($fields));
+        }
+        // Only NOT CAPTURED is softened, and the status never makes a payment.
+        foreach (array('FAILED' => ProviderResult::FAILED, 'CANCELED' => ProviderResult::CANCELLED, 'CAPTURED' => ProviderResult::CAPTURED, 'not captured' => ProviderResult::INDETERMINATE, ' NOT CAPTURED' => ProviderResult::INDETERMINATE) as $provider_result => $class) {
+            self::assertSame($class, $classify($provider_result, array('status' => 'PENDING'))[1], $provider_result);
+        }
+    }
+
     public function test_a_transaction_that_does_not_bind_is_never_terminal(): void {
         $gateway = new StatusVerifierGateway();
         $order = new StatusVerifierOrder(42, 'merchant-42');
