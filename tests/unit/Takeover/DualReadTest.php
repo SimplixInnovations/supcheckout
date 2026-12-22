@@ -172,8 +172,10 @@ final class DualReadTest extends TestCase {
             self::state($status);
             self::assertSame($names, Keys::write_keys('UPayments_PaymentID'), "$status writes");
             // Amended in Task 11: a delete after finalize also removes a legacy leftover, so
-            // the new-first read can never fall back to it (see the next test).
-            $deletes = $status === 'finalized' ? array('UPayments_PaymentID', '_supcheckout_payment_id') : $names;
+            // the new-first read can never fall back to it (see the next test). While
+            // rolled_back it also removes the copy: the clean-up moves a copy whose legacy
+            // name is absent, so a deleted value must not leave one behind.
+            $deletes = in_array($status, array('finalized', 'rolled_back'), true) ? array('UPayments_PaymentID', '_supcheckout_payment_id') : $names;
             self::assertSame($deletes, Keys::delete_names('UPayments_PaymentID'), "$status deletes");
         }
     }
@@ -304,14 +306,15 @@ final class DualReadTest extends TestCase {
         self::assertSame('', Keys::read_order_meta($order, '_upay_credit_card_token'), 'a card-token snapshot does not resurrect');
     }
 
-    public function test_rolled_back_writes_and_deletes_the_legacy_name_only(): void {
+    public function test_rolled_back_writes_the_legacy_name_only_and_deletes_both(): void {
         self::state('rolled_back');
         $order = self::meta_order(array('_supcheckout_payment_id' => 'stale', 'UPayments_Result' => 'x', '_supcheckout_result' => 'x'));
         Keys::update_order_meta($order, 'UPayments_PaymentID', 'pay-9');
         Keys::delete_order_meta($order, 'UPayments_Result');
         self::assertSame('pay-9', $order->get_meta('UPayments_PaymentID'));
         self::assertSame('stale', $order->get_meta('_supcheckout_payment_id'));
-        self::assertSame('x', $order->get_meta('_supcheckout_result'));
+        self::assertSame('', $order->get_meta('UPayments_Result'));
+        self::assertSame('', $order->get_meta('_supcheckout_result'), 'the clean-up cannot bring the deleted value back');
     }
 
     // --- After cutover: new name first, legacy fallback. ---

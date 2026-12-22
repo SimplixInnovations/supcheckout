@@ -615,6 +615,8 @@ final class Keys {
      *   and the legacy name stays current for a rollback;
      * - finalized: the new name only (a delete removes both: Keys::delete_names()).
      *
+     * A delete in rolled_back removes both names too (Keys::delete_names()).
+     *
      * Reads stay legacy-only until is_cut_over() (Keys::read()).
      *
      * @param string $legacy Legacy name (exact, or a full key under a user-meta prefix).
@@ -635,8 +637,10 @@ final class Keys {
     }
 
     /**
-     * Names a delete must remove: the same window model as writes, except `finalized`,
-     * which removes BOTH names (amended in Task 11). Reads after cutover fall back to the
+     * Names a delete must remove: the same window model as writes, except `finalized` and
+     * `rolled_back`, which remove BOTH names. rolled_back: the clean-up moves a value that is
+     * only under its new name back to the legacy name (CopyRemoval), so a deleted value must
+     * not leave its copy behind. finalized (amended in Task 11): reads after cutover fall back to the
      * legacy name when the new one is absent, and Finalize removes a legacy key only where
      * the new key verifies equal (an unequal one is kept for the owner, and the removal
      * pass reaches each object only after the transition). A new-name-only delete would
@@ -646,7 +650,7 @@ final class Keys {
      * @return list<string>
      */
     public static function delete_names($legacy) {
-        if (self::takeover_status() === TakeoverState::FINALIZED) {
+        if (in_array(self::takeover_status(), array(TakeoverState::FINALIZED, TakeoverState::ROLLED_BACK), true)) {
             list($new_key, $legacy) = self::meta_names($legacy);
             return array($legacy, $new_key);
         }
