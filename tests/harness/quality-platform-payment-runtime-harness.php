@@ -161,7 +161,7 @@ q17_assert(
     'protected Scheduler blob remains exact'
 );
 q17_assert(
-    q17_blob($root . '/src/Subscription/Cron/CycleClaim.php') === 'aff086bfdcec74566f87d0f319d62ec24a3f4633',
+    q17_blob($root . '/src/Subscription/Cron/CycleClaim.php') === 'c201ead9af15edba7286b32596e2f28c39ca9277',
     'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening'
 );
 

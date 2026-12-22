@@ -90,6 +90,7 @@ function cost_child($root, $scenario) {
     $GLOBALS['cost'] = array('scenario' => $scenario, 'events' => array('upay_process_subscriptions' => $scenario === 'disabled' || $scenario === 'enabled-existing'));
     eval(<<<'PHP'
 function add_action($hook, $callback, $priority = 10, $accepted_args = 1) { if ($hook === 'upay_process_subscriptions') { echo "HOOKED:{$hook}\n"; } return true; }
+function add_filter($hook, $callback, $priority = 10, $accepted_args = 1) { return true; }
 function wp_next_scheduled($hook, $args = array()) { return !empty($GLOBALS['cost']['events'][$hook]) ? time() + 60 : false; }
 function wp_schedule_event($timestamp, $recurrence, $hook, $args = array()) { $GLOBALS['cost']['events'][$hook] = true; echo "SCHEDULED:{$hook}\n"; return true; }
 function wp_clear_scheduled_hook($hook, $args = array()) { $had = !empty($GLOBALS['cost']['events'][$hook]); unset($GLOBALS['cost']['events'][$hook]); if ($had) { echo "CLEARED:{$hook}\n"; } return $had ? 1 : 0; }

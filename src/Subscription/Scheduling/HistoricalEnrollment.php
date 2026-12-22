@@ -128,7 +128,8 @@ final class HistoricalEnrollment
             $renewal_keys,
             array(self::BATCH_SIZE)
         );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only, every value is bound; the cursor must see live rows.
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; the cursor must see live rows.
         $ids = $wpdb->get_col($wpdb->prepare($sql, $args));
         if (!is_array($ids) || !empty($wpdb->last_error)) {
             return null;

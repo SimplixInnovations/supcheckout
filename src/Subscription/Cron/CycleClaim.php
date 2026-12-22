@@ -688,27 +688,29 @@ class CycleClaim
         $table   = self::table_for($cycle_key, $owner_token);
         $now_gmt = current_time('mysql', true);
         if ($renewal_order_id === null) {
-            $sql = "UPDATE %i
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded write to the plugin-owned billing-attempt journal.
+            return (int) $wpdb->query($wpdb->prepare(
+                "UPDATE %i
                     SET provider_order_id = %s,
                         renewal_order_id = NULL,
                         updated_gmt = %s
                     WHERE cycle_key = %s
                       AND owner_token = %s
-                      AND state = %s";
-            $args = array($table, $provider_order_id, $now_gmt, $cycle_key, $owner_token, self::STATE_CLAIMED);
-        } else {
-            $sql = "UPDATE %i
+                      AND state = %s",
+                $table, $provider_order_id, $now_gmt, $cycle_key, $owner_token, self::STATE_CLAIMED
+            )) === 1;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded write to the plugin-owned billing-attempt journal.
+        return (int) $wpdb->query($wpdb->prepare(
+            "UPDATE %i
                     SET renewal_order_id = %d,
                         updated_gmt = %s
                     WHERE cycle_key = %s
                       AND owner_token = %s
                       AND state = %s
-                      AND provider_order_id = %s";
-            $args = array($table, $renewal_order_id, $now_gmt, $cycle_key, $owner_token, self::STATE_CLAIMED, $provider_order_id);
-        }
-
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is one of the two literals above; an owner-token-guarded write to the plugin-owned billing-attempt journal.
-        return (int) $wpdb->query($wpdb->prepare($sql, $args)) === 1;
+                      AND provider_order_id = %s",
+            $table, $renewal_order_id, $now_gmt, $cycle_key, $owner_token, self::STATE_CLAIMED, $provider_order_id
+        )) === 1;
     }
 
     /**
