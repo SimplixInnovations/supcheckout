@@ -223,6 +223,18 @@ function supcheckout_matrix_assert_restored(array $before, array $after, array $
             }
             continue;
         }
+        $schema = \Simplixi\SUPCheckout\Subscription\Cron\CycleClaim::SCHEMA_VERSION;
+        if ($name === 'upay_billing_cycle_schema_version' && $value !== $schema) {
+            // The switch brings an older billing table to the current columns and the rollback
+            // keeps them (old rows are compared below), so the version names the table as it is.
+            supcheckout_cert_assert(is_string($value) && (int) $value > 0 && (int) $value < (int) $schema, 'the billing table had an older schema version before the switch');
+            supcheckout_cert_assert($after['options'][$name] === $schema, 'the billing schema version names the updated table after the rollback');
+            supcheckout_cert_assert(is_array($after['billing_legacy']) && $after['billing_legacy'] !== array(), 'the updated legacy billing table still holds its rows');
+            foreach ($after['billing_legacy'] as $row) {
+                supcheckout_cert_assert(array_diff(\Simplixi\SUPCheckout\Subscription\Cron\CycleClaim::required_columns(), array_keys($row)) === array(), 'the legacy billing table has the current columns');
+            }
+            continue;
+        }
         supcheckout_cert_assert($after['options'][$name] === $value, 'option ' . $name . ' restored byte for byte');
     }
     $checked = 0;
