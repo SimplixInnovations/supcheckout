@@ -58,6 +58,10 @@ test.each( [ 'github-actions', 'composer', 'npm' ] )(
 	}
 );
 
+test( 'npm itself resolves only releases at least 3 days old', () => {
+	expect( read( '.npmrc' ) ).toMatch( /^min-release-age=3\r?$/m );
+} );
+
 test( '@types/node majors above the Node 24 runtime are ignored', () => {
 	const runtimeMajor = read( '.nvmrc' ).trim().split( '.' )[ 0 ];
 	expect( runtimeMajor ).toBe( '24' );
