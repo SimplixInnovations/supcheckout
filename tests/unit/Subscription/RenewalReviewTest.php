@@ -141,6 +141,21 @@ final class RenewalReviewTest extends TestCase {
         self::assertSame(array(), \supcheckout_test_status_requests());
     }
 
+    /** UPayments was not asked, so nothing may be decided from it. */
+    public function test_a_question_that_our_own_limit_refuses_decides_nothing(): void {
+        self::held();
+        \supcheckout_test_use_up_status_requests(\WC()->payment_gateways()->payment_gateways()['upayments']);
+
+        self::assertSame(RenewalReview::ASK_LATER, self::check());
+        self::assertSame(RenewalReview::ASK_LATER, self::close());
+        self::assertSame('held', \supcheckout_test_claim()['state']);
+
+        \supcheckout_test_change_claim(array('state' => 'dispatching', 'hold_reason' => null, 'dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 2 * 86400)));
+        self::assertSame(RenewalReview::ASK_LATER, self::check());
+        self::assertSame('dispatching', \supcheckout_test_claim()['state']);
+        self::assertSame(array(), \supcheckout_test_status_requests());
+    }
+
     // ---- Close without a payment ------------------------------------
 
     public function test_a_charge_without_a_result_is_closed(): void {

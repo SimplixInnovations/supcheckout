@@ -51,6 +51,8 @@ final class RenewalSettlement {
     /** What one look at a charge found; a hold reason of OpenCycles otherwise. */
     public const ENDED = 'ended';
     public const NOT_FINAL = 'not_final';
+    /** UPayments was not asked: this plugin's own limit of requests in a minute was used up. */
+    public const ASK_LATER = 'ask_later';
 
     /** @return void */
     public static function register(): void {
@@ -190,10 +192,36 @@ final class RenewalSettlement {
         self::queue($cycle_key, $delay);
 
         $found = self::look($claim);
+        if ($found === self::ASK_LATER) {
+            // Not counted, but not for ever: once all five checks should be over it is.
+            if (self::seconds_since((string) $claim['dispatched_gmt']) < self::ALL_CHECKS_SECONDS) {
+                self::postpone($claim, $number);
+                return;
+            }
+            $found = self::NOT_FINAL;
+        }
         if ($found === self::ENDED || ($number < self::LAST_CHECK && in_array($found, array(self::NOT_FINAL, OpenCycles::NOT_SAVED), true))) {
             return;
         }
         self::hold($claim, $found === self::NOT_FINAL ? OpenCycles::RESULT_UNKNOWN : $found);
+    }
+
+    /**
+     * Gives back a check that was used up although UPayments was not asked.
+     *
+     * @param array<string, mixed> $claim  Claim.
+     * @param int                  $number The check.
+     * @return void
+     */
+    private static function postpone(array $claim, int $number): void {
+        $cycle_key = (string) $claim['cycle_key'];
+        if (!CycleClaim::postpone_check($cycle_key, (string) $claim['owner_token'], $number, gmdate('Y-m-d H:i:s', time() + self::SHORT_DELAY))) {
+            return;
+        }
+        // The job for the check after this one comes too late now, and a second job each time
+        // would add up.
+        as_unschedule_action(self::JOB, self::args($cycle_key), ActionSchedulerBridge::GROUP);
+        self::queue($cycle_key, self::SHORT_DELAY);
     }
 
     /**
@@ -202,13 +230,13 @@ final class RenewalSettlement {
      * blocking a takeover.
      *
      * @param array<string, mixed> $claim A `dispatching` or `held` claim.
-     * @return string ENDED, NOT_FINAL, or why it cannot be settled.
+     * @return string ENDED, NOT_FINAL, ASK_LATER, or why it cannot be settled.
      */
     public static function check_now(array $claim): string {
         $claim['track_id'] = self::track($claim);
         $has_track = $claim['track_id'] !== '';
         $found = $has_track ? self::look($claim) : self::NOT_FINAL;
-        if ($found === self::ENDED || (string) $claim['state'] !== CycleClaim::STATE_DISPATCHING) {
+        if (in_array($found, array(self::ENDED, self::ASK_LATER), true) || (string) $claim['state'] !== CycleClaim::STATE_DISPATCHING) {
             return $found;
         }
         $is_over = self::seconds_since((string) $claim['dispatched_gmt']) > ($has_track ? self::ALL_CHECKS_SECONDS : self::ANSWER_LOST_SECONDS);
@@ -222,7 +250,7 @@ final class RenewalSettlement {
      * Asks UPayments once about a charge and records a final answer.
      *
      * @param array<string, mixed> $claim A claim with a track.
-     * @return string ENDED, NOT_FINAL, or why the cycle must be held.
+     * @return string ENDED, NOT_FINAL, ASK_LATER, or why the cycle must be held.
      */
     private static function look(array $claim): string {
         $gateway = self::gateway();
@@ -232,7 +260,7 @@ final class RenewalSettlement {
         $track_id = (string) $claim['track_id'];
         $answer = StatusVerifier::lookup($gateway, $track_id, 'reconcile');
         if (!is_array($answer['transaction'])) {
-            return self::NOT_FINAL;
+            return $answer['reason'] === 'status_rate_limited' ? self::ASK_LATER : self::NOT_FINAL;
         }
         $result = StatusVerifier::bind_charge(
             $answer['transaction'],

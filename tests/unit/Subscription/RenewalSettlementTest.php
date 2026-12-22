@@ -355,6 +355,41 @@ final class RenewalSettlementTest extends TestCase {
         self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
     }
 
+    /** Many other payments are checked in the same minute: UPayments was never asked. */
+    public function test_a_check_that_our_own_limit_refuses_is_postponed_and_not_counted(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        \supcheckout_test_change_claim(array('verify_runs' => '4', 'dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 86400)));
+        \supcheckout_test_use_up_status_requests(self::gateway());
+        $GLOBALS['supcheckout_as_calls']['scheduled'] = array();
+
+        for ($minute = 1; $minute <= 3; $minute++) {
+            \supcheckout_test_settle();
+        }
+
+        self::assertSame(array('dispatching', '4', array()), array(self::state(), \supcheckout_test_claim()['verify_runs'], \supcheckout_test_status_requests()));
+        self::assertEqualsWithDelta(array(300), \supcheckout_test_settlement_jobs(), 3, 'one job, not one more each time');
+        self::assertEqualsWithDelta(time() + 300, (int) strtotime(\supcheckout_test_claim()['next_verify_gmt'] . ' UTC'), 3);
+
+        \supcheckout_test_free_status_requests();
+        \supcheckout_test_settle();
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+    }
+
+    public function test_a_store_that_is_always_at_its_limit_still_reaches_an_end(): void {
+        self::charge();
+        \supcheckout_test_use_up_status_requests(self::gateway());
+        \supcheckout_test_change_claim(array('dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 90001)));
+
+        for ($check = 1; $check <= 5; $check++) {
+            self::assertSame('dispatching', self::state());
+            \supcheckout_test_settle();
+        }
+
+        self::assertSame(array('held', 'result_unknown'), array(self::state(), \supcheckout_test_claim()['hold_reason']));
+        self::assertSame(array(), \supcheckout_test_status_requests());
+    }
+
     /** A final answer that is neither a payment nor a decline, such as a refund, needs a person. */
     public function test_a_final_refund_is_held_at_once(): void {
         self::charge();

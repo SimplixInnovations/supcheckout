@@ -209,6 +209,8 @@ final class RenewalReviewBox {
                 return __('UPayments confirms this payment, but it could not be saved. Another plugin may have stopped it. The renewal stays on hold.', 'supcheckout');
             case RenewalReview::NO_PAYMENT_NOW:
                 return __('UPayments gives a final result that is neither a payment nor a decline, for example because the money was given back. Nothing was changed.', 'supcheckout');
+            case RenewalReview::ASK_LATER:
+                return __('SUPCheckout has already asked UPayments about many payments in this minute, so it did not ask about this one. Nothing was changed. Try again in a minute.', 'supcheckout');
             case RenewalReview::CLOSED:
                 return __('The renewal is closed without a payment.', 'supcheckout');
             case RenewalReview::PARTLY_CLOSED:

@@ -29,6 +29,8 @@ final class RenewalReview {
     public const NOT_SAVED = 'not_saved';
     /** Final, but neither paid nor declined: given back, for example. */
     public const NO_PAYMENT_NOW = 'no_payment_now';
+    /** UPayments was not asked: this plugin's own limit of requests in a minute was used up. */
+    public const ASK_LATER = 'ask_later';
     public const CLOSED = 'closed';
     /** Closed, but the reason is still saved on an order, so the next renewal is held too. */
     public const PARTLY_CLOSED = 'partly_closed';
@@ -60,7 +62,7 @@ final class RenewalReview {
         }
         // A payment the merchant overlooked is recorded, not closed.
         $found = self::ask($claim);
-        if (in_array($found, array(self::PAID, self::DECLINED, self::BUSY), true)) {
+        if (in_array($found, array(self::PAID, self::DECLINED, self::BUSY, self::ASK_LATER), true)) {
             return $found;
         }
         if ($found === self::NOT_SAVED || $claim['hold_reason'] === OpenCycles::NOT_SAVED) {
@@ -161,7 +163,7 @@ final class RenewalReview {
             ));
             return $is_paid ? self::PAID : self::DECLINED;
         }
-        $results = array(OpenCycles::OTHER_PAYMENT => self::OTHER_PAYMENT, OpenCycles::NOT_SAVED => self::NOT_SAVED, OpenCycles::RESULT_UNKNOWN => self::NO_PAYMENT_NOW);
+        $results = array(RenewalSettlement::ASK_LATER => self::ASK_LATER, OpenCycles::OTHER_PAYMENT => self::OTHER_PAYMENT, OpenCycles::NOT_SAVED => self::NOT_SAVED, OpenCycles::RESULT_UNKNOWN => self::NO_PAYMENT_NOW);
         return isset($results[$found]) ? $results[$found] : self::NOT_FINAL;
     }
 

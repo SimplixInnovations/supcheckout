@@ -82,6 +82,29 @@ function supcheckout_test_status_requests(): array {
     }));
 }
 
+/** Other re-checks used up what this plugin allows itself to ask UPayments in this minute. */
+function supcheckout_test_use_up_status_requests($gateway): void {
+    $minute = gmdate('YmdHi');
+    while (Simplixi\SUPCheckout\Payment\StatusRateGate::acquire($gateway, 'reconcile')) {
+        continue;
+    }
+    // And in the next minute, which may begin during the test.
+    foreach ($GLOBALS['supcheckout_test_options'] as $name => $value) {
+        if (strpos((string) $name, '_' . $minute . '_') !== false) {
+            $GLOBALS['supcheckout_test_options'][str_replace('_' . $minute . '_', '_' . gmdate('YmdHi', time() + 60) . '_', $name)] = $value;
+        }
+    }
+}
+
+/** That minute is over. */
+function supcheckout_test_free_status_requests(): void {
+    foreach (array_keys($GLOBALS['supcheckout_test_options']) as $name) {
+        if (strpos((string) $name, 'upay_status_v1_') !== false) {
+            unset($GLOBALS['supcheckout_test_options'][$name]);
+        }
+    }
+}
+
 /** @return list<string> The notes of an order. */
 function supcheckout_test_notes(int $order_id): array {
     return isset(WC_Order::$saved[$order_id]['notes']) ? WC_Order::$saved[$order_id]['notes'] : array();

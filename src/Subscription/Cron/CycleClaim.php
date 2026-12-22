@@ -835,7 +835,23 @@ class CycleClaim
      */
     public static function begin_check(string $cycle_key, string $owner_token, int $runs, string $next_verify_gmt): bool
     {
-        return self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($runs, $next_verify_gmt, $cycle_key, $owner_token): int {
+        return self::count_checks($cycle_key, $owner_token, $runs, $runs + 1, $next_verify_gmt);
+    }
+
+    /**
+     * Gives back a check from begin_check() for which UPayments was not asked.
+     *
+     * @param int    $runs            Checks used up, with this one.
+     * @param string $next_verify_gmt When to try it again.
+     */
+    public static function postpone_check(string $cycle_key, string $owner_token, int $runs, string $next_verify_gmt): bool
+    {
+        return self::count_checks($cycle_key, $owner_token, $runs, $runs - 1, $next_verify_gmt);
+    }
+
+    private static function count_checks(string $cycle_key, string $owner_token, int $from, int $to, string $next_verify_gmt): bool
+    {
+        return self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($from, $to, $next_verify_gmt, $cycle_key, $owner_token): int {
             global $wpdb;
             // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a compare-and-set in the plugin-owned billing-attempt journal.
             return (int) $wpdb->query($wpdb->prepare(
@@ -847,7 +863,7 @@ class CycleClaim
                       AND owner_token = %s
                       AND state = %s
                       AND verify_runs = %d",
-                $table, $runs + 1, $next_verify_gmt, current_time('mysql', true), $cycle_key, $owner_token, self::STATE_DISPATCHING, $runs
+                $table, $to, $next_verify_gmt, current_time('mysql', true), $cycle_key, $owner_token, self::STATE_DISPATCHING, $from
             ));
         });
     }
