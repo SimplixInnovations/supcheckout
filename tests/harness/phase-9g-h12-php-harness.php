@@ -2862,7 +2862,7 @@ foreach ($charge_response_shapes as $name => $shape) {
     // normalize_upayments_redirect_url) via reflection with each shape's
     // data.link, then with data.transactionData.redirect_url. The validator
     // is now the SINGLE canonical production redirect allowlist (http/https +
-    // parse_url has scheme+host + CR/LF rejected + length<=250).
+    // parse_url has scheme+host + CR/LF rejected + length<=2048).
     $link_candidate = isset($shape['shape']['data']['link']) ? $shape['shape']['data']['link'] : null;
     $tx_candidate = isset($shape['shape']['data']['transactionData']['redirect_url'])
         ? $shape['shape']['data']['transactionData']['redirect_url']
