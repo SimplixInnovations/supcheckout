@@ -270,7 +270,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          /tmp/wp-cli.phar theme install "${{ matrix.slug }}" \
+          # A brief WordPress.org error is tried again; a lasting one still fails the job.
+          retry_download() {
+            local attempt
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "Download attempt $attempt of 3 failed." >&2
+              if (( attempt < 3 )); then
+                sleep $(( attempt * 10 ))
+              fi
+            done
+            return 1
+          }
+          retry_download /tmp/wp-cli.phar theme install "${{ matrix.slug }}" \
             --version="${{ matrix.version }}" \
             --force \
             --activate \
@@ -393,7 +405,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          /tmp/wp-cli.phar plugin install "${{ matrix.slug }}" \
+          # A brief WordPress.org error is tried again; a lasting one still fails the job.
+          retry_download() {
+            local attempt
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "Download attempt $attempt of 3 failed." >&2
+              if (( attempt < 3 )); then
+                sleep $(( attempt * 10 ))
+              fi
+            done
+            return 1
+          }
+          retry_download /tmp/wp-cli.phar plugin install "${{ matrix.slug }}" \
             --version="${{ matrix.version }}" \
             --force \
             --activate \
