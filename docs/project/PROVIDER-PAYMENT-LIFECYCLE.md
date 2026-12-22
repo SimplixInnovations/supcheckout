@@ -181,7 +181,21 @@ Under the table above it stays `INDETERMINATE`:
 - **Reconciliation window.** Reconciliation retries at 60, 120, 240 and 480 seconds, about 15 minutes, which is past that window. It then flags the order for manual review.
 - **Late captures.** A later authenticated `CAPTURED` still completes the order.
 
-The order is never failed on `transaction.status` alone. That changes only if UPayments confirms that `status: "error"` (or a defined `isTerminalStatus: true`) is never followed by a capture. That question is open with the provider.
+The order is never failed on `transaction.status` alone.
+
+### Result finality (`isTerminalStatus`)
+
+UPayments' public documentation, read on 2026-12-22, now answers the question this section used to leave open: a result is final only when `isTerminalStatus` is true.
+
+| Documented fact | Source |
+|---|---|
+| A result is final only when `data.transaction.isTerminalStatus` is true. Get Payment Status sends it as a JSON boolean; the webhook sends it as `0` or `1` | [Get Payment Status](https://developers.upayments.com/reference/checkpaymentstatus), [Webhook](https://developers.upayments.com/reference/webhook.md) |
+| The flag is true for captured and refunded payments (full or partial), for `NOT CAPTURED` once the payment link has expired, and for every whitelabel KNET result | [Payment State Reference](https://developers.upayments.com/reference/payment-states.md) |
+| `FAILED`, `CANCELED`, `ERROR` and `NOT CAPTURED` without the flag can still change to `CAPTURED` until the link expires | [Payment State Reference](https://developers.upayments.com/reference/payment-states.md), [Payment Lifecycle](https://developers.upayments.com/reference/payment-lifecycle.md) |
+| A payment link expires after 30 minutes by default (SUPCheckout does not change it) and a whitelabel KNET link after 7; a KNET result can take up to about 13 minutes to settle | [Payment Lifecycle](https://developers.upayments.com/reference/payment-lifecycle.md) |
+| A webhook is never retried, can arrive twice or out of order, and never carries `PENDING`. A late non-final event must not replace a final result, and a background job must look up the orders still waiting | [Webhook](https://developers.upayments.com/reference/webhook.md), [Payment Lifecycle](https://developers.upayments.com/reference/payment-lifecycle.md) |
+
+The documentation does not say what a missing flag means, and the sandbox has been seen to omit it (above).
 
 ### Canonical WooCommerce payment completion
 

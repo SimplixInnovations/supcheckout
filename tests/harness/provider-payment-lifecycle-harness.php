@@ -2520,6 +2520,117 @@ namespace {
     \Simplixi\SUPCheckout\Payment\state()['schedule_fails'] = false;
     \Simplixi\SUPCheckout\Payment\reset_state();
 
+    // ---- NT: provider results UPayments documents as not final ----
+    // UPayments' public docs (Get Payment Status, Payment State Reference): a result is
+    // final only when data.transaction.isTerminalStatus is the JSON boolean true.
+    \Simplixi\SUPCheckout\Payment\reset_state();
+    $nt_state = function &() { return \Simplixi\SUPCheckout\Payment\state(); };
+    $nt_scheduled = function ($id) {
+        return \Simplixi\SUPCheckout\Payment\wp_next_scheduled('simplixpay_upayments_reconcile_order', array((int) $id)) !== false;
+    };
+    // $flag 'absent' leaves the field out; any other value is sent as it is.
+    $nt_tx = function (FakeOrder $order, $result, $flag = 'absent', $track = 'track-nt', $payment_id = null) {
+        $tx = transaction_for($order, $result, $track, $payment_id);
+        if ($flag !== 'absent') { $tx['isTerminalStatus'] = $flag; }
+        return $tx;
+    };
+    $nt_webhook = function ($gateway, FakeOrder $order, array $tx) {
+        set_provider_transaction($tx);
+        return PaymentLifecycle::route_callback($gateway, $order, $tx['track_id'], $order->get_meta('UPayments_order_id'), 'webhook');
+    };
+    $nt_result_meta = '_simplixpay_upayments_provider_result_v1';
+    $nt_attempt_meta = '_simplixpay_upayments_reconcile_attempt_v1';
+
+    // NT-0 (P1): every documented value on a fresh pending order. Columns: outcome state,
+    // outcome reason, Woo status, re-check scheduled, stored result, public status, number
+    // of order notes, and whether the hourly sweep re-checks the order once no check is
+    // scheduled any more.
+    $nt_matrix = array(
+        array('CAPTURED', 'captured', 'captured', 'processing', false, 'CAPTURED', 'completed', 0, false),
+        array('AUTHORIZED', 'pending', 'pending', 'pending', true, 'AUTHORIZED', '', 0, true),
+        array('APPROVED', 'pending', 'pending', 'pending', true, 'APPROVED', '', 0, true),
+        array('PENDING', 'pending', 'pending', 'pending', true, 'PENDING', '', 0, true),
+        array('AUTHENTICATION_INITIATED', 'pending', 'indeterminate', 'pending', true, 'AUTHENTICATION_INITIATED', '', 0, true),
+        array(null, 'pending', 'indeterminate', 'pending', true, 'NULL', '', 0, true),
+        array('Processing', 'pending', 'indeterminate', 'pending', true, 'Processing', '', 0, true),
+        array('NOT CAPTURED', 'failed', 'provider_failed', 'failed', false, 'NOT CAPTURED', 'failed', 1, false),
+        array('FAILED', 'failed', 'provider_failed', 'failed', false, 'FAILED', 'failed', 1, false),
+        array('ERROR', 'failed', 'provider_failed', 'failed', false, 'ERROR', 'failed', 1, false),
+        array('CANCELED', 'cancelled', 'provider_cancelled', 'cancelled', false, 'CANCELED', 'cancelled', 1, false),
+        array('VOIDED', 'pending', 'indeterminate', 'pending', true, 'VOIDED', '', 0, true),
+        array('Partially Captured', 'pending', 'indeterminate', 'pending', true, 'Partially Captured', '', 0, true),
+        array('REFUND', 'pending', 'indeterminate', 'pending', true, 'REFUND', '', 0, true),
+        array('Partially Refunded', 'pending', 'indeterminate', 'pending', true, 'Partially Refunded', '', 0, true),
+        array('REFUND CANCELLED', 'pending', 'indeterminate', 'pending', true, 'REFUND CANCELLED', '', 0, true),
+        // Not in the UPayments docs (the official plugin's spellings, and unknown values).
+        array('FAILURE', 'failed', 'provider_failed', 'failed', false, 'FAILURE', 'failed', 1, false),
+        array('CANCELLED', 'cancelled', 'provider_cancelled', 'cancelled', false, 'CANCELLED', 'cancelled', 1, false),
+        array('SUCCESS', 'pending', 'indeterminate', 'pending', true, 'SUCCESS', '', 0, true),
+        array('captured', 'pending', 'indeterminate', 'pending', true, 'captured', '', 0, true),
+    );
+    $nt_run_row = function ($id, $result, $flag) use ($nt_state, $nt_tx, $nt_webhook, $nt_scheduled, $nt_result_meta) {
+        list($gateway, $order) = reset_fixture($id);
+        $order->created = time() - 600;
+        $payment_id = in_array($result, array('CAPTURED', 'Partially Captured'), true) ? 'pay-nt' : null;
+        $out = $nt_webhook($gateway, $order, $nt_tx($order, $result, $flag, 'track-nt', $payment_id));
+        $row = array($result, $out['state'], $out['reason'], $order->get_status(), $nt_scheduled($id),
+            $order->get_meta($nt_result_meta), $order->get_meta('UPayments_WHS'), count($order->notes));
+        \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($id);
+        $calls = $nt_state()['remote_get_calls'];
+        \Simplixi\SUPCheckout\Payment\ReconciliationSweep::run();
+        $row[] = $nt_state()['remote_get_calls'] > $calls;
+        return $row;
+    };
+    $nt_id = 900;
+    foreach ($nt_matrix as $nt_expected) {
+        foreach (array('absent', false, true) as $nt_flag) {
+            same($nt_run_row(++$nt_id, $nt_expected[0], $nt_flag), $nt_expected,
+                'NT-0 ' . var_export($nt_expected[0], true) . ' with isTerminalStatus ' . var_export($nt_flag, true) . ' (the flag is ignored)');
+        }
+    }
+
+    // NT-1 (P4): a late CAPTURED webhook for the same track still pays a failed or cancelled order.
+    foreach (array('NOT CAPTURED' => 'failed', 'FAILED' => 'failed', 'ERROR' => 'failed', 'CANCELED' => 'cancelled') as $nt_result => $nt_status) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        $nt_webhook($gateway, $order, $nt_tx($order, $nt_result));
+        same($order->get_status(), $nt_status, "NT-1 {$nt_result} leaves the order {$nt_status}");
+        $out = $nt_webhook($gateway, $order, $nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late'));
+        same(array($out['state'], $order->get_status(), $order->get_transaction_id(), $order->payment_complete_calls),
+            array('captured', 'processing', 'pay-late', 1), "NT-1 a late CAPTURED webhook after {$nt_result} pays the order once");
+    }
+
+    // NT-2 (P6): a lookup that was in flight answers PENDING after FAILED was applied. The
+    // stored result is overwritten and a fresh budget of re-checks starts.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED', true));
+    same($order->get_meta($nt_attempt_meta), '', 'NT-2 FAILED clears the re-check counter');
+    set_provider_transaction($nt_tx($order, 'PENDING', false));
+    PaymentLifecycle::reconcile_order($nt_id);
+    same(array($order->get_status(), $order->get_meta($nt_result_meta), $order->get_meta($nt_attempt_meta), $nt_scheduled($nt_id)),
+        array('failed', 'PENDING', 1, true), 'NT-2 a stale PENDING overwrites the stored result and restarts the re-checks');
+
+    // NT-3 (P7): "Transaction not found" (HTTP 404) changes nothing and is re-checked.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_state()['remote_response'] = array('code' => 404, 'body' => '{"status":false,"message":"Transaction not found","data":[]}');
+    $out = PaymentLifecycle::route_callback($gateway, $order, 'track-nt', 'merchant-order-' . $nt_id, 'webhook');
+    same(array($out['state'], $out['reason'], $order->get_status(), $nt_scheduled($nt_id)),
+        array('unchanged', 'unexpected_http_404', 'pending', true), 'NT-3 an unknown transaction leaves the order pending and schedules a re-check');
+
+    // NT-4: an earlier attempt's negative result is dropped from the capture-only path at once.
+    foreach (array('NOT CAPTURED', 'FAILED', 'ERROR', 'CANCELED', 'FAILURE', 'CANCELLED') as $nt_result) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        $nt_requested = $order->get_meta('UPayments_order_id');
+        $rotate($order, $nt_requested . '-b');
+        $tx = $nt_tx($order, $nt_result, false);
+        $tx['merchant_requested_order_id'] = $nt_requested;
+        set_provider_transaction($tx);
+        $out = PaymentLifecycle::route_callback($gateway, $order, 'track-nt', $nt_requested, 'webhook');
+        same(array($out['reason'], $order->get_meta('_simplixpay_upayments_secondary_pending_v1'), $c_secondary_scheduled($nt_id)),
+            array('secondary_not_captured', '', false), "NT-4 an earlier attempt's {$nt_result} is dropped at once");
+    }
+
+    \Simplixi\SUPCheckout\Payment\reset_state();
+
     // Static architecture/safety guards.
     $root = dirname(__DIR__, 2);
     $identity_source = @file_get_contents($root . '/src/Release/Identity.php');
