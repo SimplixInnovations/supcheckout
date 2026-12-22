@@ -61,10 +61,23 @@ final class CheckoutOrchestratorGateway {
 
     /** @var string[] Customer tokens passed to the saved-card Retrieve seam. */
     public $savedCardRequests = array();
+    /** Answer of the saved-card Retrieve seam; 'throws' throws. */
+    public $savedCards = array('result' => 'failure');
 
     public function getSavedCards($customer_token) {
         $this->savedCardRequests[] = (string) $customer_token;
-        return array('result' => 'failure');
+        if ($this->savedCards === 'throws') {
+            throw new \RuntimeException('down');
+        }
+        return $this->savedCards;
+    }
+
+    /** @var int Display reads: the caller asked for the short time limit. */
+    public $displayReads = 0;
+
+    public function read_for_display(callable $read) {
+        $this->displayReads++;
+        return $read();
     }
 }
 
@@ -91,6 +104,9 @@ final class CheckoutOrchestratorTest extends TestCase {
             public function save_meta_data() { $this->saved_meta = $this->meta; }
             public function is_paid() { return $this->paid; }
             public function needs_payment() { return !$this->paid; }
+            public function get_customer_id() { return 7; }
+            /** Rows of one meta key, for the CustomerTokenIdentity double. */
+            public function meta_rows($key) { return array_key_exists($key, $this->meta) ? array($this->meta[$key]) : array(); }
         };
         $order->meta = $meta;
         $order->paid = $paid;
@@ -1329,5 +1345,142 @@ final class CheckoutOrchestratorTest extends TestCase {
             $GLOBALS['supcheckout_test_subscription_presentation']['notices'],
             'the provenance gate (not an earlier one) rejects the selected card'
         );
+    }
+
+    // --- A1-08: the cards the customer had before a new-card subscription Charge. ---
+
+    private const RENEWAL_SCOPE = '11111111111111111111111111111111';
+    private const RENEWAL_GENERATION = '22222222222222222222222222222222';
+
+    /**
+     * A new-card subscription checkout by customer 7.
+     *
+     * @param string $token_reason 'created' or 'existing' (get_or_establish_token()).
+     * @param mixed  $saved_cards  getSavedCards() answer.
+     * @param array  $meta         Order meta before checkout.
+     * @param string $plan         Selected plan; 'one_time' saves the card without a plan.
+     * @return array{0: array, 1: list<array>, 2: \WC_Order, 3: CheckoutOrchestratorGateway} Result,
+     *               the order meta saved when the Charge was sent (one per Charge), order, gateway.
+     */
+    private function new_card_checkout(string $token_reason, $saved_cards, array $meta = array(), string $plan = 'monthly'): array {
+        \supcheckout_test_reset_wp_options();
+        $GLOBALS['supcheckout_test_migration_core']['context_override'] = array(
+            'state' => 'valid',
+            'scope' => self::RENEWAL_SCOPE,
+            'generation_id' => self::RENEWAL_GENERATION,
+        );
+        $GLOBALS['supcheckout_test_token_result'] = array(
+            'success' => true,
+            'token' => '45871236',
+            'reason' => $token_reason,
+            'kind' => 'canonical',
+            'scope' => self::RENEWAL_SCOPE,
+            'secret_generation_id' => self::RENEWAL_GENERATION,
+        );
+        $_POST = array(
+            'payment_method' => 'upayments',
+            'upayment_payment_type' => 'cc',
+            'save_card' => '1',
+            'upay_subscription_plan' => $plan,
+            'upay_subscription_interval' => $plan === 'one_time' ? '' : '1',
+        );
+        $GLOBALS['supcheckout_test_status_logged_in'] = true;
+        $GLOBALS['supcheckout_test_status_user_id'] = 7;
+        $gateway = new CheckoutOrchestratorGateway();
+        $gateway->saveCardEnabled = 'yes';
+        $gateway->autoDeduction = 'yes';
+        $gateway->savedCards = $saved_cards;
+        $gateway->paymentData = array('whitelabled' => true, 'payment' => array('cc' => 'Credit Card'));
+        $order = $this->stateful_order($meta);
+        $reflection = new \ReflectionProperty(\WC_Order::class, 'items');
+        $reflection->setValue($order, array(new \WC_Order_Item_Product(new \WC_Product($plan === 'one_time' ? 'simple' : 'custom_type'))));
+        $GLOBALS['supcheckout_test_status_orders'][42] = $order;
+        $at_charge = array();
+        $orchestrator = new CheckoutOrchestrator(
+            $gateway,
+            static function () { return ''; },
+            $this->charge_success_executor(static function () use (&$at_charge, $order) { $at_charge[] = $order->saved_meta; }),
+            supcheckout_test_callback_url_resolver()
+        );
+
+        return array($orchestrator->process(42), $at_charge, $order, $gateway);
+    }
+
+    public function test_new_card_subscription_stores_digest_baseline_before_charge(): void {
+        $cards = array('result' => 'success', 'data' => array(
+            array('token' => 'card-token-one', 'number' => '411111******1111', 'brand' => 'VISA', 'scheme' => 'VISA'),
+            array('token' => 'card-token-two', 'number' => '511111******2222', 'brand' => 'MASTERCARD', 'scheme' => 'MASTERCARD'),
+        ));
+        [$result, $at_charge, $order, $gateway] = $this->new_card_checkout('existing', $cards);
+
+        self::assertSame('success', $result['result']);
+        self::assertCount(1, $at_charge);
+        self::assertSame(array('45871236'), $gateway->savedCardRequests, 'one card read');
+        self::assertSame(1, $gateway->displayReads, 'with the short time limit');
+        $baseline = $at_charge[0]['_supcheckout_card_baseline_v1'];
+        self::assertSame('known', $baseline['state']);
+        self::assertSame($order->get_meta('UPayments_order_id'), $baseline['requested'], 'bound to this Charge');
+        self::assertSame(self::RENEWAL_SCOPE, $baseline['scope']);
+        self::assertSame(self::RENEWAL_GENERATION, $baseline['generation']);
+        self::assertCount(2, $baseline['digests']);
+        foreach ($baseline['digests'] as $digest) {
+            self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/D', $digest);
+        }
+        self::assertEqualsWithDelta(\time(), (int) $at_charge[0]['_supcheckout_save_card_charge_v1'], 5);
+        $stored = json_encode($at_charge[0]) . json_encode($gateway->logs) . json_encode($order->notes);
+        foreach (array('card-token-one', 'card-token-two', '411111', '511111') as $secret) {
+            self::assertStringNotContainsString($secret, $stored);
+        }
+    }
+
+    public function test_created_token_uses_empty_baseline_without_a_call(): void {
+        [$result, $at_charge, , $gateway] = $this->new_card_checkout('created', null);
+
+        self::assertSame('success', $result['result']);
+        self::assertSame(array(), $gateway->savedCardRequests);
+        self::assertSame('known', $at_charge[0]['_supcheckout_card_baseline_v1']['state']);
+        self::assertSame(array(), $at_charge[0]['_supcheckout_card_baseline_v1']['digests']);
+    }
+
+    /** @return array<string, array{0: mixed}> */
+    public static function unusable_card_lists(): array {
+        return array(
+            'no answer' => array(null),
+            'refused' => array(array('result' => 'failure')),
+            'no list' => array(array('result' => 'success', 'data' => 'x')),
+            'a row that is not a card' => array(array('result' => 'success', 'data' => array('x'))),
+            'a card without a token' => array(array('result' => 'success', 'data' => array(array('token' => 'ok'), array('number' => '4111')))),
+            'an exception' => array('throws'),
+        );
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('unusable_card_lists')]
+    public function test_baseline_failure_does_not_block_checkout($saved_cards): void {
+        [$result, $at_charge] = $this->new_card_checkout('existing', $saved_cards);
+
+        self::assertSame('success', $result['result']);
+        self::assertCount(1, $at_charge);
+        self::assertSame('unavailable', $at_charge[0]['_supcheckout_card_baseline_v1']['state']);
+        self::assertSame(array(), $at_charge[0]['_supcheckout_card_baseline_v1']['digests']);
+    }
+
+    public function test_a_second_save_card_charge_of_the_same_order_makes_the_baseline_unavailable(): void {
+        // The earlier payment page may still add its card after this read.
+        [$result, $at_charge, , $gateway] = $this->new_card_checkout('existing', array('result' => 'success', 'data' => array()), array(
+            '_supcheckout_save_card_charge_v1' => (string) (\time() - 600),
+        ));
+
+        self::assertSame('success', $result['result']);
+        self::assertSame(array(), $gateway->savedCardRequests, 'the answer could not be used, so UPayments is not asked');
+        self::assertSame('unavailable', $at_charge[0]['_supcheckout_card_baseline_v1']['state']);
+    }
+
+    public function test_a_one_time_save_card_charge_stores_its_time_but_no_baseline(): void {
+        [$result, $at_charge, , $gateway] = $this->new_card_checkout('existing', array('result' => 'success', 'data' => array()), array(), 'one_time');
+
+        self::assertSame('success', $result['result']);
+        self::assertSame(array(), $gateway->savedCardRequests);
+        self::assertArrayNotHasKey('_supcheckout_card_baseline_v1', $at_charge[0]);
+        self::assertEqualsWithDelta(\time(), (int) $at_charge[0]['_supcheckout_save_card_charge_v1'], 5);
     }
 }

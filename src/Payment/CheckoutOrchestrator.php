@@ -6,6 +6,7 @@ use Simplixi\SUPCheckout\Admin\GatewaySettings;
 use Simplixi\SUPCheckout\Provider\MultiMerchantContract;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Subscription\Helpers\Utils;
+use Simplixi\SUPCheckout\Subscription\RenewalCardBaseline;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 use Simplixi\SUPCheckout\Token\CustomerTokenIdentity;
@@ -1437,6 +1438,11 @@ class CheckoutOrchestrator {
                 Keys::add_order_meta($order, "_upay_customer_token_kind_v1", $token_kind, true);
                 Keys::add_order_meta($order, "_upay_customer_token_scope_v1", $token_scope, true);
                 Keys::add_order_meta($order, "_upay_customer_token_generation_v1", $token_generation, true);
+            }
+            if ($isSaveCard) {
+                // The cards the customer has now, so the card this payment adds can be told
+                // apart later. One bounded read; a failed one never blocks checkout.
+                RenewalCardBaseline::stage($gateway, $order, $unique_order_id, $user_id, $token_result, $subscription_plan !== 'one_time');
             }
 
             $order->save_meta_data();
