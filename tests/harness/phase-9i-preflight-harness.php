@@ -127,27 +127,26 @@ function wc_get_order($order_id) {
     $s =& p9_state();
     return isset($s['orders'][$order_id]) ? $s['orders'][$order_id] : null;
 }
+// Filters on the legacy order storage's query (tests/support/order-meta-query.php).
+require_once __DIR__ . '/../support/order-meta-query.php';
+$GLOBALS['order_query_filters'] = array();
+function add_filter($hook, $callback, $priority = 10, $accepted_args = 1) {
+    if ($hook === 'woocommerce_order_data_store_cpt_get_orders_query') { $GLOBALS['order_query_filters'][] = $callback; }
+    return true;
+}
 function wc_get_orders($args) {
     $s =& p9_state();
     if ($s['query_exception']) throw new RuntimeException('synthetic query failure');
     if ($s['malformed_query']) return null;
 
-    if (isset($args['meta_query'])) {
-        $token = $args['meta_query'][0]['value'];
-        $ids = array();
-        foreach ($s['orders'] as $id => $order) {
-            $values = isset($order->meta['_upay_customer_unique_token']) ? $order->meta['_upay_customer_unique_token'] : array();
-            foreach ($values as $value) {
-                if (is_string($value) && $value === $token) { $ids[] = $id; break; }
-            }
-        }
-    } elseif ($s['history_ids_override'] !== null) {
+    $meta_query = supcheckout_test_effective_meta_query($args, $GLOBALS['order_query_filters']);
+    if (isset($args['customer_id']) && $s['history_ids_override'] !== null) {
         $ids = $s['history_ids_override'];
     } else {
-        $uid = isset($args['customer_id']) ? (int) $args['customer_id'] : 0;
         $ids = array();
         foreach ($s['orders'] as $id => $order) {
-            if ((int) $order->customer_id === $uid) $ids[] = $id;
+            if (isset($args['customer_id']) && (int) $order->customer_id !== (int) $args['customer_id']) { continue; }
+            if ($meta_query === array() || supcheckout_test_meta_matches($order->meta, $meta_query)) { $ids[] = $id; }
         }
     }
 
@@ -228,6 +227,7 @@ $GLOBALS['wpdb'] = new Phase9IWpdb();
 require_once $root . '/src/Takeover/TakeoverState.php';
 require_once $root . '/src/Takeover/Keys.php';
 require_once $root . '/src/Token/CustomerTokenIdentity.php';
+require_once $root . '/src/Payment/OrderMetaQuery.php';
 require_once $root . '/src/Migration/MigrationPreflight.php';
 
 use Simplixi\SUPCheckout\Migration\MigrationPreflight;
@@ -311,6 +311,12 @@ p9_run('P9I-03 cross-user order conflict', function () {
 }, MigrationPreflight::BLOCKED, 'cross_user_token_conflict');
 
 // #13 malformed secret is distinct from missing and never replaced.
+// Review finding 6: the legacy order storage ignores a meta_query argument, so this scan
+// used to see every UPayments order and refuse any store with more than one customer.
+p9_run('P9I-03b other customer, other token', function () {
+    p9_order(10, 1, '12345678'); p9_order(11, 2, '87654321');
+}, MigrationPreflight::MIGRATABLE, 'attributable_legacy_identity');
+
 p9_run('P9I-04 malformed secret', function () { p9_state()['options'][CustomerTokenIdentity::SECRET_OPTION] = array('version' => 1); }, MigrationPreflight::BLOCKED, 'malformed_secret');
 
 // Missing secret + provenance artifact blocks secret recreation.

@@ -49,6 +49,7 @@ parameters:
         - src/Payment/CheckoutOrchestrator.php
         - src/Payment/CheckoutPayload.php
         - src/Payment/OrderLock.php
+        - src/Payment/OrderMetaQuery.php
         - src/Payment/PaymentLifecycle.php
         - src/Payment/ProviderErrorSummary.php
         - src/Payment/ProviderResult.php

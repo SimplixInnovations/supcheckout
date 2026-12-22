@@ -1456,7 +1456,7 @@
         "type": "filter",
         "hook": "woocommerce_order_data_store_cpt_get_orders_query",
         "priority": 10,
-        "accepted_args": 1,
+        "accepted_args": 2,
         "contexts": "static"
     },
     {

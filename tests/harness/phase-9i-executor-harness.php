@@ -113,17 +113,20 @@ function maybe_unserialize($value) {
     $decoded = @unserialize($value); return ($decoded === false && $value !== 'b:0;') ? $value : $decoded;
 }
 function wc_get_order($id) { $s =& p9e_state(); return isset($s['orders'][$id]) ? $s['orders'][$id] : null; }
+// Filters on the legacy order storage's query (tests/support/order-meta-query.php).
+require_once __DIR__ . '/../support/order-meta-query.php';
+$GLOBALS['order_query_filters'] = array();
+function add_filter($hook, $callback, $priority = 10, $accepted_args = 1) {
+    if ($hook === 'woocommerce_order_data_store_cpt_get_orders_query') { $GLOBALS['order_query_filters'][] = $callback; }
+    return true;
+}
 function wc_get_orders($args) {
     $s =& p9e_state();
-    if (isset($args['meta_query'])) {
-        $token = $args['meta_query'][0]['value']; $ids = array();
-        foreach ($s['orders'] as $id => $order) {
-            $vals = isset($order->meta['_upay_customer_unique_token']) ? $order->meta['_upay_customer_unique_token'] : array();
-            foreach ($vals as $v) if (is_string($v) && $v === $token) { $ids[] = $id; break; }
-        }
-    } else {
-        $uid = isset($args['customer_id']) ? (int) $args['customer_id'] : 0; $ids = array();
-        foreach ($s['orders'] as $id => $order) if ((int) $order->customer_id === $uid) $ids[] = $id;
+    $meta_query = supcheckout_test_effective_meta_query($args, $GLOBALS['order_query_filters']);
+    $ids = array();
+    foreach ($s['orders'] as $id => $order) {
+        if (isset($args['customer_id']) && (int) $order->customer_id !== (int) $args['customer_id']) continue;
+        if ($meta_query === array() || supcheckout_test_meta_matches($order->meta, $meta_query)) $ids[] = $id;
     }
     rsort($ids, SORT_NUMERIC); $limit = isset($args['limit']) ? (int) $args['limit'] : 20; $page = isset($args['paged']) ? (int) $args['paged'] : 1;
     $obj = new stdClass(); $obj->total = count($ids); $obj->max_num_pages = $obj->total ? (int) ceil($obj->total / $limit) : 0;
@@ -179,6 +182,7 @@ $GLOBALS['wpdb'] = new P9EWpdb();
 require_once $root . '/src/Takeover/TakeoverState.php';
 require_once $root . '/src/Takeover/Keys.php';
 require_once $root . '/src/Token/CustomerTokenIdentity.php';
+require_once $root . '/src/Payment/OrderMetaQuery.php';
 require_once $root . '/src/Migration/MigrationPreflight.php';
 require_once $root . '/src/Migration/MigrationExecutor.php';
 use Simplixi\SUPCheckout\Token\CustomerTokenIdentity;

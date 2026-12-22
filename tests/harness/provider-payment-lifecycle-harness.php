@@ -393,6 +393,7 @@ namespace {
     require_once __DIR__ . '/../../src/Provider/SigningSecret.php';
     require_once __DIR__ . '/../../src/Provider/SigningDiagnostics.php';
     require_once __DIR__ . '/../../src/Payment/StatusVerifier.php';
+    require_once __DIR__ . '/../../src/Payment/OrderMetaQuery.php';
     require_once __DIR__ . '/../../src/Payment/PaymentLifecycle.php';
 
     use Simplixi\SUPCheckout\Payment\FakeGateway;
@@ -3107,7 +3108,7 @@ namespace {
         $nt_storage = $nt_hpos ? 'HPOS' : 'the legacy post storage';
         same($u2_sweep(), array('track-1032'), "NT-7 on {$nt_storage} parked orders are left out and do not hold the batch");
         same(isset($nt_state()['cpt_meta_query_args']) ? $nt_state()['cpt_meta_query_args'] : 0, 0, "NT-7 on {$nt_storage} no unsupported meta_query argument is sent");
-        same(count(isset($nt_state()['filters']['woocommerce_order_data_store_cpt_get_orders_query']) ? $nt_state()['filters']['woocommerce_order_data_store_cpt_get_orders_query'] : array()), 0, "NT-7 on {$nt_storage} the query filter is removed again");
+        same(\Simplixi\SUPCheckout\Payment\apply_test_filter('woocommerce_order_data_store_cpt_get_orders_query', array('meta_query' => array(array('key' => 'x'))), array('status' => 'pending')), array('meta_query' => array(array('key' => 'x'))), "NT-7 on {$nt_storage} another plugin's order query is left alone");
     }
 
     // NT-8 (C6): a final refund on an unpaid order is noted once and changes no status,
