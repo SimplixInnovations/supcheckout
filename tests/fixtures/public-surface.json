@@ -1454,6 +1454,14 @@
     {
         "kind": "hook_reference",
         "type": "filter",
+        "hook": "woocommerce_order_data_store_cpt_get_orders_query",
+        "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
         "hook": "woocommerce_payment_complete_order_status",
         "priority": "PHP_INT_MAX",
         "accepted_args": 3,
