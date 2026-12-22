@@ -161,13 +161,13 @@ Only exact provider values receive state-changing meaning:
 | `PENDING` | `PENDING` | remain unpaid; reconcile |
 | `AUTHORIZED` | `PENDING` | remain unpaid; reconcile |
 | `APPROVED` | `PENDING` | remain unpaid; reconcile |
-| `NOT CAPTURED` | `FAILED` | fail only an unverified/unpaid order |
-| `FAILED` | `FAILED` | fail only an unverified/unpaid order |
-| `ERROR` | `FAILED` | fail only an unverified/unpaid order |
-| `CANCELED` | `CANCELLED` | cancel only an unverified/unpaid order |
+| `NOT CAPTURED` / `FAILED` / `ERROR` | `FAILED` | fail only an unverified/unpaid order; keep checking until the result is final |
+| `CANCELED` | `CANCELLED` | final: cancel only an unverified/unpaid order. Not final: fail it and keep checking |
+| `FAILURE` / `CANCELLED` (undocumented; the official plugin handles them) | `FAILED` / `CANCELLED` | as the two rows above |
 | `NULL` provider result | `INDETERMINATE` | remain unpaid; reconcile |
 | `Processing` / unknown future value | `INDETERMINATE` | remain unpaid; reconcile |
-| `REFUND` / `VOIDED` for unverified initial payment | `INDETERMINATE` | never infer initial capture |
+| `REFUND` / `Partially Refunded` for unverified initial payment | `INDETERMINATE` | never infer initial capture; when final, stop checking and note it once |
+| `VOIDED` for unverified initial payment | `INDETERMINATE` | never infer initial capture |
 
 Unknown future values fail closed. Provider documentation indicating pending/processing/NULL-style outcomes are non-terminal is preserved rather than guessed into failure.
 
@@ -178,7 +178,7 @@ Unknown future values fail closed. Provider documentation indicating pending/pro
 
 Under the table above it stays `INDETERMINATE`:
 - **Provider documentation.** UPayments' "Possible Gateway Responses" reference says a NULL, Pending or Processing result must not be treated as a failure. Its CRON job can still update a KNET transaction to CAPTURED for up to about 13 minutes. The Get Payment Status reference documents only `status: "done"` and does not define `"error"`.
-- **Reconciliation window.** Reconciliation retries at 60, 120, 240 and 480 seconds, about 15 minutes, which is past that window. It then flags the order for manual review.
+- **Reconciliation window.** Reconciliation retries at 60, 120, 240 and 480 seconds, about 15 minutes, which is past that window. The hourly sweep then keeps checking the order until 48 hours after it was created.
 - **Late captures.** A later authenticated `CAPTURED` still completes the order.
 
 The order is never failed on `transaction.status` alone.
@@ -196,6 +196,19 @@ UPayments' public documentation, read on 2026-12-22, now answers the question th
 | A webhook is never retried, can arrive twice or out of order, and never carries `PENDING`. A late non-final event must not replace a final result, and a background job must look up the orders still waiting | [Webhook](https://developers.upayments.com/reference/webhook.md), [Payment Lifecycle](https://developers.upayments.com/reference/payment-lifecycle.md) |
 
 The documentation does not say what a missing flag means, and the sandbox has been seen to omit it (above).
+
+What SUPCheckout does with it:
+
+- **Source.** Only `StatusVerifier` reads the flag, from the authenticated Get Payment Status response, and only JSON `true` counts. A missing flag, `1` or `"true"` is not final. The webhook body is never read for it.
+- **A negative result that is not final** fails the order at once, and the customer sees the same page and message as before. It then stays in the bounded re-checks and the hourly sweep. A cancellation fails the WooCommerce order instead of cancelling it, so the customer can pay it again and the sweep still covers it. A later re-check never moves an order that someone has moved on since.
+- **Leaving the sweep.** The sweep parks such an order at its first answer that is still negative at least 45 minutes after the first one (the 30-minute link plus the KNET settling time, rounded up). An earlier answer does not end the checks, because the payment could still be captured.
+- **A final negative result** fails or cancels the order and ends the checks.
+- **A final result is never replaced** by a later answer that is not final, and such an answer starts no new checks.
+- **A final refund of an order that was never paid** ends the checks, leaves the order status unchanged and adds one note.
+- **`CAPTURED` needs no flag.** UPayments documents a captured payment as final. If a response ever said `CAPTURED` with the flag false, refusing it would leave real money on an unpaid order, so it is applied like any other authenticated, bound capture.
+- **An earlier attempt's track** (capture-only path) that is negative and not final is retried inside that path's existing caps. A final one is dropped. When a new attempt's callback replaces a cursor, the earlier track moves to that path unless its result was final and not a capture.
+
+Stored evidence: `_supcheckout_provider_terminal_v1` (`1` when the stored provider result is final, otherwise absent) and `_supcheckout_provider_negative_since_v1` (Unix time of the current attempt's first negative result that was not final). Both hold no personal data and are removed when a new attempt replaces the cursor.
 
 ### Canonical WooCommerce payment completion
 
@@ -231,8 +244,10 @@ For authenticated unresolved states or retryable status-query failures with a sa
 - maximum four scheduled attempts;
 - every attempt repeats authenticated status verification and full order binding;
 - no lifecycle reconciliation path creates or retries a Charge;
-- terminal capture/failure/cancellation, refund state, verified capture, binding/cursor conflict or exhaustion stops scheduling;
-- exhaustion leaves the order unpaid and creates one sanitized merchant note requiring manual review.
+- a capture, a final failure, cancellation or refund, refund state, verified capture, binding/cursor conflict or exhaustion stops scheduling;
+- exhaustion leaves the order unpaid. While the hourly sweep still covers the order, the merchant note says that checking continues until 48 hours after the order was created (a decline or an unrecorded capture already has its own note); otherwise one sanitized note asks for a manual review.
+
+The hourly sweep looks up at most 10 orders per run, pending orders before failed ones, each at most once every 6 hours, for 48 hours after the order was created. Its conditions reach the order query on both WooCommerce order storages: as the `meta_query` argument with HPOS, and through `woocommerce_order_data_store_cpt_get_orders_query` on the legacy post storage, which ignores that argument.
 
 A binding mismatch clears the unverified cursor and does not schedule blind retries.
 
