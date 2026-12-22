@@ -41,7 +41,10 @@ defined('ABSPATH') || exit;
  * makes, and no payment state is ever touched.
  *
  * Orders are written under the per-order OrderLock (the payment lifecycle holds it), each in
- * one save(): a failure persists nothing.
+ * one save(): a failure persists nothing. A PHP \Error stops the rollback before the switch
+ * back. An \Exception from another plugin's hook is caught by WooCommerce, so the save only
+ * looks successful: it does not stop the switch back, and CopyRemoval, which reads every
+ * copy again before removing it, moves the value then (is_unfilled()).
  */
 final class BackSync {
     public const SYNCED = 'synced';
@@ -61,7 +64,7 @@ final class BackSync {
      *
      * @param int  $order_id Order ID.
      * @param bool $meta     Also absent-fill legacy meta (false after the transition).
-     * @return array{status:string, divergent:list<string>}
+     * @return array{status:string, divergent:list<string>, exception?:string}
      * @throws \RuntimeException When a journal entry cannot be stored (nothing is written).
      */
     public static function order($order_id, $meta) {
@@ -80,7 +83,7 @@ final class BackSync {
                 return self::outcome(self::FAILED);
             }
             $changed = self::repoint_payment_method($order) || $sync['changed'];
-            return self::outcome(self::save($order, $changed), $sync['divergent']);
+            return self::save($order, $changed, $sync['divergent']);
         } finally {
             OrderLock::release($order_id, $token);
         }
@@ -95,7 +98,7 @@ final class BackSync {
      * @throws \RuntimeException When the journal entry cannot be stored (nothing is changed).
      */
     public static function repoint_payment_method($order) {
-        if ($order->get_payment_method() !== Keys::GATEWAY) {
+        if (!self::has_new_payment_method($order)) {
             return false;
         }
         Journal::record('order', (int) $order->get_id() . '/payment_method', Keys::GATEWAY, Keys::GATEWAY_LEGACY, self::AUDIT_PAYMENT_METHOD);
@@ -106,7 +109,7 @@ final class BackSync {
     /**
      * @param RollbackStore $store      Store.
      * @param int           $product_id Product ID.
-     * @return array{status:string, divergent:list<string>}
+     * @return array{status:string, divergent:list<string>, exception?:string}
      */
     public static function product(RollbackStore $store, $product_id) {
         $product = $store->load_product($product_id);
@@ -117,7 +120,7 @@ final class BackSync {
         if ($sync === null) {
             return self::outcome(self::FAILED);
         }
-        return self::outcome(self::save($product, $sync['changed']), $sync['divergent']);
+        return self::save($product, $sync['changed'], $sync['divergent']);
     }
 
     /**
@@ -243,13 +246,40 @@ final class BackSync {
     }
 
     /**
+     * @param object $object CRUD object.
+     * @return bool An order still carrying `supcheckout`.
+     */
+    public static function has_new_payment_method($object) {
+        return method_exists($object, 'get_payment_method') && $object->get_payment_method() === Keys::GATEWAY;
+    }
+
+    /**
+     * Whether a value exists only under its new name, so its copy must not be removed yet. A
+     * legacy value that is there is the current one, also when something wrote it later.
+     *
+     * @param object                $object CRUD object.
+     * @param array<string, string> $map    Legacy => new.
+     * @return bool
+     */
+    public static function is_unfilled($object, array $map) {
+        foreach ($map as $legacy => $new_key) {
+            if (OrderCopier::values($object, $new_key) !== array() && in_array(OrderCopier::values($object, (string) $legacy), array(null, array()), true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Absent-fill in memory, journaled; the caller saves.
+     *
      * @param object                $object CRUD object.
      * @param array<string, string> $map    Legacy => new.
      * @param string                $target Journal target.
      * @param string                $id     Object ID for the journal path.
      * @return array{changed:bool, divergent:list<string>}|null Null when a row cannot be read.
      */
-    private static function object_meta($object, array $map, $target, $id) {
+    public static function object_meta($object, array $map, $target, $id) {
         $changed = false;
         $divergent = array();
         foreach ($map as $legacy => $new_key) {
@@ -276,20 +306,23 @@ final class BackSync {
     }
 
     /**
-     * @param object $object  CRUD object.
-     * @param bool   $changed Anything to persist.
-     * @return string SYNCED or FAILED.
+     * @param object       $object    CRUD object.
+     * @param bool         $changed   Anything to persist.
+     * @param list<string> $divergent Divergent names.
+     * @return array{status:string, divergent:list<string>, exception?:string} SYNCED or FAILED.
      */
-    private static function save($object, $changed) {
+    private static function save($object, $changed, array $divergent) {
         if (!$changed) {
-            return self::SYNCED;
+            return self::outcome(self::SYNCED, $divergent);
         }
         try {
             $object->save();
         } catch (\Throwable $e) {
-            return self::FAILED;
+            return self::outcome(self::FAILED, $divergent) + array('exception' => BlockedObjects::class_of($e));
+        } finally {
+            StoredObject::forget($object);
         }
-        return self::SYNCED;
+        return self::outcome(self::SYNCED, $divergent);
     }
 
     /**

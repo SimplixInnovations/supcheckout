@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
+use Simplixi\SUPCheckout\Takeover\BlockedObjects;
 use Simplixi\SUPCheckout\Takeover\BudgetedSystem;
 use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\CopyRunner;
@@ -420,7 +421,9 @@ final class DriverStep {
         }
         if ($result->code() === Outcome::MISMATCH) {
             $data = $result->data();
-            $this->end(Operation::FAILED, 'verify_mismatch', DriverHints::MISMATCH, array('mismatches' => isset($data['mismatches']) ? $data['mismatches'] : array()));
+            $report = array('mismatches' => isset($data['mismatches']) ? $data['mismatches'] : array());
+            $report += isset($data['blocked']) ? array('blocked' => $data['blocked']) : array();
+            $this->end(Operation::FAILED, 'verify_mismatch', self::blocked_hint($report, DriverHints::MISMATCH), $report);
             return;
         }
         $this->state_changed($status);
@@ -467,7 +470,7 @@ final class DriverStep {
                 $this->state_changed($status);
             }
         } else {
-            $this->end(Operation::FAILED, $reason, $cutover->code() === Outcome::MISMATCH ? DriverHints::MISMATCH : null, $report);
+            $this->end(Operation::FAILED, $reason, self::blocked_hint($report, $cutover->code() === Outcome::MISMATCH ? DriverHints::MISMATCH : null), $report);
         }
     }
 
@@ -592,11 +595,11 @@ final class DriverStep {
             $hint = isset($engine['report']['settings_diverged']) ? DriverHints::SETTINGS_KEPT : $inactive_hint;
             $this->end(Operation::DONE, null, $hint, $report + array('warnings' => array($conflict_as)));
         } elseif ($outcome->code() === Outcome::BLOCKED) {
-            $this->end(Operation::BLOCKED, $reason, DriverHints::official((string) $this->op['kind']), $report);
+            $this->end(Operation::BLOCKED, $reason, self::switched_back_first($report, DriverHints::official((string) $this->op['kind'])), $report);
         } elseif ($reason === 'stale_claims') {
             $this->end(Operation::FAILED, 'stale_claims', DriverHints::stale_claims((string) $this->op['kind']), $report);
         } else {
-            $this->end(Operation::FAILED, $reason, null, $report);
+            $this->end(Operation::FAILED, $reason, self::blocked_hint($report, null), $report);
         }
     }
 
@@ -702,10 +705,32 @@ final class DriverStep {
                 $this->end(Operation::FAILED, 'order_locked', DriverHints::order_locked($order_id), $report);
                 return;
             }
-            $this->end(Operation::FAILED, 'busy', DriverHints::BUSY, $report);
+            $this->end(Operation::FAILED, 'busy', self::blocked_hint($report, DriverHints::BUSY), $report);
             return;
         }
         $this->next($phase, self::BUSY_RETRY_DELAY, $report);
+    }
+
+    /**
+     * @param array<string, mixed> $report  outcome_report(), or the copy's own report.
+     * @param string|null          $default Hint when no order or product stopped the step.
+     * @return string|null
+     */
+    private static function blocked_hint(array $report, $default) {
+        $hint = BlockedObjects::hint_of(isset($report['result']['report']) ? $report['result']['report'] : $report);
+        return self::switched_back_first($report, $hint === null ? $default : $hint);
+    }
+
+    /**
+     * @param array<string, mixed> $report outcome_report().
+     * @param string|null          $hint   What to do.
+     * @return string|null The hint, after the sentence that the switch back is done (Rollback's `switched_back`).
+     */
+    private static function switched_back_first(array $report, $hint) {
+        if (!isset($report['result']['report']['switched_back'])) {
+            return $hint;
+        }
+        return trim((string) $report['result']['report']['switched_back'] . ' ' . (string) $hint);
     }
 
     /**

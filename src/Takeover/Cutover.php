@@ -85,6 +85,8 @@ final class Cutover {
     private $report = array();
     /** @var list<string> Conditions an `ok` run still needs the owner to act on. */
     private $warnings = array();
+    /** @var BlockedObjects Orders and products that stopped this run. */
+    private $blocked;
 
     /**
      * @param CopyStore|null     $store  Store; WordPress when omitted.
@@ -93,6 +95,7 @@ final class Cutover {
     public function __construct($store = null, $system = null) {
         $this->store = $store instanceof CopyStore ? $store : new WordPressCopyStore();
         $this->system = $system instanceof CutoverSystem ? $system : new WordPressCutoverSystem();
+        $this->blocked = new BlockedObjects();
     }
 
     /**
@@ -345,6 +348,7 @@ final class Cutover {
         }
         $copy = OrderCopier::copy_meta($product, Keys::product_meta(), null, true);
         $verify = OrderCopier::verify_meta($this->store->load_product($product_id), Keys::product_meta());
+        OrderCopier::block($this->blocked, BlockedObjects::PRODUCTS, $product_id, $copy, $verify['ok']);
         return $copy['status'] !== OrderCopier::FAILED && $copy['mismatches'] === array() && $verify['ok'];
     }
 
@@ -370,12 +374,14 @@ final class Cutover {
         }
         if ($copy['status'] === OrderCopier::LOCKED) {
             ++$mismatches['locked'];
+            $this->blocked->add(BlockedObjects::LOCKED_ORDERS, $order_id);
             return $mismatches;
         }
         if ($copy['status'] === OrderCopier::MISSING) {
             return $mismatches;
         }
         $verify = OrderCopier::verify($this->store->load_order($order_id));
+        OrderCopier::block($this->blocked, BlockedObjects::ORDERS, $order_id, $copy, $verify['ok']);
         if ($copy['status'] === OrderCopier::FAILED || $copy['mismatches'] !== array() || !$verify['ok']) {
             ++$mismatches['orders'];
         }
@@ -518,6 +524,8 @@ final class Cutover {
      * @return array{ok:bool, steps:list<string>, error:string|null, warnings:list<string>, report:array<string, mixed>}
      */
     private function result($error) {
-        return array('ok' => $error === null, 'steps' => $this->steps, 'error' => $error, 'warnings' => $this->warnings, 'report' => $this->report);
+        $blocked = $error === null ? array() : $this->blocked->stopped('cutover', $error);
+        $report = $blocked === array() ? $this->report : $this->report + array('blocked' => $blocked);
+        return array('ok' => $error === null, 'steps' => $this->steps, 'error' => $error, 'warnings' => $this->warnings, 'report' => $report);
     }
 }

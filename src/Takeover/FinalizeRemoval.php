@@ -102,10 +102,13 @@ final class FinalizeRemoval {
      * @param CutoverSystem        $system   Cron (a RollbackSystem when $apply).
      * @param array<string, mixed> $progress {phase, cursor}.
      * @param bool                 $apply    False: count only (dry run).
+     * @param BlockedObjects|null  $blocked  Receives the orders and products that cannot be saved (they keep both names).
+     * @param bool                 $verify   See CopyRemoval::step().
      * @return array{status:string, progress:array{phase:string, cursor:int|string}, removed:array<string,int>, kept:list<array<string,mixed>>}
      * @throws \RuntimeException When an audit entry cannot be stored.
      */
-    public static function step(FinalizeStore $store, CutoverSystem $system, array $progress, $apply) {
+    public static function step(FinalizeStore $store, CutoverSystem $system, array $progress, $apply, $blocked = null, $verify = false) {
+        $blocked = $blocked instanceof BlockedObjects ? $blocked : new BlockedObjects();
         $phase = isset($progress['phase']) && in_array($progress['phase'], self::ORDER, true) ? (string) $progress['phase'] : self::PHASE_CRON;
         $cursor = isset($progress['cursor']) ? $progress['cursor'] : 0;
         $apply = (bool) $apply;
@@ -113,11 +116,11 @@ final class FinalizeRemoval {
             case self::PHASE_CRON:
                 return self::cron($system, $apply);
             case self::PHASE_ORDERS:
-                return self::flush_after_batch($store, $phase, self::orders($store, (int) $cursor, $apply));
+                return self::flush_after_batch($store, $phase, self::orders($store, (int) $cursor, $apply, $blocked, $verify));
             case self::PHASE_USERS:
                 return self::flush_after_batch($store, $phase, self::users($store, (int) $cursor, $apply));
             case self::PHASE_PRODUCTS:
-                return self::flush_after_batch($store, $phase, self::products($store, (int) $cursor, $apply));
+                return self::flush_after_batch($store, $phase, self::products($store, (int) $cursor, $apply, $blocked, $verify));
             case self::PHASE_OPTIONS:
                 return self::options($apply);
             case self::PHASE_BACKUPS:
@@ -372,16 +375,18 @@ final class FinalizeRemoval {
      * @param FinalizeStore $store  Store.
      * @param int           $cursor Last order done.
      * @param bool          $apply  Remove.
+     * @param BlockedObjects $blocked Collector.
+     * @param bool          $verify  See step().
      * @return array{status:string, progress:array{phase:string, cursor:int|string}, removed:array<string,int>, kept:list<array<string,mixed>>}
      */
-    private static function orders(FinalizeStore $store, $cursor, $apply) {
+    private static function orders(FinalizeStore $store, $cursor, $apply, BlockedObjects $blocked, $verify) {
         $ids = $store->finalize_order_ids_after($cursor, CopyRunner::ORDER_BATCH);
         if ($ids === array()) {
             return self::result(self::CONTINUE_RUN, self::PHASE_USERS, 0);
         }
         $result = self::result(self::CONTINUE_RUN, self::PHASE_ORDERS, $cursor);
         foreach ($ids as $order_id) {
-            $outcome = self::order($store, $order_id, $apply);
+            $outcome = self::order($store, $order_id, $apply, $blocked, $verify);
             if ($outcome['status'] !== self::CONTINUE_RUN) {
                 self::audit($apply, 'orders', $cursor, (int) $result['progress']['cursor']);
                 $result['status'] = $outcome['status'];
@@ -398,22 +403,23 @@ final class FinalizeRemoval {
      * @param FinalizeStore $store    Store.
      * @param int           $order_id Order ID.
      * @param bool          $apply    Remove.
+     * @param BlockedObjects $blocked Collector.
+     * @param bool          $verify   See step().
      * @return array{status:string, removed:array<string,int>, kept:list<array<string,mixed>>}
      */
-    private static function order(FinalizeStore $store, $order_id, $apply) {
+    private static function order(FinalizeStore $store, $order_id, $apply, BlockedObjects $blocked, $verify) {
         $token = null;
         if ($apply) {
             $token = OrderLock::acquire($order_id);
             if ($token === null) {
+                $blocked->add(BlockedObjects::LOCKED_ORDERS, $order_id);
                 return self::outcome(self::LOCKED);
             }
         }
         try {
-            $order = $store->load_order($order_id);
-            if (!is_object($order)) {
-                return self::outcome(self::CONTINUE_RUN);
-            }
-            return self::object_pass($order, Keys::order_meta(), 'order_meta', $order_id, $apply);
+            return self::object_pass(static function () use ($store, $order_id) {
+                return $store->load_order($order_id);
+            }, 'order_meta', $order_id, $apply, $blocked, $verify);
         } finally {
             if ($token !== null) {
                 OrderLock::release($order_id, $token);
@@ -425,25 +431,20 @@ final class FinalizeRemoval {
      * @param FinalizeStore $store  Store.
      * @param int           $cursor Last product done.
      * @param bool          $apply  Remove.
+     * @param BlockedObjects $blocked Collector.
+     * @param bool          $verify  See step().
      * @return array{status:string, progress:array{phase:string, cursor:int|string}, removed:array<string,int>, kept:list<array<string,mixed>>}
      */
-    private static function products(FinalizeStore $store, $cursor, $apply) {
+    private static function products(FinalizeStore $store, $cursor, $apply, BlockedObjects $blocked, $verify) {
         $ids = $store->finalize_product_ids_after($cursor, CopyRunner::PRODUCT_BATCH);
         if ($ids === array()) {
             return self::result(self::CONTINUE_RUN, self::PHASE_OPTIONS, '');
         }
         $result = self::result(self::CONTINUE_RUN, self::PHASE_PRODUCTS, $cursor);
         foreach ($ids as $product_id) {
-            $product = $store->load_product($product_id);
-            if (is_object($product)) {
-                $outcome = self::object_pass($product, Keys::product_meta(), 'product_meta', $product_id, $apply);
-                if ($outcome['status'] !== self::CONTINUE_RUN) {
-                    self::audit($apply, 'products', $cursor, (int) $result['progress']['cursor']);
-                    $result['status'] = $outcome['status'];
-                    return $result;
-                }
-                $result = self::absorb($result, $outcome);
-            }
+            $result = self::absorb($result, self::object_pass(static function () use ($store, $product_id) {
+                return $store->load_product($product_id);
+            }, 'product_meta', $product_id, $apply, $blocked, $verify));
             $result['progress']['cursor'] = $product_id;
         }
         self::audit($apply, 'products', $cursor, (int) $result['progress']['cursor']);
@@ -451,18 +452,46 @@ final class FinalizeRemoval {
     }
 
     /**
-     * Verified-equal legacy keys and every takeover marker of one CRUD object, in one save().
+     * Verified-equal legacy keys and every marker of one object, in one save(); a failed one is reported.
      *
-     * @param object               $object CRUD object.
-     * @param array<string,string> $map    Legacy => new.
-     * @param string               $kind   order_meta or product_meta.
-     * @param int                  $id     Object ID.
-     * @param bool                 $apply  Remove.
+     * @param callable       $load    function (): object|null, the stored object, read again on every call.
+     * @param string         $kind    order_meta or product_meta.
+     * @param int            $id      Object ID.
+     * @param bool           $apply   Remove.
+     * @param BlockedObjects $blocked Collector.
+     * @param bool           $verify  See step().
      * @return array{status:string, removed:array<string,int>, kept:list<array<string,mixed>>}
      */
-    private static function object_pass($object, array $map, $kind, $id, $apply) {
+    private static function object_pass($load, $kind, $id, $apply, BlockedObjects $blocked, $verify) {
+        for ($attempt = 1, $exception = null; $attempt <= CopyRemoval::ATTEMPTS && $exception === null; $attempt++) {
+            $object = $load();
+            if (!is_object($object)) {
+                return self::outcome(self::CONTINUE_RUN);
+            }
+            list($outcome, $deleted) = self::delete_equal($object, $kind, $id, $apply);
+            if ($deleted === array()) {
+                return $outcome;
+            }
+            $exception = CopyRemoval::save($object);
+            if ($exception === null && (!$verify || !OrderCopier::holds_any($load(), $deleted))) {
+                return $outcome;
+            }
+        }
+        $blocked->add($kind === 'order_meta' ? BlockedObjects::ORDERS : BlockedObjects::PRODUCTS, $id, $exception);
+        return self::outcome(self::CONTINUE_RUN);
+    }
+
+    /**
+     * @param object $object CRUD object (changed in memory; the caller saves).
+     * @param string $kind   order_meta or product_meta.
+     * @param int    $id     Object ID.
+     * @param bool   $apply  Remove.
+     * @return array{0:array{status:string, removed:array<string,int>, kept:list<array<string,mixed>>}, 1:list<string>} Outcome, removed names.
+     */
+    private static function delete_equal($object, $kind, $id, $apply) {
+        $map = $kind === 'order_meta' ? Keys::order_meta() : Keys::product_meta();
         $outcome = self::outcome(self::CONTINUE_RUN);
-        $changed = false;
+        $deleted = array();
         foreach ($map as $legacy => $new_key) {
             $legacy_values = OrderCopier::values($object, $legacy);
             if ($legacy_values === array()) {
@@ -475,7 +504,7 @@ final class FinalizeRemoval {
             }
             if ($apply) {
                 $object->delete_meta_data($legacy);
-                $changed = true;
+                $deleted[] = $legacy;
             }
             ++$outcome['removed'][$kind];
         }
@@ -485,18 +514,11 @@ final class FinalizeRemoval {
             }
             if ($apply) {
                 $object->delete_meta_data($marker);
-                $changed = true;
+                $deleted[] = $marker;
             }
             ++$outcome['removed']['markers'];
         }
-        if ($changed) {
-            try {
-                $object->save();
-            } catch (\Throwable $e) {
-                return self::outcome(self::FAILED);
-            }
-        }
-        return $outcome;
+        return array($outcome, $deleted);
     }
 
     /**

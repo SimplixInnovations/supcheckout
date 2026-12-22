@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
+use Simplixi\SUPCheckout\Takeover\BlockedObjects;
 use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\CopyRunner;
 use Simplixi\SUPCheckout\Takeover\CopyStore;
@@ -302,7 +303,15 @@ final class Onboarding {
         }
         if ($state['status'] === TakeoverState::PREFLIGHT_OK && self::mismatch_count($state) > 0) {
             $mismatches = self::field($state, 'mismatches', array());
-            return Outcome::fail(Outcome::MISMATCH, 'copy_mismatch', 'copy verification found mismatches; the store was not switched', array('mismatches' => $mismatches), array('mismatches: ' . (string) wp_json_encode($mismatches)));
+            $data = array('mismatches' => $mismatches);
+            $lines = array('mismatches: ' . (string) wp_json_encode($mismatches));
+            $groups = self::field($state, 'blocked', null);
+            $blocked = is_array($groups) ? (new BlockedObjects($groups))->report() : array();
+            if ($blocked !== array()) {
+                $data['blocked'] = $blocked;
+                $lines[] = 'next: ' . $blocked['hint'];
+            }
+            return Outcome::fail(Outcome::MISMATCH, 'copy_mismatch', 'copy verification found mismatches; the store was not switched', $data, $lines);
         }
         return Outcome::fail(Outcome::STATE, 'state_changed', 'the takeover state changed to "' . (string) $state['status'] . '" meanwhile', array('status' => $state['status']));
     }
@@ -378,7 +387,7 @@ final class Onboarding {
         $data = array('result' => $result);
         if (!$result['ok']) {
             $error = (string) $result['error'];
-            $lines = array('cutover report: ' . (string) wp_json_encode($result['report']));
+            $lines = array_merge(array('cutover report: ' . (string) wp_json_encode($result['report'])), self::blocked_lines($result));
             if ($error === 'stale_claims') {
                 $lines[] = 'run `wp supcheckout takeover release-stale-claims`, then rerun';
             }
@@ -447,6 +456,8 @@ final class Onboarding {
      * `lines()`. A budgeted run that yielded is BUSY (`yielded`) with `data['resume_at']`.
      * An installed official plugin left inactive (`official_inactive`, never activated by
      * SUPCheckout) adds a `next:` line and `data{official_inactive, plugins_url, hint}`.
+     * When the switch back is done and only the clean-up is open (`switched_back`), the first
+     * line says so.
      *
      * @param string               $mode   Mode.
      * @param array<string, mixed> $result Rollback::run() / abort().
@@ -454,7 +465,8 @@ final class Onboarding {
      */
     public static function rewind_outcome($mode, array $result) {
         $data = self::engine_data($result);
-        $lines = array_merge(array('takeover ' . $mode . ' steps: ' . implode(', ', $result['steps'])), Lines::cache_purge_lines($result));
+        $switched_back = isset($result['report']['switched_back']) ? (string) $result['report']['switched_back'] : null;
+        $lines = array_merge($switched_back === null ? array() : array($switched_back), array('takeover ' . $mode . ' steps: ' . implode(', ', $result['steps'])), Lines::cache_purge_lines($result));
         foreach ($result['conflicts'] as $conflict) {
             $lines[] = 'conflict: seq ' . $conflict['seq'] . ' ' . $conflict['target'] . ' ' . $conflict['path'] . ' (kept; the owner decides)';
         }
@@ -471,6 +483,7 @@ final class Onboarding {
         if ($result['error'] !== null) {
             $error = (string) $result['error'];
             $lines[] = $mode . ' report: ' . (string) wp_json_encode($result['report']);
+            $lines = array_merge($lines, self::blocked_lines($result));
             if ($error === 'stale_claims') {
                 $lines[] = 'run `wp supcheckout takeover release-stale-claims`, then rerun';
             }
@@ -480,13 +493,22 @@ final class Onboarding {
                 $data = self::official_data($official, $data, $mode);
             }
             $code = isset(self::ROLLBACK_EXIT[$error]) ? self::ROLLBACK_EXIT[$error] : Outcome::ERROR;
-            return Outcome::fail($code, $error, $mode . ' stopped: ' . $error . '; rerun to resume', $data, $lines);
+            return Outcome::fail($code, $error, ($switched_back === null ? $mode . ' stopped: ' : 'switched back, clean-up not finished: ') . $error . '; rerun to resume', $data, $lines);
         }
         $done = $mode === Rollback::MODE_ROLLBACK ? 'rolled back' : 'aborted';
         if ($result['conflicts'] !== array()) {
             return Outcome::fail(Outcome::CONFLICTS, 'conflicts', $done . ', but ' . count($result['conflicts']) . ' conflict(s) were kept; review them', $data, $lines);
         }
         return Outcome::ok($done . ' (restored ' . $result['restored'] . ')', $data, $lines);
+    }
+
+    /**
+     * @param array<string, mixed> $result Engine result.
+     * @return list<string> What to do about the orders or products that stopped it, if any did.
+     */
+    private static function blocked_lines(array $result) {
+        $hint = BlockedObjects::hint_of($result['report']);
+        return $hint === null ? array() : array('next: ' . $hint);
     }
 
     /**
@@ -577,6 +599,7 @@ final class Onboarding {
         if ($result['error'] !== null) {
             $error = (string) $result['error'];
             $lines[] = 'finalize report: ' . (string) wp_json_encode($result['report']);
+            $lines = array_merge($lines, self::blocked_lines($result));
             if ($error === 'official_active') {
                 $official = isset($result['report']['official']) && is_string($result['report']['official']) ? $result['report']['official'] : 'UPayments';
                 $lines[] = self::deactivate_instruction($official);

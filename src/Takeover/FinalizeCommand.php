@@ -25,7 +25,8 @@ defined('ABSPATH') || exit;
  *               cut_over_at (which --force-after-review never overrides); nothing changed;
  *  4 BUSY       the takeover lease is held or was lost, the state changed meanwhile, an
  *               order stayed locked by a payment request, or late writers still recreated
- *               legacy names after the settle time (`removal_unsettled`); rerun later (it
+ *               legacy names after the settle time, or orders whose save WooCommerce reports
+ *               as done without saving (`removal_unsettled`); rerun later (it
  *               resumes). After the transition the run waits in-process for
  *               CopyRemoval::SETTLE_SECONDS (a `settling` line every 10 s) before its final
  *               rescans, like a rollback;

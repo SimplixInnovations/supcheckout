@@ -6,6 +6,15 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### A rollback that meets an order it cannot save
+
+- **The rollback names the orders.** When another plugin's code keeps an order from being saved, the result now says which orders (the first 10 IDs and the total), the error type when it is known, and the next step: in WP-CLI, the REST answer, the switch operation in the admin and the WooCommerce log. The error's own message is not shown, because it can hold personal data. The switch, the copy before it and Finalize say the same. The rollback itself gets exactly as far as before, the store keeps working, and a second run completes once the cause is gone.
+- **One order no longer holds up the others.** The clean-up after the switch back, and Finalize, go on past an order they cannot save, keep that order's copies and name all such orders together at the end.
+- **No value is lost with an error that WooCommerce hides.** WooCommerce catches some errors while saving an order and carries on, so the save only looks successful. The clean-up now removes the copy of a value only after it has read the value back under its old name, and moves it first when it is not there. Before, such a value could be lost while the rollback reported success.
+- **The result says first that the store is switched back.** When the switch back is done and only the clean-up is open, WP-CLI, the REST answer and the admin start with "The store is back on the UPayments gateway settings" and the number of orders that still need cleaning up. Status and error codes are unchanged.
+- **The check reads the database.** With High-Performance Order Storage, WooCommerce can answer from the copy of an order it keeps for the running request. After each save the takeover now drops that copy, also from a persistent object cache, so an order whose save was lost is named on both order storages.
+- **Payments keep arriving while a rollback is unfinished.** An order that still carries SUPCheckout's gateway name after the switch back counts as this gateway's order until the clean-up ends. Its captured payment is recorded at once by the UPayments notification, the hourly re-check and the lost-notification lookup.
+
 ### The renewal card of a subscription bought with a new card (A1-08)
 
 - **The card is stored only when it is certain.** UPayments saves a new card but does not say which one it was. SUPCheckout now notes which cards the customer has before the payment request, and looks again about 2 minutes, 30 minutes and 6 hours after the verified capture. Exactly one new card, with every check passed, becomes the renewal card (the UPayments card token, never a card number). A look that gets no usable answer is tried again after five minutes, up to six times, before it counts. A subscription the customer paused meanwhile gets its card too and stays paused.

@@ -67,7 +67,7 @@ final class OrderCopier {
      *                                      disagreement check. Null: automatic (only when
      *                                      HPOS is authoritative). False: no check.
      * @param bool|null          $legacy_authoritative See copy_meta().
-     * @return array{status:string, copied:int, skipped:int, mismatches:list<string>, disagreements:list<string>}
+     * @return array{status:string, copied:int, skipped:int, mismatches:list<string>, disagreements:list<string>, exception?:string}
      */
     public static function copy($order, $post_meta = null, $legacy_authoritative = null) {
         $order_id = self::id_of($order);
@@ -111,7 +111,7 @@ final class OrderCopier {
      * @param bool|null             $legacy_authoritative Null: only while `copying`. True: the
      *                                                    caller proves reads are still legacy-only
      *                                                    (Cutover's quiesced final pass in `verified`).
-     * @return array{status:string, copied:int, skipped:int, mismatches:list<string>, disagreements:list<string>}
+     * @return array{status:string, copied:int, skipped:int, mismatches:list<string>, disagreements:list<string>, exception?:string}
      */
     public static function copy_meta($object, array $map, $post_meta = null, $legacy_authoritative = null) {
         if (!self::is_crud($object)) {
@@ -180,7 +180,9 @@ final class OrderCopier {
             $failed = self::result(self::FAILED);
             $failed['mismatches'] = $result['mismatches'];
             $failed['disagreements'] = $result['disagreements'];
-            return $failed;
+            return $failed + array('exception' => BlockedObjects::class_of($e));
+        } finally {
+            StoredObject::forget($object);
         }
         return $result;
     }
@@ -207,6 +209,37 @@ final class OrderCopier {
             }
         }
         return array('ok' => $mismatches === array(), 'mismatches' => $mismatches);
+    }
+
+    /**
+     * Name an object whose copy did not arrive: its save threw, or WooCommerce caught the
+     * exception and the values read back are not there.
+     *
+     * @param BlockedObjects                                    $blocked   Collector.
+     * @param string                                            $group     BlockedObjects group.
+     * @param int                                               $id        Object ID.
+     * @param array{status:string, copied:int, exception?:string} $copy      copy() or copy_meta().
+     * @param bool                                              $verify_ok verify() of the stored object.
+     * @return void
+     */
+    public static function block(BlockedObjects $blocked, $group, $id, array $copy, $verify_ok) {
+        if ($copy['status'] === self::FAILED || ($copy['status'] === self::COPIED && $copy['copied'] > 0 && !$verify_ok)) {
+            $blocked->add($group, $id, isset($copy['exception']) ? $copy['exception'] : null);
+        }
+    }
+
+    /**
+     * @param mixed        $object CRUD object.
+     * @param list<string> $keys   Meta keys.
+     * @return bool Whether any of them has a row on it.
+     */
+    public static function holds_any($object, array $keys) {
+        foreach (is_object($object) ? $keys : array() as $key) {
+            if (self::values($object, $key) !== array()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
