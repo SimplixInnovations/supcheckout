@@ -19,6 +19,7 @@ require_once dirname(__DIR__) . '/Provider/WebhookDiagnostics.php';
 require_once dirname(__DIR__) . '/Takeover/LegacyCallbackListener.php';
 require_once dirname(__DIR__) . '/Subscription/RenewalCardBaseline.php';
 require_once dirname(__DIR__) . '/Subscription/RenewalCardCapture.php';
+require_once dirname(__DIR__) . '/Subscription/RenewalOrder.php';
 require_once __DIR__ . '/ProviderResult.php';
 require_once __DIR__ . '/StatusRateGate.php';
 require_once __DIR__ . '/OrderLock.php';
