@@ -101,7 +101,9 @@ final class PersonalDataTest extends TestCase {
             '_supcheckout_attempt_plans_v1' => array('a' => array('plan' => 'monthly', 'interval' => '1', 'card' => str_repeat('e', 64))),
         );
         $plan = array('_upay_subscription_plan' => 'monthly', '_upay_customer_unique_token' => self::CUSTOMER);
-        $store->orders[101] = new FakeOrder(101, $digests + $plan + array('_upay_subscription_status' => 'active', '_supcheckout_save_card_charge_v1' => '1700000000'));
+        $recent = (time() - 6 * 86400) . '.000001';
+        $charges = array('_supcheckout_token_charge_v1_7' => array('1700000000.000001', $recent), '_supcheckout_token_charge_v1_8' => array('1700000000.000001'));
+        $store->orders[101] = new FakeOrder(101, $digests + $plan + $charges + array('_upay_subscription_status' => 'active'));
         $store->orders[102] = new FakeOrder(102, $plan + array('_upay_subscription_status' => 'paused', '_supcheckout_renewal_card_state_v1' => 'needs_reauth'));
 
         $export = json_encode(PersonalData::export_with($store, self::EMAIL, 1));
@@ -113,7 +115,8 @@ final class PersonalDataTest extends TestCase {
         foreach (array_keys($digests) as $key) {
             self::assertArrayNotHasKey($key, $store->orders[101]->meta);
         }
-        self::assertArrayHasKey('_supcheckout_save_card_charge_v1', $store->orders[101]->meta, 'the time keeps an open card check safe');
+        self::assertSame(array($recent), $store->orders[101]->meta['_supcheckout_token_charge_v1_7'], 'a recent time keeps an open card check safe');
+        self::assertSame($charges['_supcheckout_token_charge_v1_8'], $store->orders[101]->meta['_supcheckout_token_charge_v1_8'], 'the time of another person');
         self::assertArrayHasKey('_upay_customer_unique_token', $store->orders[101]->meta, 'an active subscription keeps its tokens');
         self::assertArrayNotHasKey('_upay_customer_unique_token', $store->orders[102]->meta, 'without a card this subscription cannot renew');
     }
@@ -441,11 +444,18 @@ final class FakeOrder {
     }
 
     public function get_meta($key, $single = true) {
+        if (!$single) {
+            return array_map(static function ($value) { return (object) array('value' => $value); }, $this->meta[$key] ?? array());
+        }
         return array_key_exists($key, $this->meta) ? $this->meta[$key] : '';
     }
 
     public function delete_meta_data($key) {
         unset($this->meta[$key]);
+    }
+
+    public function delete_meta_data_value($key, $value) {
+        $this->meta[$key] = array_values(array_diff($this->meta[$key], array($value)));
     }
 
     public function save() {

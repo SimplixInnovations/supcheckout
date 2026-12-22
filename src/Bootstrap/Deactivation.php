@@ -33,7 +33,10 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * - the protected upay_process_subscriptions tick, which the official plugin also uses;
  * - per-order reconcile checks under either name: each is a single event that drains once,
  *   a quick reactivation still runs it, and a removed secondary check is never re-armed
- *   (its track stays queued with nothing to run it).
+ *   (its track stays queued with nothing to run it);
+ * - per-order renewal-card checks (Subscription\RenewalCardCapture::JOB): a quick reactivation
+ *   still runs them. Action Scheduler drops one that comes due while SUPCheckout is off; the
+ *   hourly enrollment later settles that subscription as "Card needed", never with a card.
  *
  * Every step is isolated: a failure never stops the others and never blocks the deactivation.
  */

@@ -19,7 +19,8 @@ defined('ABSPATH') || exit;
  * - the UPayments card token and customer token kept on each order;
  * - erased only: the payment-session identifiers an order keeps for up to 48 hours to find
  *   a payment whose callback was lost (Payment\ChargeLookup), and the keyed card digests of
- *   an unfinished payment (Subscription\RenewalCardBaseline, Payment\AttemptPlan);
+ *   an unfinished payment (Subscription\RenewalCardBaseline, Payment\AttemptPlan), and the
+ *   times of the shopper's payments with a customer token that are older than a week;
  * - read-only: the customer token another plugin saved in the user profile
  *   (Keys::official_only()['user_meta']; the UPayments plugin writes it). The key is not
  *   namespaced, so the token is labelled as the UPayments plugin's data only when the store
@@ -195,7 +196,7 @@ final class PersonalData {
         foreach ($ids as $order_id) {
             $order = $store->order($order_id);
             if ($order !== null) {
-                $result = self::erase_order($order, $result);
+                $result = self::erase_order($order, $user_id, $result);
             }
         }
         $result['done'] = count($ids) < self::PAGE_SIZE;
@@ -251,11 +252,12 @@ final class PersonalData {
     }
 
     /**
-     * @param object               $order  Order.
-     * @param array<string, mixed> $result Result so far.
+     * @param object               $order   Order.
+     * @param int|null             $user_id The shopper's account, if any.
+     * @param array<string, mixed> $result  Result so far.
      * @return array{items_removed: bool, items_retained: bool, messages: list<string>, done: bool}
      */
-    private static function erase_order($order, array $result) {
+    private static function erase_order($order, $user_id, array $result) {
         $number = (string) $order->get_order_number();
         // Payment-session identifiers kept for up to 48 hours to find a lost callback.
         if (ChargeLookup::forget($order)) {
@@ -269,6 +271,11 @@ final class PersonalData {
                 $order->save();
                 $result['items_removed'] = true;
             }
+        }
+        // When this person paid with the customer token; recent times stay for open card checks.
+        if ($user_id !== null && RenewalCardBaseline::forget_old_charges($order, $user_id)) {
+            $order->save();
+            $result['items_removed'] = true;
         }
         $has_tokens = self::order_value($order, '_upay_credit_card_token') !== '' || self::order_value($order, '_upay_customer_unique_token') !== '';
         if ($has_tokens && self::is_active_subscription($order)) {
