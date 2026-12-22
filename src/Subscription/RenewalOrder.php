@@ -83,14 +83,15 @@ final class RenewalOrder {
 
     /**
      * Keeps a renewal order out of the WooCommerce Analytics figures until it is paid:
-     * on-hold counts as a sale there. WooCommerce asks again when the order is paid.
+     * on-hold counts as a sale there. WooCommerce asks again when the order is paid. From
+     * then on WooCommerce decides, also when the order is refunded or cancelled later.
      *
      * @param mixed $is_test_order WooCommerce's answer.
      * @param mixed $order         Order.
      * @return mixed
      */
     public static function is_no_sale($is_test_order, $order = null) {
-        return self::is_renewal($order) && !$order->is_paid() ? true : $is_test_order;
+        return self::is_renewal($order) && $order->get_date_paid() === null ? true : $is_test_order;
     }
 
     /**

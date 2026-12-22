@@ -267,7 +267,41 @@ supcheckout_cert_assert(in_array('customer_processing_order', $seen['emails'], t
 supcheckout_cert_assert(!in_array('new_order', $seen['emails'], true), "WooCommerce's New order email to the store is not sent for on-hold to processing");
 supcheckout_cert_assert(!RenewalOrder::discard_unsent($parent->get_id(), $provider_order_id, $renewal_id), 'a paid renewal order is never removed');
 
+// --- A refunded renewal is reported as WooCommerce reports any refunded order ---
+// The same order as a customer would have placed it.
+$twin_id = RenewalOrder::create($parent, RenewalOrder::new_provider_order_id(), $total, 'KWD');
+$twin = wc_get_order($twin_id);
+$twin->set_created_via('checkout');
+$twin->save();
+wc_get_order($twin_id)->payment_complete('ordinary-payment-1');
+$report = static function ($id) use ($sales) {
+    global $wpdb;
+    $sales($id);
+    foreach (wc_get_order($id)->get_refunds() as $refund) {
+        $sales($refund->get_id());
+    }
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- disposable certification database only
+    return $wpdb->get_results($wpdb->prepare(
+        'SELECT status, total_sales, net_total, num_items_sold FROM %i WHERE order_id = %d OR parent_id = %d ORDER BY order_id',
+        $wpdb->prefix . 'wc_order_stats',
+        $id,
+        $id
+    ), ARRAY_A);
+};
+foreach (array('partly' => '1', 'fully' => '') as $how => $amount) {
+    foreach (array($renewal_id, $twin_id) as $id) {
+        $refund = wc_create_refund(array('order_id' => $id, 'amount' => $amount === '' ? wc_get_order($id)->get_remaining_refund_amount() : $amount));
+        supcheckout_cert_assert(!is_wp_error($refund), 'refunded: ' . (is_wp_error($refund) ? $refund->get_error_message() : $how));
+    }
+    $expected = $report($twin_id);
+    supcheckout_cert_note($how . ' refunded, in the figures: ' . wp_json_encode($expected));
+    supcheckout_cert_assert(count($expected) === ($how === 'partly' ? 2 : 3) && (float) $expected[1]['total_sales'] < 0, 'an ordinary refund is in the figures: ' . $how);
+    supcheckout_cert_assert($report($renewal_id) === $expected, 'a renewal order that is ' . $how . ' refunded has the same figures: ' . wp_json_encode($report($renewal_id)));
+}
+supcheckout_cert_assert(wc_get_order($renewal_id)->get_status() === 'refunded', 'the renewal order is refunded');
+
 wc_get_order($renewal_id)->delete(true);
+wc_get_order($twin_id)->delete(true);
 $ordinary->delete(true);
 $parent->delete(true);
 $coupon->delete(true);

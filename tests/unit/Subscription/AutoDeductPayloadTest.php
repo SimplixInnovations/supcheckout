@@ -408,8 +408,12 @@ final class AutoDeductPayloadTest extends TestCase {
         self::assertSame($caps, RenewalOrder::customer_capabilities($caps, array('read'), array('read', 7)));
         self::assertFalse(RenewalOrder::is_no_sale(false, wc_get_order(self::PARENT)));
 
-        \WC_Order::$saved[501]['status'] = 'processing';
-        self::assertFalse(RenewalOrder::is_no_sale(false, wc_get_order(501)), 'paid: a sale');
+        \WC_Order::$saved[501]['paid'] = new \DateTime('2026-02-10 00:00:00');
+        foreach (array('refunded', 'cancelled', 'processing') as $status) {
+            \WC_Order::$saved[501]['status'] = $status;
+            self::assertFalse(RenewalOrder::is_no_sale(false, wc_get_order(501)), 'paid once: WooCommerce decides, ' . $status);
+            self::assertTrue(RenewalOrder::is_no_sale(true, wc_get_order(501)));
+        }
         self::assertSame($caps, RenewalOrder::customer_capabilities($caps, array('order_again'), array('order_again', 7, 501)));
         self::assertArrayNotHasKey('cancel_order', RenewalOrder::customer_capabilities($caps, array('cancel_order'), array('cancel_order', 7, 501)));
     }
