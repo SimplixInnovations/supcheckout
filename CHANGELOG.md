@@ -6,6 +6,16 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### The renewal card of a subscription bought with a new card (A1-08)
+
+- **The card is stored only when it is certain.** UPayments saves a new card but does not say which one it was. SUPCheckout now notes which cards the customer has before the payment request, and looks again about 2 minutes, 30 minutes and 6 hours after the verified capture. Exactly one new card, with every check passed, becomes the renewal card (the UPayments card token, never a card number).
+- **Otherwise the subscription is paused and shown as "Card needed".** That covers no new card, several new cards, a failed read before the payment, another save-card payment of the same customer in the 24 hours before the payment or since, a card UPayments says it did not save, and a changed API key or customer token. The order gets one private note, the merchant and the customer see "Card needed" with what to do, no next billing date is shown, and Resume is refused. The customer can still cancel, or buy the subscription again.
+- **Automatic renewal charges stay blocked.** Nothing here charges a customer.
+- **Checkout makes at most one extra read,** only for a subscription bought with a new card by a customer UPayments already knows, with the short time limit of the saved-card list. A failed read never stops the checkout.
+- **Subscriptions captured before this version stay as they are.** No card is ever inferred for them.
+- **A one-time retry no longer leaves the plan of an earlier attempt on the paid order (L4).** Every payment attempt keeps its own plan until one is captured, and the captured attempt decides. An earlier subscription attempt that is paid late still gets its plan. A saved card chosen for a different attempt never becomes the renewal card.
+- **What is stored.** Until the question is settled, the order keeps keyed digests of the customer's cards and of each attempt's plan and chosen card (`_supcheckout_card_baseline_v1`, `_supcheckout_attempt_plans_v1`). It keeps the time of the last save-card request, the captured attempt and the result (`_supcheckout_save_card_charge_v1`, `_supcheckout_captured_attempt_v1`, `_supcheckout_renewal_card_state_v1`). No card token or card number is in any of them or in the logs, and the Erase Personal Data tool removes the digests.
+
 ### Payments whose notification and return never arrived
 
 - **SUPCheckout looks for the payment itself.** If neither the UPayments notification nor the customer's return reaches the store, the hourly sweep asks UPayments which track the payment session of the accepted Charge has, from 45 minutes after the Charge. That track then goes through the same authenticated status check as every callback. The lookup answer itself never marks an order paid or failed. A verified capture can complete an order that WooCommerce cancelled in the meantime, as a late UPayments notification already does.
