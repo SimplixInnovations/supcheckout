@@ -11,6 +11,7 @@
     <file>src/Payment/ProviderResult.php</file>
     <file>src/Payment/StatusRateGate.php</file>
     <file>src/Payment/StatusVerifier.php</file>
+    <file>src/Payment/ChargeLookup.php</file>
     <file>src/Payment/CheckoutOrchestrator.php</file>
     <file>src/Payment/ProviderErrorSummary.php</file>
     <file>src/Payment/PaymentLifecycle.php</file>
