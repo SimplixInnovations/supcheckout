@@ -60,6 +60,9 @@ final class RenewalCardBaseline
                 'user'       => $user_id,
                 'check'      => self::check($gateway, $user_id, $requested),
             ));
+        } else {
+            // This Charge can add a card too, so an earlier attempt's comparison no longer counts.
+            $order->delete_meta_data(self::META);
         }
         $order->update_meta_data(self::CHARGE_META, (string) $now);
     }

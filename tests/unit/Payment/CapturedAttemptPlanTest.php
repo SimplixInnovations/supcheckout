@@ -88,6 +88,15 @@ final class CapturedAttemptPlanTest extends TestCase {
         self::assertArrayNotHasKey(RenewalCardCapture::CAPTURED_META, $this->meta());
     }
 
+    public function test_a_capture_that_needs_no_renewal_card_removes_the_card_digests(): void {
+        $baseline = array('_supcheckout_card_baseline_v1' => array('requested' => 'attempt-1', 'digests' => array(str_repeat('d', 64))));
+        $this->order(self::PLAN + $baseline, array('attempt-1' => array('monthly', '3', ''), 'attempt-2' => array('one_time', '0', '')));
+
+        $this->capture('attempt-2');
+
+        self::assertArrayNotHasKey('_supcheckout_card_baseline_v1', $this->meta());
+    }
+
     public function test_a_late_capture_of_the_earlier_plan_attempt_gets_its_plan_back(): void {
         $this->order(array(), array('attempt-1' => array('monthly', '3', ''), 'attempt-2' => array('one_time', '0', '')));
 

@@ -76,6 +76,7 @@ final class RenewalCardCapture
     public static function stamp($order, array $transaction): bool
     {
         if (!self::is_open($order)) {
+            $order->delete_meta_data(RenewalCardBaseline::META);
             return false;
         }
         $requested = isset($transaction['merchant_requested_order_id']) ? $transaction['merchant_requested_order_id'] : '';

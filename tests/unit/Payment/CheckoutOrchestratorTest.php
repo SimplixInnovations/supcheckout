@@ -1476,6 +1476,17 @@ final class CheckoutOrchestratorTest extends TestCase {
         self::assertSame('unavailable', $at_charge[0]['_supcheckout_card_baseline_v1']['state']);
     }
 
+    public function test_a_one_time_save_card_retry_ends_the_baseline_of_the_earlier_subscription_attempt(): void {
+        [, , $order] = $this->new_card_checkout('created', null);
+        $meta = array_filter($order->meta, static function ($key) { return strpos((string) $key, '_upay_customer_') !== 0; }, ARRAY_FILTER_USE_KEY);
+        self::assertSame('known', $meta['_supcheckout_card_baseline_v1']['state']);
+
+        [$result, $at_charge] = $this->new_card_checkout('existing', array('result' => 'success', 'data' => array()), $meta, 'one_time');
+
+        self::assertSame('success', $result['result']);
+        self::assertArrayNotHasKey('_supcheckout_card_baseline_v1', $at_charge[0], 'a card added by the retry could look like the card of the subscription');
+    }
+
     public function test_a_one_time_save_card_charge_stores_its_time_but_no_baseline(): void {
         [$result, $at_charge, , $gateway] = $this->new_card_checkout('existing', array('result' => 'success', 'data' => array()), array(), 'one_time');
 
