@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-22T03:39:16+00:00\n"
+"PO-Revision-Date: 2026-12-22T03:57:48+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -723,11 +723,10 @@ msgstr ""
 #: src/Payment/CheckoutOrchestrator.php:1592
 #: src/Payment/CheckoutOrchestrator.php:1600
 #: src/Payment/CheckoutOrchestrator.php:1608
-#: src/Payment/CheckoutOrchestrator.php:1617
-#: src/Payment/CheckoutOrchestrator.php:1645
-#: src/Payment/CheckoutOrchestrator.php:1660
-#: src/Payment/CheckoutOrchestrator.php:1687
-#: src/Payment/CheckoutOrchestrator.php:1694
+#: src/Payment/CheckoutOrchestrator.php:1658
+#: src/Payment/CheckoutOrchestrator.php:1685
+#: src/Payment/CheckoutOrchestrator.php:1692
+#: src/Payment/CheckoutOrchestrator.php:1767
 msgid "Payment request could not be completed. Please try again."
 msgstr "تعذّر إتمام طلب الدفع. يرجى المحاولة مرة أخرى."
 
@@ -792,6 +791,12 @@ msgstr ""
 #: src/Payment/CheckoutOrchestrator.php:1586
 msgid "Create payment response received."
 msgstr ""
+
+#. translators: %s: UPayments order ID of the payment request.
+#: src/Payment/CheckoutOrchestrator.php:1707
+#, php-format
+msgid "UPayments accepted a payment request (order ID %s) but returned no usable payment link, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment."
+msgstr "قبلت UPayments طلب دفع (رقم الطلب %s) لكنها لم تُرجع رابط دفع صالحًا، لذلك طُلب من العميل المحاولة مرة أخرى. تحقّق في لوحة تحكم UPayments من وجود دفعة بهذا الرقم قبل تحصيل دفعة أخرى."
 
 #: src/Payment/PaymentLifecycle.php:334
 msgid "SUPCheckout has not received a UPayments callback for this order. This is usual for an abandoned payment; if the customer reports paying, check the UPayments merchant dashboard before fulfilling the order."
