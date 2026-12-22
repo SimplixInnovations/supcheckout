@@ -5,17 +5,20 @@ namespace Simplixi\SUPCheckout\Payment;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Security\PublicOrderStatus;
+use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\LegacyCallbackListener;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 
 require_once dirname(__DIR__) . '/Security/PublicOrderStatus.php';
 require_once dirname(__DIR__) . '/Takeover/LegacyCallbackListener.php';
+require_once dirname(__DIR__) . '/Subscription/RenewalCardCapture.php';
 require_once __DIR__ . '/ProviderResult.php';
 require_once __DIR__ . '/StatusRateGate.php';
 require_once __DIR__ . '/OrderLock.php';
 require_once __DIR__ . '/StatusVerifier.php';
 require_once __DIR__ . '/ChargeLookup.php';
+require_once __DIR__ . '/AttemptPlan.php';
 require_once __DIR__ . '/ReconciliationSweep.php';
 
 /**
@@ -2130,6 +2133,8 @@ final class PaymentLifecycle {
 
         $already_paid = (bool) $order->is_paid();
         $legacy_capture_snapshot = array();
+        $captured_attempt = isset($transaction['merchant_requested_order_id']) ? $transaction['merchant_requested_order_id'] : null;
+        AttemptPlan::apply($order, $captured_attempt);
 
         if ($already_paid) {
             if ($existing_transaction_id === '' && method_exists($order, 'set_transaction_id')) {
@@ -2216,7 +2221,12 @@ final class PaymentLifecycle {
         Keys::update_order_meta($order, 'UPayments_webhook_triggered', 1);
         Keys::update_order_meta($order, self::PUBLIC_STATUS_META, 'completed');
         Keys::delete_order_meta($order, self::CAPTURE_APPLY_FAILED_META);
+        AttemptPlan::forget($order);
+        $asks_for_card = RenewalCardCapture::stamp($order, $transaction);
         $order->save();
+        if ($asks_for_card) {
+            RenewalCardCapture::queue_first($order);
+        }
         return true;
     }
 

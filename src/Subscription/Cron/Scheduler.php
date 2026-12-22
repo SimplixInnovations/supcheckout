@@ -33,6 +33,7 @@ use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\RenewalCardAuthority;
+use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
@@ -93,6 +94,7 @@ class Scheduler
         }
         DueParentWorker::register();
         LifecycleScheduler::register();
+        RenewalCardCapture::register();
     }
 
     /**

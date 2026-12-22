@@ -22,6 +22,7 @@ namespace Simplixi\SUPCheckout\Tests\Payment;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Payment\AttemptPlan;
 use Simplixi\SUPCheckout\Payment\ChargeLookup;
 use Simplixi\SUPCheckout\Payment\CheckoutOrchestrator;
 use Simplixi\SUPCheckout\Payment\StatusVerifier;
@@ -1482,5 +1483,49 @@ final class CheckoutOrchestratorTest extends TestCase {
         self::assertSame(array(), $gateway->savedCardRequests);
         self::assertArrayNotHasKey('_supcheckout_card_baseline_v1', $at_charge[0]);
         self::assertEqualsWithDelta(\time(), (int) $at_charge[0]['_supcheckout_save_card_charge_v1'], 5);
+    }
+
+    // --- L4: every attempt keeps the plan it was made with. ---
+
+    private const STORED_PLAN = array(
+        '_upay_subscription_plan' => 'monthly',
+        '_upay_subscription_interval' => '3',
+        '_upay_subscription_status' => 'active',
+        'UPayments_AutoDeduction' => 'no',
+    );
+
+    public function test_a_one_time_retry_takes_the_plan_off_the_order_but_the_earlier_attempt_keeps_it(): void {
+        [$result, , $order] = $this->new_card_checkout('existing', null, self::STORED_PLAN + array(
+            'UPayments_order_id' => 'attempt-p1',
+            '_simplixpay_upayments_prior_requested_v1' => array('attempt-p0'),
+        ), 'one_time');
+
+        self::assertSame('success', $result['result']);
+        self::assertSame(array(), array_intersect_key($order->meta, self::STORED_PLAN));
+        $current = $order->get_meta('UPayments_order_id');
+        foreach (array('attempt-p0' => 'monthly', 'attempt-p1' => 'monthly', $current => 'one_time') as $attempt => $plan) {
+            self::assertSame($plan, AttemptPlan::of($order, $attempt)['plan'], $attempt);
+        }
+        self::assertSame('3', AttemptPlan::of($order, 'attempt-p1')['interval']);
+    }
+
+    public function test_a_plan_attempt_keeps_its_plan_and_never_rewrites_an_earlier_one(): void {
+        [, , $order] = $this->new_card_checkout('existing', null, array(), 'one_time');
+        $first = $order->get_meta('UPayments_order_id');
+
+        // Checkout clears the earlier attempt's customer token record (the double does not).
+        $meta = array_filter($order->meta, static function ($key) { return strpos($key, '_upay_customer_') !== 0; }, ARRAY_FILTER_USE_KEY);
+        [$result, , $order] = $this->new_card_checkout('existing', null, $meta, 'monthly');
+        self::assertSame('success', $result['result']);
+
+        self::assertSame('monthly', $order->get_meta('_upay_subscription_plan'));
+        self::assertSame('one_time', AttemptPlan::of($order, $first)['plan']);
+        self::assertSame('monthly', AttemptPlan::of($order, $order->get_meta('UPayments_order_id'))['plan']);
+    }
+
+    public function test_a_store_without_subscriptions_stores_no_attempt_plans(): void {
+        list(, $order) = $this->process_with_charge_response('no', array('link' => 'https://sandbox.upayments.com/pay/a'));
+
+        self::assertSame('', $order->get_meta(AttemptPlan::META));
     }
 }

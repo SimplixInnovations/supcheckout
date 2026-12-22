@@ -15,6 +15,7 @@ defined('ABSPATH') || exit;
 
 require_once __DIR__ . '/OrderLock.php';
 require_once __DIR__ . '/ChargeLookup.php';
+require_once __DIR__ . '/AttemptPlan.php';
 require_once __DIR__ . '/ProviderErrorSummary.php';
 
 /**
@@ -1655,7 +1656,7 @@ class CheckoutOrchestrator {
                     // completing an earlier attempt) may have changed this order while the
                     // Charge was in flight, so the attempt rotation runs under the same
                     // per-order lock as callbacks, on a fresh read, and never on a paid order.
-                    return $this->record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $redirect_url, $amount_str, $currency, ChargeLookup::from_charge_response($result['data']));
+                    return $this->record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token, $redirect_url, $amount_str, $currency, ChargeLookup::from_charge_response($result['data']));
 
             } catch (\Throwable $e) {
                 // Fail-closed: catch TypeError (PHP 8+) and Exception (PHP 7.2+).
@@ -1674,13 +1675,14 @@ class CheckoutOrchestrator {
          * @param string      $unique_order_id       Provider order identity of this Charge.
          * @param string|null $subscription_plan     Selected plan.
          * @param mixed       $subscription_interval Selected interval.
+         * @param string|null $credit_card_token     Selected saved card; null for a new card.
          * @param string|null $redirect_url          Provider payment page; null when the response had no usable link.
          * @param string      $amount_str            The exact amount token sent as order.amount.
          * @param string      $currency              The currency sent with it.
          * @param array       $lookup_ids            ChargeLookup::from_charge_response().
          * @return array WooCommerce process_payment result.
          */
-        private function record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $redirect_url, $amount_str, $currency, array $lookup_ids) {
+        private function record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token, $redirect_url, $amount_str, $currency, array $lookup_ids) {
             $lock_token = null;
             for ($try = 0; $try < self::ATTEMPT_LOCK_TRIES && $lock_token === null; $try++) {
                 if ($try > 0) {
@@ -1701,6 +1703,10 @@ class CheckoutOrchestrator {
                     wc_add_notice(__("Payment request could not be completed. Please try again.", 'supcheckout'), "error");
                     return ["result" => "failure", "redirect" => wc_get_checkout_url()];
                 }
+                $has_plan = $subscription_plan && $subscription_plan !== 'one_time';
+                // Stores without subscriptions never need the plan of an attempt.
+                $keeps_plans = $has_plan || ($this->gateway->autoDeduction ?? '') === 'yes'
+                    || Keys::read_order_meta($order, '_upay_subscription_plan') !== '';
                 if ($order->is_paid() || !$order->needs_payment()) {
                     // Paid meanwhile (for example by a late capture of an earlier
                     // attempt): never rotate a paid order or send the customer to pay again.
@@ -1730,11 +1736,21 @@ class CheckoutOrchestrator {
                         array_slice($prior, -self::MAX_PRIOR_PROVIDER_ATTEMPTS)
                     );
                     ChargeLookup::remember($order, $unique_order_id, $lookup_ids);
+                    if ($keeps_plans) {
+                        AttemptPlan::remember($order, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token);
+                    }
                     $order->save_meta_data();
                     return $this->checkout_failure();
                 }
 
-                if ($subscription_plan && $subscription_plan !== 'one_time') {
+                if (!$has_plan) {
+                    $earlier = is_string($previous_order_id) && $previous_order_id !== '' ? array_merge($prior, array($previous_order_id)) : $prior;
+                    AttemptPlan::supersede($order, $earlier);
+                }
+                if ($keeps_plans) {
+                    AttemptPlan::remember($order, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token);
+                }
+                if ($has_plan) {
                     Keys::delete_order_meta($order, '_upay_subscription_plan');
                     Keys::add_order_meta($order, '_upay_subscription_plan', $subscription_plan);
                     Keys::delete_order_meta($order, '_upay_subscription_interval');
