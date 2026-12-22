@@ -354,9 +354,20 @@ function supcheckout_matrix_live_no_key() {
     $pending = supcheckout_matrix_live_pending();
     supcheckout_cert_assert($pending->get_status() === 'pending' && !$pending->is_paid() && $pending->get_transaction_id() === '', 'nothing is decided about the order without a verified answer');
     supcheckout_cert_assert($pending->get_meta('_simplixpay_upayments_unverified_track_v1') === SUPCHECKOUT_MATRIX_LIVE_TRACK, 'the notification is kept on the order for a later check');
+
+    // The hourly check and WooCommerce's unpaid-order job both come before the key.
+    do_action(ReconciliationSweep::HOOK);
+    $pending = supcheckout_matrix_live_pending();
+    supcheckout_cert_assert($pending->get_meta('_supcheckout_sweep_checked_at_v1') === '', 'an hourly check without a key does not count as a check of the order');
+    foreach (array('first', 'second') as $time) {
+        supcheckout_cert_assert(apply_filters('woocommerce_cancel_unpaid_order', true, supcheckout_matrix_live_pending()) === false, 'WooCommerce is told to keep the order, ' . $time . ' time');
+    }
+    $held = 0;
     foreach (wc_get_order_notes(array('order_id' => $pending->get_id())) as $note) {
         supcheckout_cert_note('ADMIN SEES (order note): ' . $note->content);
+        $held += strpos($note->content, 'could not check it with UPayments yet') !== false ? 1 : 0;
     }
+    supcheckout_cert_assert($held === 1, 'one order note says why the order is still pending');
     supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'get-payment-status/' . SUPCHECKOUT_MATRIX_LIVE_TRACK) === 0, 'no unsigned request was sent');
     supcheckout_matrix_assert_no_denied_provider_call();
 }
@@ -378,8 +389,16 @@ function supcheckout_matrix_live_save_key() {
         return urlencode($field[0]) . '=' . urlencode($field[1]);
     }, $form));
 
+    // The save schedules a check a minute later; WP-Cron may run it before the next phase.
+    supcheckout_matrix_fixtures(array('get-payment-status/' . SUPCHECKOUT_MATRIX_LIVE_TRACK => supcheckout_matrix_captured_status(supcheckout_matrix_live_pending(), SUPCHECKOUT_MATRIX_LIVE_TRACK, 'matrix-no-key-pay')));
     $before = supcheckout_matrix_live_stored();
+    supcheckout_cert_assert(as_next_scheduled_action(ReconciliationSweep::HOOK, array('credentials'), 'supcheckout') === false, 'no check is waiting for a key yet');
+    $saved_at = time();
     $saved = supcheckout_matrix_admin_screen(SUPCHECKOUT_MATRIX_LIVE_SCREEN, 'UPayments settings, saved', $cookie, $body);
+    $checks = as_get_scheduled_actions(array('hook' => ReconciliationSweep::HOOK, 'args' => array('credentials'), 'group' => 'supcheckout'));
+    supcheckout_cert_assert(count($checks) === 1, 'the save scheduled exactly one check of the open orders');
+    $due = reset($checks)->get_schedule()->get_date()->getTimestamp();
+    supcheckout_cert_assert($due >= $saved_at + 60 && $due <= time() + 60, 'it is due a minute after the save');
     supcheckout_cert_assert(in_array('Your settings have been saved.', $saved['notices'], true), 'WooCommerce says the settings are saved');
     $after = supcheckout_matrix_live_stored();
     foreach (array_keys($before['settings'] + $after['settings']) as $name) {
@@ -395,18 +414,17 @@ function supcheckout_matrix_live_save_key() {
 }
 
 /**
- * Step 3, in a process that started with the key saved: the hourly check finds the payment
- * whose notification came without a key, and a new order is charged.
+ * Step 3, in a process that started with the key saved: the check that the save scheduled
+ * finds the payment whose notification came without a key, although an hourly check ran in
+ * between, and a new order is charged.
  *
  * @return void
  */
 function supcheckout_matrix_live_key_saved() {
-    $pending = supcheckout_matrix_live_pending();
-    supcheckout_matrix_fixtures(array('get-payment-status/' . SUPCHECKOUT_MATRIX_LIVE_TRACK => supcheckout_matrix_captured_status($pending, SUPCHECKOUT_MATRIX_LIVE_TRACK, 'matrix-no-key-pay')));
     supcheckout_cert_assert(has_action(ReconciliationSweep::HOOK) !== false, 'the hourly check is registered');
-    do_action(ReconciliationSweep::HOOK);
+    do_action(ReconciliationSweep::HOOK, 'credentials');
     $paid = supcheckout_matrix_live_pending();
-    supcheckout_cert_assert($paid->is_paid() && $paid->get_transaction_id() === 'matrix-no-key-pay', 'the next hourly check paid the order whose notification came without a key: ' . $paid->get_status());
+    supcheckout_cert_assert($paid->is_paid() && $paid->get_transaction_id() === 'matrix-no-key-pay', 'the check after the save paid the order whose notification came without a key: ' . $paid->get_status());
     supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_PAYMENT_COMPLETE, (string) $paid->get_id()) === 1, 'it was paid exactly once');
     supcheckout_matrix_live_first_charge();
 }

@@ -84,6 +84,20 @@ final class PreflightTest extends TestCase {
         self::assertStringNotContainsString('test-api-key-123', (string) json_encode($report));
     }
 
+    /** Official 3.1.1 has no field for the Secret Key, and SUPCheckout has no settings screen while it is active. */
+    public function test_a_missing_secret_says_where_to_enter_it_only_while_the_official_plugin_is_active(): void {
+        $settings = array('woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'k', 'test_mode' => 'no'));
+        $dir = $this->plugins(array('upayments' => '3.1.1', 'supcheckout' => '0.1.0'));
+        $message = static function (array $active) use ($settings, $dir): string {
+            $report = Preflight::run_with(PreflightFixtures::env(array('option_values' => $settings, 'plugins_dir' => $dir, 'active_plugins' => $active)));
+            return PreflightFixtures::find($report['blocking'], 'hmac_secret_missing')['message'];
+        };
+
+        $sentence = 'deactivate that plugin and enter the key in the SUPCheckout gateway settings';
+        self::assertStringContainsString($sentence, $message(array('upayments/UPayments.php', 'supcheckout/supcheckout.php')));
+        self::assertStringNotContainsString($sentence, $message(array('supcheckout/supcheckout.php')));
+    }
+
     public function test_a_saved_secret_or_the_public_sandbox_default_does_not_block(): void {
         $saved = Preflight::run_with(PreflightFixtures::env(array(
             'option_values' => array('woocommerce_upayments_settings' => array('enabled' => 'yes', 'api_key' => 'k', 'hmac_signature_key' => 'merchant-secret-xyz', 'test_mode' => 'no')),

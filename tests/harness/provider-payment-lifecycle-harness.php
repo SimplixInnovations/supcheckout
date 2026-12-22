@@ -2375,6 +2375,16 @@ namespace {
         'totals' => array(),
     ));
     \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+    // After the cutover only SUPCheckout's own gateway class counts as loaded, and without a
+    // loaded gateway the sweep checks nothing.
+    if (!class_exists('WC_Payment_Gateway', false)) {
+        class_alias('stdClass', 'WC_Payment_Gateway');
+    }
+    $own_gateway = (new \ReflectionClass(\Simplixi\SUPCheckout\Gateway\Gateway::class))->newInstanceWithoutConstructor();
+    $own_gateway->apiKey = 'test-api-key';
+    $own_gateway->hmacSecret = 'test-hmac-secret';
+    $own_gateway->testMode = 'yes';
+    \Simplixi\SUPCheckout\Payment\state()['gateway'] = $own_gateway;
     $twin = $u2_order(844);
     $u2_unverified($twin, 'track-twin');
     $twin->meta['_simplixpay_upayments_reconcile_attempt_v1'] = 1;

@@ -6,6 +6,16 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### Payments whose notification came while the API key or the Secret Key was missing or wrong
+
+- **Such a payment is no longer lost.** Without working keys SUPCheckout cannot ask UPayments about a notification, so it keeps the notification and leaves the order pending. Until now the next hourly check counted as done although nothing had been asked, the order then waited 6 hours, and WooCommerce could cancel it as unpaid. A check that the keys made impossible no longer counts, and it uses up no try of an earlier payment attempt or of a lookup.
+- **Open orders are checked about a minute after working keys are saved.** This happens when the API key, the Secret Key (HMAC) or test mode really changed. Orders whose notification was never checked come first, also those that an earlier version had already set aside. One such check covers up to 10 orders; the hourly checks do the rest.
+- **Without both keys the hourly check asks nothing and changes no order.** When UPayments refuses the signature, the run stops after that one request.
+- **WooCommerce no longer cancels such an order as unpaid.** The order stays pending until UPayments answers, for at most 48 hours after it was created, and one private note says why. This also applies while UPayments cannot be reached. An order that UPayments has answered about is treated as before.
+- **A made-up notification gains nothing.** The first answer from UPayments ends the hold. An order can only be held while the same problem also stops new payments, so nobody can create orders to hold.
+- **The takeover preflight says where to enter the Secret Key** when the official UPayments plugin is active and has no field for it.
+- **Limits:** a queued notification of an *earlier* payment attempt is checked for up to about an hour, then a note asks for a manual check. If UPayments answers with server errors for a long time, WooCommerce can still cancel the order as before.
+
 ### Automatic subscription renewals: groundwork, still switched off (A1-01, A3-04, A5-01)
 
 - **Automatic renewal charges stay blocked.** SUPCheckout sends no automatic renewal charge, and no setting, filter or option can change that. Collect renewals manually or by payment link. The next four points describe code that does not run on a store yet, except for one record named in the third.

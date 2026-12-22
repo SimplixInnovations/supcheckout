@@ -20,6 +20,8 @@ function supcheckout_sweep_test_reset() {
         'unschedule_calls' => array(),
         // Times of the pending lookup follow-ups.
         'follow_ups' => array(),
+        // Times of the pending checks after a credential change.
+        'credential_checks' => array(),
         // Action Scheduler initialises at init:1; WooCommerce fires woocommerce_init at init:0.
         'as_initialized' => true,
     );
@@ -51,6 +53,9 @@ if (!function_exists('as_has_scheduled_action')) {
         if ($args === array('lookups')) {
             return $GLOBALS['supcheckout_sweep_test']['follow_ups'] !== array();
         }
+        if ($args === array('credentials')) {
+            return $GLOBALS['supcheckout_sweep_test']['credential_checks'] !== array();
+        }
         $GLOBALS['supcheckout_sweep_test']['has_calls']++;
         return (bool) $GLOBALS['supcheckout_sweep_test']['has_result'];
     }
@@ -69,7 +74,14 @@ if (!function_exists('as_schedule_single_action')) {
             // Real Action Scheduler throws when its store cannot save the action.
             throw new RuntimeException('Error saving action');
         }
-        if ($hook !== 'supcheckout_reconciliation_sweep' || $args !== array('lookups') || $group !== 'supcheckout') {
+        if ($hook !== 'supcheckout_reconciliation_sweep' || $group !== 'supcheckout') {
+            throw new LogicException('unexpected action');
+        }
+        if ($args === array('credentials')) {
+            $GLOBALS['supcheckout_sweep_test']['credential_checks'][] = (int) $timestamp;
+            return 3000;
+        }
+        if ($args !== array('lookups')) {
             throw new LogicException('unexpected action');
         }
         $GLOBALS['supcheckout_sweep_test']['follow_ups'][] = (int) $timestamp;

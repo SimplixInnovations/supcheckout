@@ -365,7 +365,7 @@ The Store API (Blocks checkout) is WooCommerce's REST surface. SUPCheckout adds 
 
 | Hook | Kind | Notes |
 |---|---|---|
-| `supcheckout_reconciliation_sweep` | recurring, hourly | Fair-rotation sweep of unverified orders (U2). Ensured from `admin_init` and `action_scheduler_init` behind a 12 h throttle. Unscheduled on deactivation, on rollback and abort, and on a manual official-plugin activation. |
+| `supcheckout_reconciliation_sweep` | recurring, hourly | Fair-rotation sweep of unverified orders (U2). Ensured from `admin_init` and `action_scheduler_init` behind a 12 h throttle. Unscheduled on deactivation, on rollback and abort, and on a manual official-plugin activation. A change of the credentials schedules one extra single run a minute later (argument `credentials`). |
 | `supcheckout_onboarding_drive` | single | Drives one single-flight onboarding Operation. |
 | `supcheckout_onboarding_watchdog` | single | Finishes a stalled operation as `scheduler_unavailable`. |
 | `supcheckout_takeover_copy_batch` | single | Bounded copy batch, with a 20 s budget per action. |

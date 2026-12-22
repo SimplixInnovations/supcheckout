@@ -12,6 +12,8 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     public static $saved = array();
     /** @var callable|null Runs in payment_complete() with the order, as WooCommerce's hooks do. */
     public static $on_complete = null;
+    /** @var bool Whether add_order_note() throws, as a failing comment hook does. */
+    public static $notes_throw = false;
 
     private $state;
     private $changed = array();
@@ -69,7 +71,12 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         }
         return $id;
     }
-    public function add_order_note($note, $customer = 0) { self::$saved[$this->state['id']]['notes'][] = (string) $note; }
+    public function add_order_note($note, $customer = 0) {
+        if (self::$notes_throw) {
+            throw new RuntimeException('the note was refused');
+        }
+        self::$saved[$this->state['id']]['notes'][] = (string) $note;
+    }
     public function set_transaction_id($id) { $this->state['transaction_id'] = (string) $id; }
     public function payment_complete($transaction_id = '') {
         $this->state['completed_with'][] = (string) $transaction_id;
@@ -119,12 +126,25 @@ final class SUPCheckout_Test_Lost_Callback_WC {
     }
 }
 
+/** After the takeover only SUPCheckout's own gateway class counts (Keys::find_gateway_id()). */
+function supcheckout_test_load_own_gateway() {
+    if (!class_exists('WC_Payment_Gateway', false)) {
+        class_alias(stdClass::class, 'WC_Payment_Gateway');
+    }
+    $gateway = (new ReflectionClass(\Simplixi\SUPCheckout\Gateway\Gateway::class))->newInstanceWithoutConstructor();
+    $gateway->apiKey = 'test-api-key-secret';
+    $gateway->hmacSecret = 'test-hmac-secret';
+    $gateway->testMode = 'yes';
+    WC()->gateway = $gateway;
+}
+
 function supcheckout_test_reset_lost_callback() {
     supcheckout_test_reset_payment_runtime();
     supcheckout_test_reset_wp_options();
     supcheckout_test_reset_wp_http();
     SUPCheckout_Test_Lost_Callback_Order::$saved = array();
     SUPCheckout_Test_Lost_Callback_Order::$on_complete = null;
+    SUPCheckout_Test_Lost_Callback_Order::$notes_throw = false;
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Lost_Callback_Store();
     $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new SUPCheckout_Test_Lost_Callback_WC();
     $GLOBALS['supcheckout_test_cron'] = array();
