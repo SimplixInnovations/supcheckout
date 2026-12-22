@@ -162,8 +162,10 @@ final class RenewalSettlementTest extends TestCase {
         self::webhook();
         \supcheckout_test_status('CAPTURED', $flag, $change + array('track_id' => 'track-2'));
 
+        $GLOBALS['supcheckout_test_cron'] = array();
         self::assertSame('renewal_not_final', self::notify('track-2')['reason']);
         self::assertSame(array('on-hold', ''), array(self::order_status(), \WC_Order::$saved[self::RENEWAL]['transaction']));
+        self::assertCount(1, $GLOBALS['supcheckout_test_cron'], 'the settlement does not know this track, so it is checked again');
 
         \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-2'));
         self::assertSame('captured', self::notify('track-2')['state']);
@@ -219,6 +221,18 @@ final class RenewalSettlementTest extends TestCase {
         unset($GLOBALS['supcheckout_test_order_search_fails']);
         \supcheckout_test_settle();
         self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+    }
+
+    /** Nothing else would notice then that the payment may be another order's. */
+    public function test_a_search_without_an_answer_ends_nothing_when_the_renewal_order_is_gone(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        unset(\WC_Order::$saved[self::RENEWAL]);
+        $GLOBALS['supcheckout_test_order_search_fails'] = true;
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('dispatching', array()), array(self::state(), \supcheckout_test_notes(self::PARENT)));
     }
 
     #[DataProvider('not_terminal')]
@@ -477,6 +491,18 @@ final class RenewalSettlementTest extends TestCase {
         self::assertNotFalse($track);
         self::assertNotFalse($requested);
         self::assertLessThan($track, $requested);
+    }
+
+    /** An order of a customer can have an earlier attempt, whose rows stay where they are. */
+    public function test_an_ordinary_order_saves_both_in_the_older_order(): void {
+        self::charge();
+        \WC_Order::$saved[self::RENEWAL]['via'] = 'checkout';
+        \supcheckout_test_status('CAPTURED', true);
+
+        self::webhook();
+
+        $keys = array_values(array_intersect(array_keys(\WC_Order::$saved[self::RENEWAL]['meta']), array('_simplixpay_upayments_status_track_v1', '_simplixpay_upayments_status_requested_v1')));
+        self::assertSame(array('_simplixpay_upayments_status_track_v1', '_simplixpay_upayments_status_requested_v1'), $keys);
     }
 
     public function test_a_save_that_ended_between_the_two_is_finished_by_the_next_check(): void {
