@@ -34,6 +34,67 @@ final class RenewalOrder {
         // After WooCommerce, which gives the customer these capabilities at 10.
         add_filter('user_has_cap', array(self::class, 'customer_capabilities'), 20, 3);
         add_filter('woocommerce_analytics_is_test_order', array(self::class, 'is_no_sale'), 10, 2);
+        add_action('woocommerce_order_status_on-hold_to_processing', array(self::class, 'send_new_order_email'), 20, 2);
+        add_action('woocommerce_order_status_on-hold_to_completed', array(self::class, 'send_new_order_email'), 20, 2);
+        // While charges are blocked there is no renewal order, and the reports stay as they are.
+        if (AutoDeductResultVerifier::can_verify_success()) {
+            add_filter('woocommerce_reports_get_order_report_query', array(self::class, 'leave_out_of_reports'));
+        }
+    }
+
+    /**
+     * WooCommerce tells the store about a new order when it becomes on-hold. A renewal order
+     * starts that way without an email, so the store is told when it is paid. WooCommerce
+     * itself sends this email only once per order, and never from on-hold.
+     *
+     * @param mixed $order_id Order ID.
+     * @param mixed $order    Order.
+     * @return void
+     */
+    public static function send_new_order_email($order_id, $order = null) {
+        if (!self::is_renewal($order)) {
+            return;
+        }
+        try {
+            $emails = WC()->mailer()->get_emails();
+            if (isset($emails['WC_Email_New_Order'])) {
+                $emails['WC_Email_New_Order']->trigger($order_id, $order);
+            }
+        } catch (\Throwable $e) {
+            // The payment is being saved: an email must not stop it.
+            wc_get_logger()->warning('The New order email of a renewal could not be sent.', array('source' => 'upayments-cron', 'order_id' => $order->get_id()));
+        }
+    }
+
+    /**
+     * WooCommerce > Reports counts on-hold orders as sales and has no filter for one order,
+     * only for its whole query, which reads the posts or, since WooCommerce 11.1, the order
+     * tables. A query of any other form is left as it is.
+     *
+     * @param mixed $query SQL clauses by name.
+     * @return mixed
+     */
+    public static function leave_out_of_reports($query) {
+        if (!is_array($query) || !isset($query['from'], $query['where']) || !is_string($query['where'])
+            || !is_string($query['from']) || preg_match('/ AS (posts|orders)\s*\z/', $query['from'], $alias) !== 1
+        ) {
+            return $query;
+        }
+        global $wpdb;
+        $waiting = $alias[1] === 'posts'
+            ? $wpdb->prepare(
+                " AND NOT (posts.post_status = 'wc-on-hold' AND EXISTS (SELECT 1 FROM %i AS renewal WHERE renewal.post_id = posts.ID AND renewal.meta_key = '_created_via' AND renewal.meta_value = %s))",
+                $wpdb->prefix . 'postmeta',
+                self::CREATED_VIA
+            )
+            : $wpdb->prepare(
+                " AND NOT (orders.status = 'wc-on-hold' AND EXISTS (SELECT 1 FROM %i AS renewal WHERE renewal.order_id = orders.id AND renewal.created_via = %s))",
+                $wpdb->prefix . 'wc_order_operational_data',
+                self::CREATED_VIA
+            );
+        // In place: WooCommerce joins the clauses in their order.
+        $query['where'] .= $waiting;
+        return $query;
     }
 
     /**
