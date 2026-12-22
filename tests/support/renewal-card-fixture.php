@@ -98,6 +98,9 @@ namespace {
         }
         public function update_meta_data($key, $value) { $this->state['meta'][$key] = array($value); }
         public function add_meta_data($key, $value, $unique = false) { $this->state['meta'][$key][] = $value; }
+        public function delete_meta_data_value($key, $value) {
+            $this->state['meta'][$key] = array_values(array_diff($this->meta_rows($key), array($value)));
+        }
         public function delete_meta_data($key) { unset($this->state['meta'][$key]); }
         public function save() {
             self::$saves++;

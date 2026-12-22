@@ -616,6 +616,31 @@ final class RenewalCardCaptureTest extends TestCase {
         self::assertSame($GLOBALS['supcheckout_test_renewal_now'] + 300, $next['timestamp']);
     }
 
+    public function test_a_pause_that_stopped_after_the_state_is_finished_later(): void {
+        $this->captured_subscription(null);
+        $GLOBALS['supcheckout_as_calls']['scheduled'] = array();
+        $saved = &\SUPCheckout_Test_Renewal_Order::$saved[self::ORDER]['meta'];
+        $saved['_supcheckout_renewal_card_state_v1'] = array('needs_reauth');
+        unset($saved['_supcheckout_card_baseline_v1']);
+        self::assertSame('active', $this->meta('_upay_subscription_status'));
+
+        $GLOBALS['supcheckout_test_renewal_now'] += 86401;
+        RenewalCardCapture::settle_overdue(wc_get_order(self::ORDER));
+        $this->run_all();
+
+        $this->assert_needs_card(0);
+    }
+
+    public function test_a_refused_charge_never_replaces_the_card_list_of_a_newer_one(): void {
+        $this->captured_subscription();
+        $order = wc_get_order(self::ORDER);
+        $before = $order->get_meta('_supcheckout_card_baseline_v1');
+
+        RenewalCardBaseline::withdraw($order, array('requested' => 'older', 'user' => 7, 'charge' => '1700000000.000001', 'previous' => ''));
+
+        self::assertSame($before, $order->get_meta('_supcheckout_card_baseline_v1'));
+    }
+
     public function test_a_busy_order_delays_the_same_run(): void {
         $this->captured_subscription();
         $lock = OrderLock::acquire(self::ORDER);

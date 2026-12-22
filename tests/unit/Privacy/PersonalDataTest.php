@@ -121,6 +121,16 @@ final class PersonalDataTest extends TestCase {
         self::assertArrayNotHasKey('_upay_customer_unique_token', $store->orders[102]->meta, 'without a card this subscription cannot renew');
     }
 
+    public function test_erase_saves_an_order_that_held_only_old_payment_times(): void {
+        $store = self::store();
+        $store->orders = array(101 => new FakeOrder(101, array('_supcheckout_token_charge_v1_7' => array('1700000000.000001'))));
+
+        self::assertTrue(PersonalData::erase_with($store, self::EMAIL, 1)['items_removed']);
+
+        self::assertSame(array(), $store->orders[101]->meta['_supcheckout_token_charge_v1_7']);
+        self::assertSame(1, $store->orders[101]->saves);
+    }
+
     public function test_erase_removes_tokens_under_both_names_and_keeps_payment_references(): void {
         $store = self::store();
         $key = '_upay_customer_token_v2_b1_' . str_repeat('a', 32);
