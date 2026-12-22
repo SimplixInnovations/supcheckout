@@ -20,6 +20,7 @@ defined('ABSPATH') || exit;
 // autoloader.
 require_once __DIR__ . '/CycleClaim.php';
 require_once __DIR__ . '/CycleHistory.php';
+require_once __DIR__ . '/OpenCycles.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/BillingDates.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalCardAuthority.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/CycleEconomics.php';
@@ -273,8 +274,8 @@ class Scheduler
      *                             fallback. If mark_held() itself fails the
      *                             row remains in `dispatching`, which is
      *                             NEVER auto-expired.
-     *   - Unhandled throwable   : best-effort safe release if pre-dispatch,
-     *                             best-effort mark_held if post-dispatch.
+     *   - Unhandled throwable   : best-effort safe release before the renewal
+     *                             order is begun, best-effort mark_held after.
      */
     protected static function process_one_order(
         WC_Order $order,
@@ -302,17 +303,18 @@ class Scheduler
         $renewal_order_id = null;
 
         // Helper: pre-dispatch safe cleanup. Removes this attempt's renewal
-        // order and releases the CLAIMED row IF we still own it. Use only
-        // before any provider POST may have been sent.
-        $release_pre_dispatch = function () use ($order, &$cycle_key, &$owner_token, &$claim_owned, &$provider_order_id, &$renewal_order_id) {
+        // order and releases the CLAIMED row IF we still own it, or holds the
+        // cycle when it must not be tried again. Use only before any provider
+        // POST may have been sent.
+        $release_pre_dispatch = function (bool $try_again = true) use ($order, &$cycle_key, &$owner_token, &$claim_owned, &$provider_order_id, &$renewal_order_id) {
             $order_gone = $provider_order_id === null
                 || RenewalOrder::discard_unsent((int) $order->get_id(), $provider_order_id, $renewal_order_id);
             if ($claim_owned && null !== $cycle_key && null !== $owner_token) {
-                if ($order_gone) {
+                if ($order_gone && $try_again) {
                     CycleClaim::release_claimed($cycle_key, $owner_token);
                 } else {
                     self::set_outcome(self::OUTCOME_HELD);
-                    CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+                    OpenCycles::hold((int) $order->get_id(), $cycle_key, $owner_token, OpenCycles::RENEWAL_ORDER);
                 }
             }
             $claim_owned = false;
@@ -320,12 +322,9 @@ class Scheduler
 
         // Helper: post-dispatch safe cleanup. Marks the cycle HELD. Never
         // releases — leaving the row in `dispatching` is intentionally safe.
-        $hold_post_dispatch = function (
-            ?int $curl_errno,
-            ?int $http_status
-        ) use (&$cycle_key, &$owner_token, &$claim_owned) {
+        $hold_post_dispatch = function () use ($order, &$cycle_key, &$owner_token, &$claim_owned) {
             if ($claim_owned && null !== $cycle_key && null !== $owner_token) {
-                CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_status);
+                OpenCycles::hold((int) $order->get_id(), $cycle_key, $owner_token, OpenCycles::RESULT_UNKNOWN);
             }
             $claim_owned = false;
         };
@@ -403,7 +402,21 @@ class Scheduler
                 BillingDates::after($next_billing_date, (string) $subscriptionPlan, $subscriptionInterval) ?: $next_billing_date
             );
             $cycle_key = CycleClaim::make_cycle_key((int) $order->get_id(), $history->charged + 1);
-            if (!self::may_open_cycle($order, $history, $cycle_key, $cycle_due_gmt, $period_end_gmt, $context)) {
+            $open_cycle = OpenCycles::blocking($order, $history, $cycle_key, $cycle_due_gmt, $period_end_gmt);
+            if ($open_cycle !== null) {
+                if ((string) $open_cycle['state'] === CycleClaim::STATE_HELD) {
+                    self::set_outcome(self::OUTCOME_HELD);
+                } elseif ((string) $open_cycle['state'] === CycleClaim::STATE_DISPATCHING) {
+                    self::set_outcome(self::OUTCOME_DISPATCHING_OR_AMBIGUOUS);
+                }
+                $logger->info(
+                    'The parent has an open cycle; no auto-deduct POST.',
+                    $context + [
+                        'order_id' => $order->get_id(),
+                        'cycle'    => substr((string) $open_cycle['cycle_key'], 0, 12),
+                        'state'    => $open_cycle['state'],
+                    ]
+                );
                 return;
             }
 
@@ -423,6 +436,7 @@ class Scheduler
                     $cycle_key,
                     $cycle_due_gmt,
                     $period_end_gmt,
+                    OpenCycles::HISTORY_UNCLEAR,
                     'The period of an earlier charge cannot be read; cycle held for reconciliation.',
                     $context
                 );
@@ -444,6 +458,7 @@ class Scheduler
                     $cycle_key,
                     $cycle_due_gmt,
                     $period_end_gmt,
+                    OpenCycles::LEGACY_ATTEMPT,
                     'Legacy unresolved subscription attempt detected; cycle held for reconciliation.',
                     $context
                 );
@@ -457,10 +472,25 @@ class Scheduler
                     $cycle_key,
                     $cycle_due_gmt,
                     $period_end_gmt,
+                    OpenCycles::COPIES_DIFFER,
                     'The takeover copies of the billing dates or status differ; cycle held for reconciliation.',
                     $context
                 );
                 return; // Zero POSTs: another plugin may have billed this cycle.
+            }
+
+            // UPayments refuses a charge without the customer's name, email or phone.
+            if (AutoDeductPayload::missing_customer_details($order) !== []) {
+                self::hold_unsent_cycle(
+                    $order,
+                    $cycle_key,
+                    $cycle_due_gmt,
+                    $period_end_gmt,
+                    OpenCycles::CUSTOMER_DETAILS,
+                    'Customer details that UPayments needs are missing; cycle held.',
+                    $context
+                );
+                return;
             }
 
             // UPayments takes the customer token as an integer. One that does not
@@ -581,7 +611,7 @@ class Scheduler
                 ) {
                     // Preserve the claimed attempt for reconciliation when the
                     // snapshot is unusable (historical v1 / malformed economics).
-                    self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+                    self::set_outcome(self::OUTCOME_HELD); OpenCycles::hold((int) $order->get_id(), $cycle_key, $owner_token, OpenCycles::CLAIM_INCOMPLETE);
                     $claim_owned = false;
                 } else {
                     $release_pre_dispatch();
@@ -599,10 +629,23 @@ class Scheduler
             $dispatch_amount   = CycleClaim::canonical_snapshot_amount($claim_row['expected_amount']);
             $dispatch_currency = CycleClaim::canonical_snapshot_currency($claim_row['expected_currency']);
             if ($dispatch_amount === null || $dispatch_currency === null) {
-                self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+                self::set_outcome(self::OUTCOME_HELD); OpenCycles::hold((int) $order->get_id(), $cycle_key, $owner_token, OpenCycles::CLAIM_INCOMPLETE);
                 $claim_owned = false;
                 $logger->warning(
                     'Claim snapshot economics are not canonical; zero provider POST.',
+                    $context + ['order_id' => $order->get_id(), 'cycle' => substr($cycle_key, 0, 12)]
+                );
+                return;
+            }
+
+            // ---- An earlier attempt ended before its POST ----
+            // The row is still `claimed`, so its renewal order was never sent.
+            // Remove it; an order that changed since is held for a person.
+            if (!OpenCycles::discard_order((int) $order->get_id(), $claim_row)) {
+                self::set_outcome(self::OUTCOME_HELD); OpenCycles::hold((int) $order->get_id(), $cycle_key, $owner_token, OpenCycles::RENEWAL_ORDER);
+                $claim_owned = false;
+                $logger->warning(
+                    'The renewal order of an unfinished attempt could not be removed; cycle held. Zero provider POST.',
                     $context + ['order_id' => $order->get_id(), 'cycle' => substr($cycle_key, 0, 12)]
                 );
                 return;
@@ -618,7 +661,7 @@ class Scheduler
                     || !CycleEconomics::currencies_equal($proposed_currency, $dispatch_currency)
                 )
             ) {
-                self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+                self::set_outcome(self::OUTCOME_HELD); OpenCycles::hold((int) $order->get_id(), $cycle_key, $owner_token, OpenCycles::PARENT_CHANGED);
                 $claim_owned = false;
                 $logger->warning(
                     'Parent economics diverged from immutable claim snapshot; attempt held. Zero provider POST.',
@@ -628,19 +671,6 @@ class Scheduler
                         'snapshot_amount' => $dispatch_amount,
                         'parent_amount'   => $economics['amount'],
                     ]
-                );
-                return;
-            }
-
-            // ---- An earlier attempt ended before its POST ----
-            // The row is still `claimed`, so its renewal order was never sent.
-            // Remove it; an order that changed since is held for a person.
-            if (!self::discard_leftover_order((int) $order->get_id(), $claim_row)) {
-                self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
-                $claim_owned = false;
-                $logger->warning(
-                    'The renewal order of an unfinished attempt could not be removed; cycle held. Zero provider POST.',
-                    $context + ['order_id' => $order->get_id(), 'cycle' => substr($cycle_key, 0, 12)]
                 );
                 return;
             }
@@ -672,7 +702,7 @@ class Scheduler
                 if (!RenewalOrder::is_ready($created_id, $order, $provider_order_id, $dispatch_amount, $dispatch_currency)) {
                     // Trying again would create and remove an order every hour.
                     RenewalOrder::discard_unsent((int) $order->get_id(), $provider_order_id, null);
-                    self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+                    self::set_outcome(self::OUTCOME_HELD); OpenCycles::hold((int) $order->get_id(), $cycle_key, $owner_token, OpenCycles::RENEWAL_ORDER);
                     $claim_owned = false;
                     $logger->error(
                         'The renewal order was not stored as created; cycle held. Zero provider POST.',
@@ -809,11 +839,13 @@ class Scheduler
             // on whether we have crossed the dispatching boundary.
             if ($dispatch_started) {
                 // Post-dispatch failure. NEVER release the claim.
-                $hold_post_dispatch(null, null);
+                $hold_post_dispatch();
             } else {
                 // Pre-dispatch failure (or never reached dispatching).
-                // Release the claim if we owned it.
-                $release_pre_dispatch();
+                // Release the claim if we owned it. Once the renewal order was
+                // begun, another plugin or the database failed on it: trying
+                // again would make and remove an order every hour.
+                $release_pre_dispatch($provider_order_id === null);
             }
             $logger->error(
                 'Unhandled per-parent error; continuing to next parent.',
@@ -826,83 +858,6 @@ class Scheduler
     }
 
     /**
-     * Whether nothing stands in the way of a new claim for this parent.
-     *
-     * A cycle that may have been sent, or that is held, stops the parent until it is
-     * settled. A claim left by a worker that ended before its POST never charged anyone: it
-     * is kept for reclaim_stale_claimed() when it is this same cycle, and removed otherwise,
-     * so the claim that is charged always records the period the customer pays for.
-     */
-    private static function may_open_cycle(
-        WC_Order $order,
-        CycleHistory $history,
-        string $cycle_key,
-        string $cycle_due_gmt,
-        string $period_end_gmt,
-        array $context
-    ): bool {
-        foreach ($history->open as $row) {
-            $state = (string) $row['state'];
-            if ($state === CycleClaim::STATE_CLAIMED && CycleClaim::is_stale_claimed($row)) {
-                $is_this_cycle = (string) $row['cycle_key'] === $cycle_key
-                    && (string) $row['cycle_due_gmt'] === $cycle_due_gmt
-                    && (string) $row['period_end_gmt'] === $period_end_gmt;
-                if ($is_this_cycle || self::remove_unsent_claim($order, $row)) {
-                    continue;
-                }
-            }
-            if ($state === CycleClaim::STATE_HELD) {
-                self::set_outcome(self::OUTCOME_HELD);
-            } elseif ($state === CycleClaim::STATE_DISPATCHING) {
-                self::set_outcome(self::OUTCOME_DISPATCHING_OR_AMBIGUOUS);
-            }
-            wc_get_logger()->info(
-                'The parent has an open cycle; no auto-deduct POST.',
-                $context + ['order_id' => $order->get_id(), 'cycle' => substr((string) $row['cycle_key'], 0, 12), 'state' => $state]
-            );
-            return false;
-        }
-        return true;
-    }
-
-    /**
-     * Removes a stale `claimed` row with the renewal order it may have made. An order that
-     * cannot be removed holds the cycle.
-     *
-     * @param array<string, mixed> $row Claim row.
-     * @return bool True when nothing of the attempt is left.
-     */
-    private static function remove_unsent_claim(WC_Order $order, array $row): bool
-    {
-        $parent_id = (int) $order->get_id();
-        $cycle_key = (string) $row['cycle_key'];
-        $owner_token = CycleClaim::new_owner_token();
-        if (!CycleClaim::reclaim_stale_claimed($cycle_key, $parent_id, $owner_token)) {
-            return false;
-        }
-        $row = CycleClaim::get($cycle_key);
-        if (is_array($row) && self::discard_leftover_order($parent_id, $row)) {
-            return CycleClaim::release_claimed($cycle_key, $owner_token);
-        }
-        self::set_outcome(self::OUTCOME_HELD);
-        CycleClaim::mark_held($cycle_key, $owner_token, null, null);
-        return false;
-    }
-
-    /**
-     * @param array<string, mixed> $row A claim that was never sent.
-     * @return bool True when it has no renewal order any more.
-     */
-    private static function discard_leftover_order(int $parent_id, array $row): bool
-    {
-        return empty($row['provider_order_id']) || RenewalOrder::discard_unsent(
-            $parent_id,
-            (string) $row['provider_order_id'],
-            empty($row['renewal_order_id']) ? null : (int) $row['renewal_order_id']
-        );
-    }
-
-    /**
      * Holds a due cycle without a request: it may already have been charged somewhere else.
      * A cycle that already has a claim row keeps it.
      */
@@ -912,6 +867,7 @@ class Scheduler
         string $cycle_due_gmt,
         string $period_end_gmt,
         string $reason,
+        string $message,
         array $context
     ): void {
         $parent_id = (int) $order->get_id();
@@ -923,10 +879,10 @@ class Scheduler
         ) {
             // The documented claimed→held path.
             self::set_outcome(self::OUTCOME_HELD);
-            CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+            OpenCycles::hold($parent_id, $cycle_key, $owner_token, $reason);
         }
         wc_get_logger()->warning(
-            $reason,
+            $message,
             $context + [
                 'order_id' => $parent_id,
                 'cycle'    => substr($cycle_key, 0, 12),
@@ -1043,7 +999,7 @@ class Scheduler
             return;
         }
         self::set_outcome(self::OUTCOME_HELD);
-        CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
+        OpenCycles::hold($parent_id, $cycle_key, $owner_token, OpenCycles::RESULT_UNKNOWN, $curl_errno, $http_code);
         wc_get_logger()->warning('Auto-deduct result not proven; cycle held for reconciliation.', $context + ['reason' => $reason]);
     }
 

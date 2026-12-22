@@ -31,6 +31,34 @@ final class AutoDeductPayload {
     }
 
     /**
+     * The customer details UPayments needs and this order does not have. They are never made
+     * up: UPayments refuses the charge, or sends its messages to somebody else.
+     *
+     * @param \WC_Order $parent Subscription parent.
+     * @return list<string> Of name, email, mobile.
+     */
+    public static function missing_customer_details($parent) {
+        $customer = self::customer($parent);
+        return array_keys(array_filter(array(
+            'name' => $customer['name'] === '',
+            'email' => is_email($customer['email']) === false,
+            'mobile' => $customer['mobile'] === '',
+        )));
+    }
+
+    /**
+     * @param \WC_Order $parent Subscription parent.
+     * @return array{name:string, email:string, mobile:string}
+     */
+    private static function customer($parent) {
+        return array(
+            'name'   => trim($parent->get_billing_first_name() . ' ' . $parent->get_billing_last_name()),
+            'email'  => trim((string) $parent->get_billing_email()),
+            'mobile' => (string) preg_replace('/\D+/', '', (string) $parent->get_billing_phone()),
+        );
+    }
+
+    /**
      * @param \WC_Order $parent            Subscription parent, for the customer's contact data.
      * @param string    $provider_order_id The renewal's own provider order ID.
      * @param int       $renewal_order_id  Renewal order ID; UPayments returns it as `reference`.
@@ -54,6 +82,7 @@ final class AutoDeductPayload {
             || $amount === '0'
             || CycleEconomics::canonical_currency($currency) !== $currency
             || $card_token === ''
+            || self::missing_customer_details($parent) !== array()
         ) {
             return null;
         }
@@ -66,12 +95,7 @@ final class AutoDeductPayload {
                 'reference'   => $order_reference,
             ),
             'reference' => array('id' => $renewal_reference),
-            'customer' => array(
-                'name'        => $parent->get_billing_first_name() . ' ' . $parent->get_billing_last_name(),
-                'email'       => $parent->get_billing_email(),
-                'mobile'      => preg_replace('/\D+/', '', (string) $parent->get_billing_phone()),
-                'uniqueToken' => $unique_token,
-            ),
+            'customer' => self::customer($parent) + array('uniqueToken' => $unique_token),
             'language' => 'en',
             'card' => array('token' => $card_token),
         ));

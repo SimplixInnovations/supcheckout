@@ -7,6 +7,7 @@ defined('ABSPATH') || exit;
 use Simplixi\SUPCheckout\Payment\OrderLock;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
+use Simplixi\SUPCheckout\Subscription\Cron\OpenCycles;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
@@ -69,6 +70,7 @@ final class LifecycleScheduler
         if ($parent_id <= 0) {
             return;
         }
+        OpenCycles::close_ended($order);
         $due = HistoricalEnrollment::next_run_at($order);
         if ($due !== null) {
             ActionSchedulerBridge::cancel_cycle_actions($parent_id, $due);

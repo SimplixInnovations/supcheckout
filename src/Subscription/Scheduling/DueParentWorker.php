@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Subscription\Scheduling;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
+use Simplixi\SUPCheckout\Subscription\Cron\OpenCycles;
 
 /**
  * Narrow due-parent worker. Orchestration only — charge authority stays
@@ -43,6 +44,7 @@ final class DueParentWorker
         if (!HistoricalEnrollment::parent_qualifies($order)) {
             self::log('not_eligible', $parent_id, 'parent_not_qualified', $queued_due, $attempt);
             ActionSchedulerBridge::cancel_cycle_actions($parent_id, $queued_due);
+            OpenCycles::close_ended($order);
             return;
         }
 

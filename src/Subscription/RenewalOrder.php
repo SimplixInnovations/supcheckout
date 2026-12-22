@@ -20,6 +20,7 @@ final class RenewalOrder {
     /** created_via of these orders. */
     public const CREATED_VIA = 'supcheckout_renewal';
     private const STATUS = 'on-hold';
+    private const LINE_TYPES = array('line_item', 'shipping', 'fee', 'tax');
     /** Statuses in which an order that was never sent may be removed. */
     private const UNSENT_STATUSES = array('on-hold', 'pending');
 
@@ -68,7 +69,7 @@ final class RenewalOrder {
         $order->set_payment_method_title('UPayments Auto Deduction');
         // Not the coupon lines: they would count as another use of the coupon. The line totals
         // already carry the discount.
-        foreach ($parent->get_items(array('line_item', 'shipping', 'fee', 'tax')) as $item) {
+        foreach ($parent->get_items(self::LINE_TYPES) as $item) {
             $copy = clone $item;
             $copy->set_id(0);
             // WooCommerce's record of the parent's own stock; kept, this order would reduce none.
@@ -94,7 +95,8 @@ final class RenewalOrder {
 
     /**
      * Whether the stored order is exactly the one the charge will be sent for. save() reports
-     * no failure, and another plugin can change an order while it is saved.
+     * no failure: when another plugin fails on it, WooCommerce keeps the order without its
+     * lines. Another plugin can also change an order while it is saved.
      *
      * @param int       $order_id          Renewal order ID.
      * @param \WC_Order $parent            Subscription parent.
@@ -112,7 +114,61 @@ final class RenewalOrder {
             && Keys::is_our_gateway((string) $order->get_payment_method())
             && $order->get_currency() === $parent->get_currency()
             && CycleEconomics::amounts_equal((string) $order->get_total(), $amount)
-            && $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META) === StatusVerifier::charge_amount_snapshot($provider_order_id, $amount, $currency);
+            && $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META) === StatusVerifier::charge_amount_snapshot($provider_order_id, $amount, $currency)
+            && self::content($order) === self::content(wc_get_order($parent->get_id()));
+    }
+
+    /**
+     * Everything the customer pays for in an order, and who pays, in a form that two stored
+     * orders with the same content share.
+     *
+     * @param mixed $order Order.
+     * @return array<string, mixed>|null Null for no order.
+     */
+    private static function content($order) {
+        if (!$order instanceof \WC_Order) {
+            return null;
+        }
+        $lines = array();
+        // Coupon lines stay out of the renewal on purpose (see create()).
+        foreach (self::LINE_TYPES as $type) {
+            $lines[$type] = array();
+            foreach ($order->get_items($type) as $item) {
+                $lines[$type][] = self::comparable(array_diff_key($item->get_data(), array('id' => 0, 'order_id' => 0, 'meta_data' => 0)));
+            }
+            sort($lines[$type]);
+        }
+        return array(
+            'lines' => $lines,
+            'totals' => self::comparable(array(
+                $order->get_total(),
+                $order->get_discount_total(),
+                $order->get_discount_tax(),
+                $order->get_shipping_total(),
+                $order->get_shipping_tax(),
+                $order->get_cart_tax(),
+                (int) $order->get_prices_include_tax(),
+            )),
+            'currency' => $order->get_currency(),
+            'customer' => self::comparable(array($order->get_customer_id(), $order->get_address('billing'), $order->get_address('shipping'))),
+        );
+    }
+
+    /**
+     * @param array<mixed> $values Values.
+     * @return string The same text for the same values: "5.000" is 5, and keys are in order.
+     */
+    private static function comparable(array $values) {
+        array_walk_recursive($values, static function (&$value) {
+            $value = is_scalar($value) || $value === null ? (string) $value : (string) wp_json_encode($value);
+            if (preg_match('/^-?[0-9]+\.[0-9]*\z/', $value) === 1) {
+                $value = rtrim(rtrim($value, '0'), '.');
+            }
+            // No amount at all is stored as an empty text by some setters.
+            $value = $value === '' || $value === '-0' ? '0' : $value;
+        });
+        ksort($values);
+        return (string) wp_json_encode($values);
     }
 
     /**

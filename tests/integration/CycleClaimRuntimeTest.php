@@ -13,6 +13,7 @@ require_once dirname(__DIR__, 2) . '/src/Subscription/CycleEconomics.php';
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleHistory;
+use Simplixi\SUPCheckout\Subscription\Cron\OpenCycles;
 
 // WordPress.org readiness B3: the journal table and schema option this store runs under
 // (supcheckout_billing_attempts / supcheckout_billing_cycle_schema_version on the fresh
@@ -127,9 +128,9 @@ supcheckout_cert_assert(
 // ---------------------------------------------------------------------------
 // 2b. Schema v2 → v3: every row and value stays, old rows read as "nothing recorded yet"
 // ---------------------------------------------------------------------------
-$v3_columns = array('provider_order_id', 'track_id', 'verify_runs', 'next_verify_gmt', 'period_end_gmt');
+$v3_columns = array('provider_order_id', 'track_id', 'verify_runs', 'next_verify_gmt', 'period_end_gmt', 'hold_reason', 'noted_gmt');
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
-$wpdb->query("ALTER TABLE {$table} DROP COLUMN provider_order_id, DROP COLUMN track_id, DROP COLUMN verify_runs, DROP COLUMN next_verify_gmt, DROP COLUMN period_end_gmt");
+$wpdb->query("ALTER TABLE {$table} DROP COLUMN provider_order_id, DROP COLUMN track_id, DROP COLUMN verify_runs, DROP COLUMN next_verify_gmt, DROP COLUMN period_end_gmt, DROP COLUMN hold_reason, DROP COLUMN noted_gmt");
 update_option($option_key, '2', false);
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
 $v2_rows = $wpdb->get_results("SELECT * FROM {$table} ORDER BY cycle_key", ARRAY_A);
@@ -145,13 +146,13 @@ $v3_rows = $wpdb->get_results("SELECT * FROM {$table} ORDER BY cycle_key", ARRAY
 foreach ($v2_rows as $i => $row) {
     supcheckout_cert_assert(array_diff_key($v3_rows[$i], array_flip($v3_columns)) === $row, 'v2: row ' . $row['state'] . ' keeps every value');
     supcheckout_cert_assert(
-        $v3_rows[$i]['provider_order_id'] === null && $v3_rows[$i]['track_id'] === null && $v3_rows[$i]['next_verify_gmt'] === null && $v3_rows[$i]['period_end_gmt'] === null && (int) $v3_rows[$i]['verify_runs'] === 0,
+        $v3_rows[$i]['provider_order_id'] === null && $v3_rows[$i]['track_id'] === null && $v3_rows[$i]['next_verify_gmt'] === null && $v3_rows[$i]['period_end_gmt'] === null && $v3_rows[$i]['hold_reason'] === null && $v3_rows[$i]['noted_gmt'] === null && (int) $v3_rows[$i]['verify_runs'] === 0,
         'v2: row ' . $row['state'] . ' has nothing recorded in the new columns'
     );
 }
 // An older version that finds a newer table: it inserts without the new columns, and its own
 // dbDelta() removes none of them.
-$old_schema = preg_replace('/^.*(provider_order_id|track_id|verify_runs|next_verify_gmt|period_end_gmt).*\n/m', '', CycleClaim::schema_sql($table, $wpdb->get_charset_collate()));
+$old_schema = preg_replace('/^.*(provider_order_id|track_id|verify_runs|next_verify_gmt|period_end_gmt|hold_reason|noted_gmt).*\n/m', '', CycleClaim::schema_sql($table, $wpdb->get_charset_collate()));
 dbDelta($old_schema);
 update_option($option_key, '2', false);
 supcheckout_cert_assert(CycleClaim::schema_ready(), 'downgrade: the v3 columns survive a version 2 schema check');
@@ -335,6 +336,22 @@ $history = CycleHistory::of(401);
 supcheckout_cert_assert($history->open === array() && $history->charged === 2 && $history->is_clear, 'history: two charged cycles, none open');
 supcheckout_cert_assert($history->paid_until === strtotime('2026-11-10 09:00:00 UTC'), 'history: the period of an old row is read from its key');
 supcheckout_cert_assert(CycleClaim::acquire_with_snapshot(CycleClaim::make_cycle_key(401, $history->charged + 1), 401, 'four', '2026-11-10 09:00:00', '10', 'KWD', '2027-05-10 09:00:00') === true, 'one-open: the next cycle can be claimed');
+
+// ---------------------------------------------------------------------------
+// 10. Only a hold that sent nothing can be released, and the merchant is told once
+// ---------------------------------------------------------------------------
+$unsent_key = CycleClaim::make_cycle_key(402, 1);
+CycleClaim::acquire($unsent_key, 402, 'unsent', '2026-02-01 00:00:00', '2026-03-01 00:00:00');
+supcheckout_cert_assert(CycleClaim::mark_held($unsent_key, 'unsent', null, null, OpenCycles::COPIES_DIFFER), 'hold: a cycle that was never sent is held with its reason');
+supcheckout_cert_assert(CycleClaim::mark_noted($unsent_key) && !CycleClaim::mark_noted($unsent_key), 'hold: one caller writes the note');
+$unsent = CycleClaim::get($unsent_key);
+supcheckout_cert_assert(!CycleClaim::release_unsent_hold(array('hold_reason' => OpenCycles::CUSTOMER_DETAILS) + $unsent), 'hold: not released for another reason than its own');
+supcheckout_cert_assert(CycleClaim::release_unsent_hold($unsent) && CycleClaim::get($unsent_key) === null, 'hold: released');
+$sent_key = CycleClaim::make_cycle_key(403, 1);
+CycleClaim::acquire_with_snapshot($sent_key, 403, 'sent', '2026-02-01 00:00:00', '10', 'KWD', '2026-03-01 00:00:00');
+CycleClaim::mark_dispatching($sent_key, 'sent');
+CycleClaim::mark_held($sent_key, 'sent', 0, 500, OpenCycles::COPIES_DIFFER);
+supcheckout_cert_assert(!CycleClaim::release_unsent_hold(CycleClaim::get($sent_key)), 'hold: a cycle that may have been sent stays, whatever its reason');
 
 supcheckout_cert_note('CycleClaimRuntimeTest complete: fresh install, v1 migration, partial repair, missing-table repair, idempotence, immutable reclaim, snapshot sensitivity, terminal safety');
 

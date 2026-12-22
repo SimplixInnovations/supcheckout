@@ -94,8 +94,8 @@ foreach (array('WCProductCustomType', 'ProductType') as $masked) {
     q12_assert(!q12_contains($q12_stubs, $masked), "analysis stubs do not mask the production product class: {$masked} (A6-06)");
 }
 
-q12_assert(q12_git_blob_sha($q12_root . '/src/Subscription/Cron/Scheduler.php') === 'e6077e6d70eafce72b1787d25e15ddb5e912001c', 'protected Scheduler blob remains exact');
-q12_assert(q12_git_blob_sha($q12_root . '/src/Subscription/Cron/CycleClaim.php') === '3319c75d693c1816c8af23aec47fd5d2be2efb22', 'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening');
+q12_assert(q12_git_blob_sha($q12_root . '/src/Subscription/Cron/Scheduler.php') === '58bb2eb38c432f03e85e3ce9aad51e5946e85b08', 'protected Scheduler blob remains exact');
+q12_assert(q12_git_blob_sha($q12_root . '/src/Subscription/Cron/CycleClaim.php') === '1e0af916c270874441d1ba407d45ed16863ab84b', 'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening');
 
 q12_assert(q12_contains($workflow, 'quality-platform-subscription-product-type-harness.php'), 'Q12 harness is mandatory in Quality Gates');
 q12_assert(q12_contains($workflow, 'if: ${{ always() }}'), 'protected H12 aggregator still always runs');

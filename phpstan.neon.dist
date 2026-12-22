@@ -86,6 +86,7 @@ parameters:
         - src/Subscription/Composition.php
         - src/Subscription/Cron/CycleClaim.php
         - src/Subscription/Cron/CycleHistory.php
+        - src/Subscription/Cron/OpenCycles.php
         - src/Subscription/Cron/Scheduler.php
         - src/Subscription/CycleEconomics.php
         - src/Subscription/Helpers/Utils.php

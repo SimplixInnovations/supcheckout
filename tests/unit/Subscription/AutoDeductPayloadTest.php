@@ -230,11 +230,49 @@ final class AutoDeductPayloadTest extends TestCase {
         return array(
             'no Secret Key' => array('secret', ''),
             'the parent is cancelled while the order is created' => array('cancelled', ''),
-            'creating the order fails' => array('insert', ''),
-            'the order cannot be attached to the claim' => array('attach', ''),
-            'the dispatch marker cannot be written' => array('dispatch', ''),
+            // Trying these again every hour would make and remove an order each time.
+            'creating the order fails' => array('insert', 'held'),
+            'the order cannot be attached to the claim' => array('attach', 'held'),
+            'the dispatch marker cannot be written' => array('dispatch', 'held'),
             'another plugin makes the new order payable' => array('payable', 'held'),
+            'another plugin fails after the order is saved' => array('after', 'held'),
+            'the order is saved without its lines' => array('lines', 'held'),
+            'another plugin changes a line' => array('line_total', 'held'),
+            'another plugin adds a line' => array('extra_line', 'held'),
+            'another plugin changes a total' => array('shipping_total', 'held'),
+            'another plugin changes the currency' => array('currency', 'held'),
+            'another plugin changes the customer' => array('customer', 'held'),
+            'another plugin changes the billing details' => array('address', 'held'),
         );
+    }
+
+    /** The hold is final and told once: no second order, no charge. */
+    #[DataProvider('order_failures')]
+    public function test_a_renewal_order_that_fails_is_not_tried_again(string $refusal): void {
+        self::parent();
+        self::refuse($refusal);
+        $created = 0;
+        $before = \WC_Order::$before_insert;
+        \WC_Order::$before_insert = static function ($order) use (&$created, $before) {
+            $created++;
+            if ($before !== null) {
+                $before($order);
+            }
+        };
+
+        for ($run = 0; $run < 4; $run++) {
+            self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
+            self::age_claims();
+        }
+
+        self::assertSame(1, $created);
+        self::assertSame(array(), \supcheckout_test_auto_deduct_posts());
+        self::assertCount(1, \WC_Order::$saved[self::PARENT]['notes']);
+        self::assertStringContainsString('no charge was sent', \WC_Order::$saved[self::PARENT]['notes'][0]);
+    }
+
+    public static function order_failures(): array {
+        return array('while it is saved' => array('insert'), 'after it is saved' => array('after'), 'without its lines' => array('lines'));
     }
 
     private static function refuse(string $refusal): void {
@@ -260,6 +298,30 @@ final class AutoDeductPayloadTest extends TestCase {
                 break;
             case 'dispatch':
                 $fail_write('dispatched_gmt');
+                break;
+            case 'after':
+                \WC_Order::$after_insert = static function () { throw new \Error('another plugin'); };
+                break;
+            case 'lines':
+                \WC_Order::$lose_items = true;
+                break;
+            case 'line_total':
+                \WC_Order::$after_insert = static function ($id) { \WC_Order::$saved[$id]['items'][0] = new \SUPCheckout_Test_Order_Item(21, 'line_item', 'custom_type', array(), array('name' => 'line_item 11', 'total' => '4.000')); };
+                break;
+            case 'extra_line':
+                \WC_Order::$after_insert = static function ($id) { \WC_Order::$saved[$id]['items'][] = new \SUPCheckout_Test_Order_Item(22, 'fee'); };
+                break;
+            case 'shipping_total':
+                \WC_Order::$after_insert = static function ($id) { \WC_Order::$saved[$id]['props']['shipping_total'] = '1'; };
+                break;
+            case 'currency':
+                \WC_Order::$after_insert = static function ($id) { \WC_Order::$saved[$id]['currency'] = 'USD'; };
+                break;
+            case 'customer':
+                \WC_Order::$after_insert = static function ($id) { \WC_Order::$saved[$id]['customer'] = 8; };
+                break;
+            case 'address':
+                \WC_Order::$after_insert = static function ($id) { \WC_Order::$saved[$id]['address']['billing'] = array('email' => 'someone@example.test'); };
                 break;
             case 'payable':
                 \WC_Order::$after_insert = static function ($id) { \WC_Order::$saved[$id]['status'] = 'pending'; };

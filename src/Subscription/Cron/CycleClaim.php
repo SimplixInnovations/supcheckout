@@ -31,7 +31,8 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  *   dispatching   — This worker has crossed the point where an auto-deduct
  *                   POST may have reached UPayments. Never auto-released.
  *   held          — Post-dispatch outcome is ambiguous or unsafe for
- *                   automatic retry. Never auto-released.
+ *                   automatic retry. Never auto-released, except a hold that
+ *                   certainly sent nothing (release_unsent_hold()).
  *   resolved      — Local renewal persisted and parent last_billed_at
  *                   advanced. Never auto-released.
  *
@@ -60,7 +61,8 @@ class CycleClaim
      * snapshot. `provider_order_id`, `track_id`, `verify_runs` and
      * `next_verify_gmt` (v3) tie one charge to its own renewal order and say
      * when UPayments is asked about it; `period_end_gmt` (v3) is the end of
-     * the period it pays for. The remaining columns are the durable
+     * the period it pays for, `hold_reason` (v3) says why a cycle is held and
+     * `noted_gmt` (v3) when the merchant was told. The remaining columns are the durable
      * claim identity and state machine required by every journal mutation.
      *
      * @return string[]
@@ -83,6 +85,8 @@ class CycleClaim
             'verify_runs',
             'next_verify_gmt',
             'period_end_gmt',
+            'hold_reason',
+            'noted_gmt',
         );
     }
 
@@ -223,6 +227,8 @@ class CycleClaim
             verify_runs      int             NOT NULL DEFAULT 0,
             next_verify_gmt  datetime        NULL,
             period_end_gmt   datetime        NULL,
+            hold_reason      varchar(40)     NULL,
+            noted_gmt        datetime        NULL,
             PRIMARY KEY  (cycle_key),
             KEY idx_parent (parent_order_id),
             KEY idx_state  (state)
@@ -236,8 +242,12 @@ class CycleClaim
      */
     public static function table_exists(): bool
     {
+        return self::is_table(self::table_name());
+    }
+
+    private static function is_table(string $table): bool
+    {
         global $wpdb;
-        $table = self::table_name();
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Schema-existence probe for the plugin-owned billing-attempt journal; caching would make migration/runtime readiness stale.
         $found = $wpdb->get_var(
@@ -843,13 +853,14 @@ class CycleClaim
      *                     that differ (A5-01), or a claim whose snapshot or
      *                     renewal order cannot be trusted.
      *
-     * Never auto-released.
+     * @param string $reason One of OpenCycles' reasons.
      */
     public static function mark_held(
         string $cycle_key,
         string $owner_token,
         ?int $curl_errno = null,
-        ?int $http_status = null
+        ?int $http_status = null,
+        string $reason = ''
     ): bool {
         global $wpdb;
         $table   = self::table_for($cycle_key, $owner_token);
@@ -862,7 +873,8 @@ class CycleClaim
                     SET state = %s,
                         updated_gmt = %s,
                         curl_errno = %d,
-                        http_status = %d
+                        http_status = %d,
+                        hold_reason = %s
                     WHERE cycle_key = %s
                       AND owner_token = %s
                       AND state IN (%s, %s)",
@@ -871,6 +883,7 @@ class CycleClaim
                 $now_gmt,
                 null === $curl_errno ? 0 : $curl_errno,
                 null === $http_status ? 0 : $http_status,
+                $reason,
                 $cycle_key,
                 $owner_token,
                 self::STATE_CLAIMED,
@@ -967,6 +980,92 @@ class CycleClaim
             self::unpin($cycle_key, $owner_token);
         }
         return $deleted === 1;
+    }
+
+    /**
+     * Deletes a held row that certainly sent no request: it has no dispatch time, no track
+     * and no payment, and its hold_reason still is the one the caller judged.
+     *
+     * During and after a takeover the other table may hold a copy of the row. The copy goes
+     * first: a rollback never removes a held row, so one that stayed would stop it.
+     *
+     * @param array<string, mixed> $row The held row, as read.
+     */
+    public static function release_unsent_hold(array $row): bool
+    {
+        global $wpdb;
+        if (Quiesce::is_active()) {
+            return false;
+        }
+        $cycle_key = (string) $row['cycle_key'];
+        $table     = self::table_for($cycle_key);
+        $copy      = self::other_table($table);
+        if ($copy !== null) {
+            // Only columns of the first schema: that table may be an old one.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded delete in the plugin-owned billing-attempt journal.
+            $wpdb->query($wpdb->prepare(
+                "DELETE FROM %i
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND dispatched_gmt IS NULL",
+                $copy, $cycle_key, (string) $row['owner_token'], self::STATE_HELD
+            ));
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded delete in the plugin-owned billing-attempt journal.
+        return (int) $wpdb->query($wpdb->prepare(
+            "DELETE FROM %i
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND hold_reason = %s
+                      AND dispatched_gmt IS NULL
+                      AND track_id IS NULL
+                      AND payment_id IS NULL",
+            $table, $cycle_key, (string) $row['owner_token'], self::STATE_HELD, (string) $row['hold_reason']
+        )) === 1;
+    }
+
+    /**
+     * Marks that the merchant is told about a held cycle.
+     *
+     * @return bool True for the one caller that writes the note.
+     */
+    public static function mark_noted(string $cycle_key): bool
+    {
+        global $wpdb;
+        if (Quiesce::is_active()) {
+            // The table is being copied. The next pass over the parent writes the note.
+            return false;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a compare-and-set in the plugin-owned billing-attempt journal.
+        return (int) $wpdb->query($wpdb->prepare(
+            "UPDATE %i
+                    SET noted_gmt = %s
+                    WHERE cycle_key = %s
+                      AND state = %s
+                      AND noted_gmt IS NULL",
+            self::table_for($cycle_key), current_time('mysql', true), $cycle_key, self::STATE_HELD
+        )) === 1;
+    }
+
+    /**
+     * The billing table of the other name, when a takeover may have copied rows between them.
+     */
+    private static function other_table(string $table): ?string
+    {
+        global $wpdb;
+        if (TakeoverState::get()['status'] === TakeoverState::IDLE) {
+            return null;
+        }
+        foreach (Keys::tables() as $legacy => $new) {
+            foreach ([$wpdb->prefix . $legacy, $wpdb->prefix . $new] as $name) {
+                if ($name !== $table && self::is_table($name)) {
+                    return $name;
+                }
+            }
+        }
+        return null;
     }
 
     /**

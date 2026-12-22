@@ -239,6 +239,12 @@ if (!function_exists('wc_get_logger')) {
         };
     }
 }
+if (!function_exists('_x')) {
+    function _x($text, $context, $domain = 'default') { return $text; }
+}
+if (!function_exists('is_email')) {
+    function is_email($email) { return filter_var($email, FILTER_VALIDATE_EMAIL); }
+}
 if (!function_exists('wp_generate_uuid4')) {
     function wp_generate_uuid4() { return bin2hex(random_bytes(16)); }
 }
