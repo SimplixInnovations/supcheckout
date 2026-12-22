@@ -35,6 +35,8 @@ final class FakeCopyStore implements FinalizeStore {
     public $columns = array('cycle_key', 'parent_order_id', 'owner_token', 'state', 'payment_id');
     /** @var list<string> */
     public $new_columns = array('cycle_key', 'parent_order_id', 'owner_token', 'state', 'payment_id');
+    /** @var list<string> Columns creating a table adds when it lacks them, as dbDelta() does. */
+    public $schema_columns = array();
     /** @var callable|null function (int $order_id): void, called before an order is loaded. */
     public $on_load_order = null;
     /** @var callable|null function (int $product_id): void, called before a product is loaded. */
@@ -163,6 +165,7 @@ final class FakeCopyStore implements FinalizeStore {
     public function create_new_table() {
         ++$this->table_creates;
         $this->new_table_exists = true;
+        $this->new_columns = array_values(array_unique(array_merge($this->new_columns, $this->schema_columns)));
         return true;
     }
 
@@ -347,6 +350,7 @@ final class FakeCopyStore implements FinalizeStore {
             return $this->create_new_table();
         }
         $this->legacy_table_exists = true;
+        $this->columns = array_values(array_unique(array_merge($this->columns, $this->schema_columns)));
         return true;
     }
 

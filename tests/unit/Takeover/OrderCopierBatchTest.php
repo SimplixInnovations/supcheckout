@@ -469,6 +469,33 @@ final class OrderCopierBatchTest extends TestCase {
         self::assertSame(array(), $this->store->tables['new']);
     }
 
+    /** An update between two copy steps: the legacy table got the new columns, the copy has not. */
+    public function test_a_new_table_from_an_older_version_gets_the_current_columns_before_the_copy(): void {
+        $this->store->schema_columns = array('cycle_key', 'parent_order_id', 'owner_token', 'state', 'payment_id', 'track_id');
+        $this->store->columns = $this->store->schema_columns;
+        $this->store->add_legacy_row(self::row(1, 'dispatching') + array('track_id' => 'track-1'));
+        $this->store->new_table_exists = true;
+
+        $statuses = $this->run_to_end();
+
+        self::assertSame('verified', end($statuses));
+        self::assertSame($this->store->tables['legacy'], $this->store->tables['new'], 'the track is copied with the row');
+    }
+
+    public function test_a_v2_table_is_copied_into_a_v3_table_without_losing_a_row(): void {
+        for ($i = 1; $i <= 3; $i++) {
+            $this->store->add_legacy_row(self::row($i, 'held'));
+        }
+        $this->store->schema_columns = array_merge($this->store->new_columns, array('track_id'));
+
+        $statuses = $this->run_to_end();
+
+        self::assertSame('verified', end($statuses));
+        self::assertContains('track_id', $this->store->new_columns);
+        self::assertCount(3, $this->store->tables['new']);
+        self::assertSame(array(), array_diff_key($this->store->tables['legacy'], $this->store->tables['new']));
+    }
+
     /** @return list<string> Every status returned until the runner stops continuing. */
     private function run_to_end(): array {
         $statuses = array();

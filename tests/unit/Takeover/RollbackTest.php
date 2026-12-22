@@ -749,6 +749,20 @@ final class RollbackTest extends TestCase {
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
     }
 
+    /** An update after the cutover: only the table in use got the new columns. */
+    public function test_a_legacy_table_without_the_new_columns_gets_them_before_the_back_sync(): void {
+        $this->seed_cut_over();
+        $this->store->schema_columns = array_merge($this->store->columns, array('track_id'));
+        $this->store->new_columns = $this->store->schema_columns;
+        $this->store->tables['new'][self::key('1')]['track_id'] = 'track-1';
+
+        $result = $this->rollback()->run();
+
+        self::assertNull($result['error'] ?? null, (string) json_encode($result));
+        self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
+        self::assertSame('track-1', $this->store->tables['legacy'][self::key('1')]['track_id'], 'the track survives the rollback');
+    }
+
     public function test_a_table_that_does_not_back_sync_keeps_the_store_cut_over(): void {
         $paid = $this->seed_cut_over();
         $this->store->fail_replace = true;
