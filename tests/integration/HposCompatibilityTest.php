@@ -159,6 +159,11 @@ supcheckout_cert_assert(false === $has_overlap(), 'other users, old Charges and 
 $guest_order = $charged_order(0, $card_customer, array($card_now));
 supcheckout_cert_assert(true === $has_overlap(), 'a Charge of the same user on an order without a customer overlaps');
 $guest_order->delete(true);
+$old_order = $charged_order(0, $card_customer, array($card_now - 8 * DAY_IN_SECONDS));
+$privacy_store = new \Simplixi\SUPCheckout\Privacy\WordPressPersonalDataStore();
+supcheckout_cert_assert(array((int) $old_order->get_id()) === $privacy_store->charged_order_ids($card_customer, true, 10), 'the eraser finds only old payment times, on any order');
+$old_order->delete(true);
+supcheckout_cert_assert(1 === count($privacy_store->charged_order_ids($card_customer, false, 1)), 'the eraser sees that recent payment times stay');
 supcheckout_cert_assert(false === $has_overlap(), 'a deleted order no longer overlaps');
 $card_overlap = $charged_order($card_customer, $card_customer, array($card_now - HOUR_IN_SECONDS));
 supcheckout_cert_assert(true === $has_overlap(), 'an earlier open Charge overlaps');

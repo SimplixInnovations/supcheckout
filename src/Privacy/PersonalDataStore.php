@@ -28,6 +28,17 @@ interface PersonalDataStore {
     public function order_ids($email, $user_id, $page, $per_page);
 
     /**
+     * Orders that hold a payment time of this user (Subscription\RenewalCardBaseline),
+     * whoever they belong to, lowest ID first.
+     *
+     * @param int  $user_id Paying user.
+     * @param bool $old     True: times no card check needs any more. False: the recent ones.
+     * @param int  $limit   Most orders to return.
+     * @return list<int>
+     */
+    public function charged_order_ids($user_id, $old, $limit);
+
+    /**
      * @param int $order_id Order ID.
      * @return object|null The order (get_id, get_order_number, get_meta, delete_meta_data, save).
      */

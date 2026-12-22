@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Privacy;
 
+use Simplixi\SUPCheckout\Subscription\RenewalCardBaseline;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Preflight;
@@ -39,6 +40,13 @@ final class WordPressPersonalDataStore implements PersonalDataStore {
             'return' => 'ids',
         ));
         return is_array($ids) ? array_values(array_map('intval', $ids)) : array();
+    }
+
+    public function charged_order_ids($user_id, $old, $limit) {
+        if (!function_exists('wc_get_orders')) {
+            return array();
+        }
+        return RenewalCardBaseline::charged_order_ids((int) $user_id, $old ? '<' : '>=', RenewalCardBaseline::needed_since(), (int) $limit) ?? array();
     }
 
     public function order($order_id) {

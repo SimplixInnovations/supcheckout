@@ -121,6 +121,67 @@ final class PersonalDataTest extends TestCase {
         self::assertArrayNotHasKey('_upay_customer_unique_token', $store->orders[102]->meta, 'without a card this subscription cannot renew');
     }
 
+    public function test_erase_says_that_it_keeps_recent_payment_times(): void {
+        $store = self::store();
+        $store->orders = array(101 => new FakeOrder(101, array('_supcheckout_token_charge_v1_7' => array((time() - 86400) . '.000001'))));
+
+        $result = PersonalData::erase_with($store, self::EMAIL, 1);
+
+        self::assertTrue($result['items_retained']);
+        self::assertFalse($result['items_removed']);
+        self::assertSame(array(self::KEPT_TIMES), $result['messages']);
+        self::assertTrue($result['done']);
+
+        $store->orders[101]->meta['_supcheckout_token_charge_v1_7'] = array('1700000000.000001');
+        self::assertSame(array(), PersonalData::erase_with($store, self::EMAIL, 1)['messages'], 'nothing was kept');
+    }
+
+    public function test_erase_reaches_payment_times_on_orders_of_other_people(): void {
+        $store = self::store();
+        $count = PersonalData::PAGE_SIZE + 2;
+        for ($id = 201; $id < 201 + $count; $id++) {
+            $store->other_orders[$id] = new FakeOrder($id, array(
+                '_supcheckout_token_charge_v1_7' => array('1700000000.000001'),
+                '_supcheckout_token_charge_v1_8' => array('1700000000.000001'),
+                '_upay_customer_unique_token' => self::CUSTOMER,
+            ));
+        }
+
+        $first = PersonalData::erase_with($store, self::EMAIL, 1);
+        self::assertFalse($first['done']);
+        self::assertTrue($first['items_removed']);
+        $second = PersonalData::erase_with($store, self::EMAIL, 2);
+        self::assertTrue($second['done']);
+
+        foreach ($store->other_orders as $order) {
+            self::assertSame(array(
+                '_supcheckout_token_charge_v1_7' => array(),
+                '_supcheckout_token_charge_v1_8' => array('1700000000.000001'),
+                '_upay_customer_unique_token' => self::CUSTOMER,
+            ), $order->meta, 'nothing else of the other person changes');
+        }
+    }
+
+    public function test_erase_ends_when_an_order_cannot_be_changed(): void {
+        $store = self::store();
+        $store->unreadable = range(301, 300 + PersonalData::PAGE_SIZE);
+
+        $result = PersonalData::erase_with($store, self::EMAIL, 1);
+
+        self::assertTrue($result['done']);
+        self::assertTrue($result['items_retained']);
+    }
+
+    public function test_erase_for_a_guest_looks_for_no_payment_times(): void {
+        $store = self::store();
+        $store->user_id = null;
+        $store->unreadable = array(301);
+
+        self::assertFalse(PersonalData::erase_with($store, self::EMAIL, 1)['items_retained']);
+    }
+
+    private const KEPT_TIMES = 'Kept the times of the shopper\'s UPayments payments in the last 7 days: an unfinished check of a renewal card may still need them. Run the erase tool again after 7 days to remove them.';
+
     public function test_erase_saves_an_order_that_held_only_old_payment_times(): void {
         $store = self::store();
         $store->orders = array(101 => new FakeOrder(101, array('_supcheckout_token_charge_v1_7' => array('1700000000.000001'))));
@@ -387,6 +448,10 @@ final class FakeStore implements PersonalDataStore {
     public $user_meta = array(7 => array());
     /** @var array<int, FakeOrder> */
     public $orders = array();
+    /** @var array<int, FakeOrder> Orders of other people that this user paid. */
+    public $other_orders = array();
+    /** @var list<int> Orders with payment times that cannot be loaded. */
+    public $unreadable = array();
     /** @var bool */
     public $official_evidence = true;
     /** @var int */
@@ -408,7 +473,20 @@ final class FakeStore implements PersonalDataStore {
     }
 
     public function order($order_id) {
-        return isset($this->orders[$order_id]) ? $this->orders[$order_id] : null;
+        return ($this->orders + $this->other_orders)[$order_id] ?? null;
+    }
+
+    public function charged_order_ids($user_id, $old, $limit) {
+        $ids = $this->unreadable;
+        foreach ($this->orders + $this->other_orders as $id => $order) {
+            foreach ($order->meta['_supcheckout_token_charge_v1_' . $user_id] ?? array() as $time) {
+                if (((int) $time < time() - 7 * 86400) === $old) {
+                    $ids[] = $id;
+                    break;
+                }
+            }
+        }
+        return array_slice($ids, 0, $limit);
     }
 
     public function user_meta($user_id) {

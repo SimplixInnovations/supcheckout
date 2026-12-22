@@ -196,10 +196,47 @@ final class PersonalData {
         foreach ($ids as $order_id) {
             $order = $store->order($order_id);
             if ($order !== null) {
-                $result = self::erase_order($order, $user_id, $result);
+                $result = self::erase_order($order, $result);
             }
         }
         $result['done'] = count($ids) < self::PAGE_SIZE;
+        return $result['done'] && $user_id !== null ? self::erase_payment_times($store, $user_id, $result) : $result;
+    }
+
+    /**
+     * When this shopper paid with the customer token: one bounded batch of orders per request,
+     * after the shopper's own orders. The orders can belong to somebody else; nothing else on
+     * them is touched. Recent times stay, because an open card check can still need them.
+     *
+     * @param PersonalDataStore    $store   Store.
+     * @param int                  $user_id The shopper's account.
+     * @param array<string, mixed> $result  Result so far.
+     * @return array{items_removed: bool, items_retained: bool, messages: list<string>, done: bool}
+     */
+    private static function erase_payment_times(PersonalDataStore $store, $user_id, array $result) {
+        $ids = $store->charged_order_ids($user_id, true, self::PAGE_SIZE);
+        foreach ($ids as $order_id) {
+            $order = $store->order($order_id);
+            if ($order !== null && RenewalCardBaseline::forget_old_charges($order, $user_id)) {
+                $order->save();
+                $result['items_removed'] = true;
+            }
+        }
+        // WordPress asks for the next page until it is done, so a batch that did not change
+        // anything has to end it.
+        $left = $ids === array() ? array() : $store->charged_order_ids($user_id, true, self::PAGE_SIZE);
+        if ($left !== array() && $left !== $ids) {
+            $result['done'] = false;
+            return $result;
+        }
+        if ($left !== array()) {
+            $result['items_retained'] = true;
+            $result['messages'][] = __('Could not remove every time of the shopper\'s UPayments payments. Run the erase tool again.', 'supcheckout');
+        }
+        if ($store->charged_order_ids($user_id, false, 1) !== array()) {
+            $result['items_retained'] = true;
+            $result['messages'][] = __('Kept the times of the shopper\'s UPayments payments in the last 7 days: an unfinished check of a renewal card may still need them. Run the erase tool again after 7 days to remove them.', 'supcheckout');
+        }
         return $result;
     }
 
@@ -252,12 +289,11 @@ final class PersonalData {
     }
 
     /**
-     * @param object               $order   Order.
-     * @param int|null             $user_id The shopper's account, if any.
-     * @param array<string, mixed> $result  Result so far.
+     * @param object               $order  Order.
+     * @param array<string, mixed> $result Result so far.
      * @return array{items_removed: bool, items_retained: bool, messages: list<string>, done: bool}
      */
-    private static function erase_order($order, $user_id, array $result) {
+    private static function erase_order($order, array $result) {
         $number = (string) $order->get_order_number();
         // Payment-session identifiers kept for up to 48 hours to find a lost callback.
         if (ChargeLookup::forget($order)) {
@@ -271,11 +307,6 @@ final class PersonalData {
                 $order->save();
                 $result['items_removed'] = true;
             }
-        }
-        // When this person paid with the customer token; recent times stay for open card checks.
-        if ($user_id !== null && RenewalCardBaseline::forget_old_charges($order, $user_id)) {
-            $order->save();
-            $result['items_removed'] = true;
         }
         $has_tokens = self::order_value($order, '_upay_credit_card_token') !== '' || self::order_value($order, '_upay_customer_unique_token') !== '';
         if ($has_tokens && self::is_active_subscription($order)) {
