@@ -92,6 +92,15 @@ if (!class_exists('WC_Order', false)) {
 
         public function get_meta($key, $single = true)
         {
+            if (!$single) {
+                return array_key_exists($key, $this->meta) ? array(new class($this->meta[$key]) {
+                    /** @var mixed */
+                    private $value;
+                    public function __construct($value) { $this->value = $value; }
+                    /** @return array<string, mixed> */
+                    public function get_data() { return array('value' => $this->value); }
+                }) : array();
+            }
             return array_key_exists($key, $this->meta) ? $this->meta[$key] : '';
         }
 

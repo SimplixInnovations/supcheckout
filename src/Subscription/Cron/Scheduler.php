@@ -22,6 +22,7 @@ require_once __DIR__ . '/CycleClaim.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalCardAuthority.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/CycleEconomics.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductResultVerifier.php';
+require_once dirname(__DIR__, 3) . '/src/Subscription/BillingStateDivergence.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/ActionSchedulerBridge.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/HistoricalEnrollment.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/DueParentWorker.php';
@@ -31,6 +32,7 @@ use Simplixi\SUPCheckout\Provider\RequestSigner;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
+use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\RenewalCardAuthority;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
@@ -383,57 +385,28 @@ class Scheduler
             // NOT clear _upay_last_attempt_at automatically.
             $legacy_last_attempt = (string) Keys::read_order_meta($order, '_upay_last_attempt_at');
             if ($legacy_last_attempt !== '') {
-                $cycle_due_gmt = CycleClaim::format_gmt_datetime($next_billing_date);
-                $cycle_key = CycleClaim::make_cycle_key(
-                    (int) $order->get_id(),
-                    $next_billing_date->getTimestamp(),
+                self::hold_unsent_cycle(
+                    $order,
+                    $next_billing_date,
                     (string) $subscriptionPlan,
-                    (int) $subscriptionInterval
+                    $subscriptionInterval,
+                    'Legacy unresolved subscription attempt detected; cycle held for reconciliation.',
+                    $context
                 );
-                $owner_token = CycleClaim::new_owner_token();
-
-                $legacy_acquired = CycleClaim::acquire(
-                    $cycle_key,
-                    (int) $order->get_id(),
-                    $owner_token,
-                    $cycle_due_gmt
-                );
-                if (!$legacy_acquired) {
-                    // Stale reclaim is the only allowed second chance.
-                    // Reclaim never rewrites immutable cycle intent.
-                    $legacy_acquired = CycleClaim::reclaim_stale_claimed(
-                        $cycle_key,
-                        (int) $order->get_id(),
-                        $owner_token
-                    );
-                }
-
-                if ($legacy_acquired) {
-                    $claim_owned = true;
-                    // Transition the newly-owned CLAIMED row to HELD via the
-                    // documented claimed→held migration path.
-                    self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
-                    $claim_owned = false;
-                    $logger->warning(
-                        'Legacy unresolved subscription attempt detected; cycle held for reconciliation.',
-                        $context + [
-                            'order_id' => $order->get_id(),
-                            'cycle'    => substr($cycle_key, 0, 12),
-                        ]
-                    );
-                } else {
-                    // A claim row already exists in some state (held /
-                    // dispatching / resolved). Send ZERO POSTs and rely on
-                    // the existing row.
-                    $logger->warning(
-                        'Legacy unresolved attempt with existing cycle row; cycle held for reconciliation.',
-                        $context + [
-                            'order_id' => $order->get_id(),
-                            'cycle'    => substr($cycle_key, 0, 12),
-                        ]
-                    );
-                }
                 return; // Zero POSTs. The legacy guard ends processing.
+            }
+
+            // ---- A5-01: the two takeover copies of the billing state must agree ----
+            if (BillingStateDivergence::found($order)) {
+                self::hold_unsent_cycle(
+                    $order,
+                    $next_billing_date,
+                    (string) $subscriptionPlan,
+                    $subscriptionInterval,
+                    'The takeover copies of the billing dates or status differ; cycle held for reconciliation.',
+                    $context
+                );
+                return; // Zero POSTs: another plugin may have billed this cycle.
             }
 
             // R3: only an explicitly persisted renewal card token is eligible.
@@ -775,6 +748,39 @@ class Scheduler
                 ]
             );
         }
+    }
+
+    /**
+     * Holds a due cycle without a request: it may already have been charged somewhere else.
+     * A cycle that already has a claim row keeps it.
+     */
+    private static function hold_unsent_cycle(
+        WC_Order $order,
+        DateTime $next_billing_date,
+        string $plan,
+        int $interval,
+        string $reason,
+        array $context
+    ): void {
+        $parent_id = (int) $order->get_id();
+        $cycle_key = CycleClaim::make_cycle_key($parent_id, $next_billing_date->getTimestamp(), $plan, $interval);
+        $owner_token = CycleClaim::new_owner_token();
+        // Stale reclaim is the only allowed second chance. Reclaim never
+        // rewrites immutable cycle intent.
+        if (CycleClaim::acquire($cycle_key, $parent_id, $owner_token, CycleClaim::format_gmt_datetime($next_billing_date))
+            || CycleClaim::reclaim_stale_claimed($cycle_key, $parent_id, $owner_token)
+        ) {
+            // The documented claimed→held path.
+            self::set_outcome(self::OUTCOME_HELD);
+            CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+        }
+        wc_get_logger()->warning(
+            $reason,
+            $context + [
+                'order_id' => $parent_id,
+                'cycle'    => substr($cycle_key, 0, 12),
+            ]
+        );
     }
 
     /**
@@ -1343,6 +1349,11 @@ class Scheduler
 
         $subscription_status = Keys::read_order_meta($fresh, '_upay_subscription_status') ?: 'active';
         if ($subscription_status !== 'active') {
+            return false;
+        }
+
+        // A5-01: another plugin may have billed the parent since the claim.
+        if (BillingStateDivergence::found($fresh)) {
             return false;
         }
 

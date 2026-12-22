@@ -791,12 +791,11 @@ class CycleClaim
      *
      * Acceptable from:
      *   - `dispatching` — NORMAL new-flow post-dispatch hold.
-     *   - `claimed`     — ONLY for the LEGACY AMBIGUOUS ATTEMPT MIGRATION
-     *                     guard: a due parent that already has a non-empty
-     *                     historical `_upay_last_attempt_at` but no cycle
-     *                     row is HELD before any POST is attempted. The
-     *                     current Scheduler never performs this transition
-     *                     from `claimed` for any other reason.
+     *   - `claimed`     — a cycle that must not be charged and must not be
+     *                     tried again either, held before any POST: a
+     *                     historical `_upay_last_attempt_at`, takeover copies
+     *                     that differ (A5-01), or a claim whose snapshot or
+     *                     renewal order cannot be trusted.
      *
      * Never auto-released.
      */
