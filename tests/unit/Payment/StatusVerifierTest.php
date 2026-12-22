@@ -402,6 +402,42 @@ final class StatusVerifierTest extends TestCase {
         }
     }
 
+    public function test_only_a_json_true_flag_makes_a_result_terminal(): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $classes = array(
+            'CAPTURED' => ProviderResult::CAPTURED,
+            'NOT CAPTURED' => ProviderResult::FAILED,
+            'CANCELED' => ProviderResult::CANCELLED,
+            'PENDING' => ProviderResult::PENDING,
+            'REFUND' => ProviderResult::INDETERMINATE,
+        );
+        foreach ($classes as $provider_result => $classification) {
+            $transaction = $this->transaction($order, $provider_result);
+            foreach (array(false, 0, 1, '0', '1', 'true', '', null, array(true)) as $flag) {
+                $flagged = array('isTerminalStatus' => $flag) + $transaction;
+                $bound = StatusVerifier::bind_transaction($gateway, $order, 'track-abc', $flagged);
+                self::assertSame(array(true, $classification, false), array($bound['bound'], $bound['classification'], $bound['terminal']), $provider_result . ' ' . var_export($flag, true));
+            }
+            $absent = StatusVerifier::bind_transaction($gateway, $order, 'track-abc', $transaction);
+            self::assertSame(array(true, $classification, false), array($absent['bound'], $absent['classification'], $absent['terminal']), $provider_result . ' without the flag');
+            $final = StatusVerifier::bind_transaction($gateway, $order, 'track-abc', array('isTerminalStatus' => true) + $transaction);
+            self::assertSame(array(true, $classification, true), array($final['bound'], $final['classification'], $final['terminal']), $provider_result . ' final');
+        }
+    }
+
+    public function test_a_transaction_that_does_not_bind_is_never_terminal(): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $transaction = array('isTerminalStatus' => true, 'reference' => '43') + $this->transaction($order, 'NOT CAPTURED');
+
+        $result = StatusVerifier::bind_transaction($gateway, $order, 'track-abc', $transaction);
+
+        self::assertFalse($result['bound']);
+        self::assertFalse($result['terminal']);
+        self::assertFalse(StatusVerifier::verify($gateway, $order, '')['terminal'], 'a refused lookup carries the key too');
+    }
+
     public function test_exact_decimal_binding_accepts_only_numeric_equality(): void {
         $gateway = new StatusVerifierGateway();
         $order = new StatusVerifierOrder(42, 'merchant-42');
