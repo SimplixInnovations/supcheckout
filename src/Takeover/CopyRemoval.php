@@ -382,11 +382,13 @@ final class CopyRemoval {
      * @param object $object CRUD object.
      * @return string|null The class of what save() threw, null when it returned.
      */
-    private static function save($object) {
+    public static function save($object) {
         try {
             $object->save();
         } catch (\Throwable $e) {
             return BlockedObjects::class_of($e);
+        } finally {
+            StoredObject::forget($object);
         }
         return null;
     }

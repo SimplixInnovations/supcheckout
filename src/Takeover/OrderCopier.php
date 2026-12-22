@@ -181,6 +181,8 @@ final class OrderCopier {
             $failed['mismatches'] = $result['mismatches'];
             $failed['disagreements'] = $result['disagreements'];
             return $failed + array('exception' => BlockedObjects::class_of($e));
+        } finally {
+            StoredObject::forget($object);
         }
         return $result;
     }

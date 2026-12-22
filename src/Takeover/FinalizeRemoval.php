@@ -472,13 +472,9 @@ final class FinalizeRemoval {
             if ($deleted === array()) {
                 return $outcome;
             }
-            try {
-                $object->save();
-                if (!$verify || !OrderCopier::holds_any($load(), $deleted)) {
-                    return $outcome;
-                }
-            } catch (\Throwable $e) {
-                $exception = BlockedObjects::class_of($e);
+            $exception = CopyRemoval::save($object);
+            if ($exception === null && (!$verify || !OrderCopier::holds_any($load(), $deleted))) {
+                return $outcome;
             }
         }
         $blocked->add($kind === 'order_meta' ? BlockedObjects::ORDERS : BlockedObjects::PRODUCTS, $id, $exception);

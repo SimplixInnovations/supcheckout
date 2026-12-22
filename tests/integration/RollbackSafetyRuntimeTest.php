@@ -5,9 +5,11 @@
  *
  * M1 the order is named and a rerun completes: a PHP Error stops the rollback before the
  * switch back, an exception WooCommerce catches only leaves the clean-up open for that order.
- * M3 a value that did not arrive under the old name keeps its copy until it does. M2 a payment for an order that still carries the
- * other gateway name while the store is `rolled_back` is recorded by the callback, the hourly
- * re-check and the lost-notification lookup. Runs on the order storage of the store, and puts
+ * Orders from before the switch are read back from the database, not from WooCommerce's order
+ * caches, in the clean-up and in Finalize. M3 a value that did not arrive under the old name
+ * keeps its copy until it does. M2 a payment for an order that still carries the other gateway
+ * name while the store is `rolled_back` is recorded by the callback, the hourly re-check and
+ * the lost-notification lookup. Runs on the order storage of the store, and puts
  * the takeover state, the options and the billing rows back.
  */
 
@@ -17,6 +19,7 @@ use Simplixi\SUPCheckout\Payment\ChargeLookup;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
+use Simplixi\SUPCheckout\Takeover\Finalize;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Onboarding;
 use Simplixi\SUPCheckout\Takeover\RollbackSystem;
@@ -176,6 +179,84 @@ foreach (array('error', 'exception') as $kind) {
     foreach (array($good, $bad, $later) as $order_id) {
         $order = wc_get_order($order_id);
         supcheckout_cert_assert($order->get_payment_method() === 'upayments' && $order->get_meta('UPayments_order_id') === 'rs-' . $order_id && $order->get_meta('_supcheckout_provider_order_id') === '', "M1 $kind: order $order_id is back under the old names");
+    }
+}
+
+// --- M1: orders from before the switch, which hold both names. Nothing but their copies has to go. ---
+/** @return array The orders as the database holds them: ID => names left on it. */
+$stored_names = static function (array $ids) {
+    wp_cache_flush();
+    $names = array();
+    foreach ($ids as $order_id) {
+        $order = wc_get_order($order_id);
+        $names[$order_id] = array($order->get_meta('UPayments_order_id'), $order->get_meta('_supcheckout_provider_order_id'));
+    }
+    return $names;
+};
+$order_storage = array(
+    'as configured' => array(),
+    'with the order data cache' => array('woocommerce_hpos_datastore_caching_enabled' => 'yes'),
+    'with synchronised storages' => array('woocommerce_custom_orders_table_data_sync_enabled' => 'yes'),
+);
+foreach (get_option('woocommerce_custom_orders_table_enabled') === 'yes' ? $order_storage : array_slice($order_storage, 0, 1) as $variant => $store_options) {
+    $store_options_before = array();
+    foreach ($store_options as $name => $value) {
+        $store_options_before[$name] = get_option($name);
+        update_option($name, $value);
+    }
+    supcheckout_rs_state('cut_over');
+    CycleClaim::maybe_install();
+    $ids = array();
+    for ($i = 0; $i < 4; $i++) {
+        $ids[] = supcheckout_rs_order('upayments', 'processing');
+    }
+    $both = static function ($order_id) {
+        return array('rs-' . $order_id, 'rs-' . $order_id);
+    };
+    $GLOBALS['supcheckout_rs_broken'] = array($ids[0] => 'exception', $ids[2] => 'exception');
+    for ($run = 1; $run <= 2; $run++) {
+        $first = supcheckout_rs_rollback();
+        supcheckout_cert_assert($first['reason'] === 'removal_unsettled' && TakeoverState::get()['status'] === TakeoverState::ROLLED_BACK, "M1 before the switch, $variant, run $run: only the clean-up stays open");
+        supcheckout_cert_assert($first['orders'] === array('count' => 2, 'ids' => array($ids[0], $ids[2]), 'exceptions' => array()), "M1 before the switch, $variant, run $run: both orders are named: " . wp_json_encode($first['orders']));
+        $names = $stored_names($ids);
+        supcheckout_cert_assert($names[$ids[0]] === $both($ids[0]) && $names[$ids[2]] === $both($ids[2]) && $names[$ids[1]] === array('rs-' . $ids[1], '') && $names[$ids[3]] === array('rs-' . $ids[3], ''), "M1 before the switch, $variant, run $run: their copies are kept, the others are clean");
+    }
+    $GLOBALS['supcheckout_rs_broken'] = array($ids[0] => 'exception', $ids[2] => 'error');
+    $first = supcheckout_rs_rollback();
+    supcheckout_cert_assert($first['reason'] === 'removal_incomplete' && $first['orders'] === array('count' => 2, 'ids' => array($ids[0], $ids[2]), 'exceptions' => array('TypeError')), "M1 before the switch, $variant: an exception next to an Error is named too");
+    $GLOBALS['supcheckout_rs_broken'] = array();
+    supcheckout_rs_rollback();
+    supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::PREFLIGHT_OK && array_column($stored_names($ids), 1) === array('', '', '', ''), "M1 before the switch, $variant: a rerun completes");
+
+    // What a persistent object cache or a lost save leaves behind must not answer for the database.
+    $probe = supcheckout_rs_order('upayments');
+    $order = wc_get_order($probe);
+    $order->delete_meta_data('UPayments_order_id');
+    $hpos = \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+    $wpdb->update($hpos ? $wpdb->prefix . 'wc_orders_meta' : $wpdb->postmeta, array('meta_value' => 'rs-database'), array($hpos ? 'order_id' : 'post_id' => $probe, 'meta_key' => 'UPayments_order_id'));
+    \Simplixi\SUPCheckout\Takeover\StoredObject::forget($order);
+    supcheckout_cert_assert(wc_get_order($probe)->get_meta('UPayments_order_id') === 'rs-database', "Read-back, $variant: it shows what the database holds");
+
+    // Finalize: nothing after the clean-up runs while an order is open, so the store's own rows stay.
+    supcheckout_rs_state('cut_over');
+    CycleClaim::maybe_install();
+    $ids = array();
+    for ($i = 0; $i < 3; $i++) {
+        $ids[] = supcheckout_rs_order('upayments', 'processing');
+    }
+    foreach (array('removal_unsettled' => 'exception', 'removal_incomplete' => 'error') as $error => $kind) {
+        $GLOBALS['supcheckout_rs_broken'] = array($ids[0] => 'exception', $ids[1] => $kind);
+        wp_cache_flush();
+        $final = (new Finalize(null, new SUPCheckout_Cert_Fast_System()))->run(true);
+        TakeoverState::refresh();
+        $named = isset($final['report']['blocked']['orders']) ? $final['report']['blocked']['orders'] : null;
+        supcheckout_cert_assert($final['error'] === $error && $named !== null && $named['count'] === 2 && $named['ids'] === array($ids[0], $ids[1]), "Finalize, $variant, $kind: both orders are named: " . wp_json_encode(array($final['error'], $named)));
+        $names = $stored_names($ids);
+        supcheckout_cert_assert($names[$ids[0]] === $both($ids[0]) && $names[$ids[1]] === $both($ids[1]) && $names[$ids[2]] === array('', 'rs-' . $ids[2]), "Finalize, $variant, $kind: they keep both names, the other is done");
+    }
+    $GLOBALS['supcheckout_rs_broken'] = array();
+    foreach ($store_options_before as $name => $value) {
+        $value === false ? delete_option($name) : update_option($name, $value);
     }
 }
 

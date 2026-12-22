@@ -319,6 +319,8 @@ final class BackSync {
             $object->save();
         } catch (\Throwable $e) {
             return self::outcome(self::FAILED, $divergent) + array('exception' => BlockedObjects::class_of($e));
+        } finally {
+            StoredObject::forget($object);
         }
         return self::outcome(self::SYNCED, $divergent);
     }
