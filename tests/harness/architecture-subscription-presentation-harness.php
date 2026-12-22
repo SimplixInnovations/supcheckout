@@ -98,6 +98,7 @@ require_once dirname(__DIR__, 2) . '/src/Takeover/Keys.php';
 require_once dirname(__DIR__, 2) . '/src/Subscription/AutoDeductResultVerifier.php';
 // The admin box mirrors the parent's paused note (review I1).
 require_once dirname(__DIR__, 2) . '/src/Subscription/Scheduling/LifecycleScheduler.php';
+require_once dirname(__DIR__, 2) . '/src/Payment/OrderMetaQuery.php';
 require_once dirname(__DIR__, 2) . '/src/Subscription/Presentation.php';
 require_once dirname(__DIR__, 2) . '/src/Subscription/Composition.php';
 require_once dirname(__DIR__, 2) . '/src/Subscription/ProductTypeHooks.php';
@@ -206,7 +207,7 @@ a4_same(array('limit' => 10), Presentation::filter_account_orders_query(array('l
 $_GET['subscription_filter'] = '<b>paused</b>';
 a4_same(array(), Presentation::filter_account_orders_query(array()), 'malformed account filter cannot normalize into an allowed status');
 $_GET['subscription_filter'] = 'paused';
-a4_same(array('meta_query' => array(array('key' => '_upay_subscription_status', 'value' => 'paused'))), Presentation::filter_account_orders_query(array()), 'account filter retains exact subscription-status meta query');
+a4_same(array('supcheckout_meta_query' => array(array('key' => '_upay_subscription_status', 'value' => 'paused'))), Presentation::filter_account_orders_query(array()), 'account filter retains exact subscription-status meta query');
 $columns = Presentation::filter_account_orders_columns(array('order-number' => 'Order', 'order-status' => 'Woo Status', 'order-total' => 'Total'));
 a4_same(array('order-number' => 'Order', 'order-status' => 'Woo Status', 'order_type' => 'Type', 'order_status' => 'Status', 'order-total' => 'Total'), $columns, 'account Type/Status columns retain exact insertion order');
 

@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Subscription;
 
+use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
 use Simplixi\SUPCheckout\Subscription\Cron\Scheduler;
 use Simplixi\SUPCheckout\Subscription\Helpers\Utils;
 use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
@@ -507,11 +508,10 @@ final class Presentation {
         if ($filter === '') {
             return $args;
         }
-        if (!isset($args['meta_query']) || !is_array($args['meta_query'])) {
-            $args['meta_query'] = array();
-        }
-        $args['meta_query'][] = Keys::meta_clause_any(array('key' => '_upay_subscription_status', 'value' => $filter));
-        return $args;
+        return OrderMetaQuery::add_to(
+            $args,
+            Keys::meta_clause_any(array('key' => '_upay_subscription_status', 'value' => $filter))
+        );
     }
 
     /** @param array $columns @return array */

@@ -788,9 +788,10 @@ final class Keys {
      *
      * Before cutover the clause is returned unchanged (the legacy name is authoritative).
      * After cutover it matches the new name, or the legacy name on rows that have no new
-     * name: array('relation' => 'OR', [new …], array('relation' => 'AND', [legacy …],
-     * [new NOT EXISTS])). The NOT EXISTS guard keeps a stale legacy copy (a subscription
-     * cancelled after cutover still holds `active` under the legacy name) from matching.
+     * name. The first clause covers both names in one join and narrows the rows to matching
+     * metas; the second, [new …] OR [new NOT EXISTS], keeps a stale legacy copy (a
+     * subscription cancelled after cutover still holds `active` under the legacy name) from
+     * matching. For existence alone use meta_exists_any().
      *
      * @param array<string,mixed> $clause A meta_query clause whose 'key' is the legacy name.
      * @return array<string|int,mixed>
@@ -800,14 +801,14 @@ final class Keys {
         if (!TakeoverState::is_cut_over()) {
             return $clause;
         }
-        $new_clause = $clause;
-        $new_clause['key'] = $new_key;
-        $legacy_clause = $clause;
-        $legacy_clause['key'] = $legacy;
         return array(
-            'relation' => 'OR',
-            $new_clause,
-            array('relation' => 'AND', $legacy_clause, array('key' => $new_key, 'compare' => 'NOT EXISTS')),
+            'relation' => 'AND',
+            array_merge($clause, array('key' => array($new_key, $legacy), 'compare_key' => 'IN')),
+            array(
+                'relation' => 'OR',
+                array_merge($clause, array('key' => $new_key)),
+                array('key' => $new_key, 'compare' => 'NOT EXISTS'),
+            ),
         );
     }
 
