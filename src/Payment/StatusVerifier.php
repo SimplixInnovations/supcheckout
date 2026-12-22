@@ -78,6 +78,94 @@ final class StatusVerifier {
             return self::base_result('status_url_invalid');
         }
 
+        $answer = self::fetch_transaction($gateway, $url, $source);
+        if (!is_array($answer['transaction'])) {
+            return $answer;
+        }
+
+        $bound = self::bind_transaction($gateway, $order, $track_id, $answer['transaction'], $expected_requested_order_id);
+        $bound['authenticated'] = true;
+        return $bound;
+    }
+
+    /**
+     * Asks UPayments which track a hosted payment session has, for a payment whose
+     * notification and browser return never arrived.
+     *
+     * The answer only names the track to check: its result, amount and payment ID are
+     * dropped here, so nothing but verify() with that track can say what was paid. The
+     * session, the provider order identity and the order reference must all match.
+     *
+     * @param mixed  $gateway            Defensive active-gateway boundary value.
+     * @param mixed  $order              Defensive WooCommerce order boundary value.
+     * @param mixed  $session_id         Session from this order's Charge response.
+     * @param string $requested_order_id Provider order identity of that Charge.
+     * @return array{state: string, track: string|null, reason: string} state: 'found';
+     *               'awaiting' (UPayments knows no payment for the session yet); 'mismatch'
+     *               (the answer is about another payment); 'unavailable' (no usable answer).
+     */
+    public static function discover_track($gateway, $order, $session_id, $requested_order_id) {
+        $session_id = ChargeLookup::session($session_id);
+        if ($session_id === null || !is_string($requested_order_id) || $requested_order_id === ''
+            || !is_object($gateway) || !is_object($order)
+            || !method_exists($gateway, 'getAPIUrl') || !method_exists($order, 'get_id')
+        ) {
+            return self::discovery('unavailable', 'invalid_request');
+        }
+        if (!isset($gateway->apiKey) || !is_string($gateway->apiKey) || $gateway->apiKey === '') {
+            return self::discovery('unavailable', 'credentials_missing');
+        }
+        $query = 'session_id=' . $session_id;
+        $url = $gateway->getAPIUrl('get-payment-status?' . $query);
+        if (!self::is_allowed_lookup_url($url, $query)) {
+            return self::discovery('unavailable', 'status_url_invalid');
+        }
+
+        $answer = self::fetch_transaction($gateway, $url, 'reconcile');
+        if ($answer['reason'] === 'unexpected_http_404') {
+            return self::discovery('awaiting', 'session_not_found');
+        }
+        if (!is_array($answer['transaction'])) {
+            return self::discovery('unavailable', $answer['reason']);
+        }
+
+        $transaction = $answer['transaction'];
+        $expected = array(
+            'session_id' => $session_id,
+            'merchant_requested_order_id' => $requested_order_id,
+            'reference' => (string) $order->get_id(),
+        );
+        foreach ($expected as $field => $value) {
+            $actual = isset($transaction[$field]) ? $transaction[$field] : null;
+            if ((!is_string($actual) && !is_int($actual)) || $actual === '') {
+                return self::discovery('unavailable', 'invalid_status_response');
+            }
+            if ((string) $actual !== $value) {
+                return self::discovery('mismatch', 'lookup_' . $field);
+            }
+        }
+        if (!isset($transaction['track_id']) || $transaction['track_id'] === '') {
+            return self::discovery('awaiting', 'no_track_yet');
+        }
+        $track_id = self::normalize_track_id($transaction['track_id']);
+        return $track_id === null
+            ? self::discovery('unavailable', 'invalid_status_response')
+            : self::discovery('found', 'track_found', $track_id);
+    }
+
+    private static function discovery($state, $reason, $track_id = null) {
+        return array('state' => $state, 'track' => $track_id, 'reason' => (string) $reason);
+    }
+
+    /**
+     * One signed, authenticated GET to a destination the caller has already allowed.
+     *
+     * @param object $gateway Gateway with a non-empty apiKey.
+     * @param string $url     Allowed status URL.
+     * @param string $source  See verify().
+     * @return array base_result(); `transaction` is set only for a valid answer.
+     */
+    private static function fetch_transaction($gateway, $url, $source) {
         // Sign before taking a rate slot: an unsignable request is never sent. A GET
         // signs an empty body.
         // A test or third-party gateway object may lack the property; a missing secret reads as none.
@@ -141,9 +229,9 @@ final class StatusVerifier {
             return self::base_result('invalid_status_response');
         }
 
-        $bound = self::bind_transaction($gateway, $order, $track_id, $decoded['data']['transaction'], $expected_requested_order_id);
-        $bound['authenticated'] = true;
-        return $bound;
+        $answer = self::base_result('received');
+        $answer['transaction'] = $decoded['data']['transaction'];
+        return $answer;
     }
 
     /**
@@ -513,6 +601,12 @@ final class StatusVerifier {
         $integer = substr($value, 0, $dot);
         $fraction = rtrim(substr($value, $dot + 1), '0');
         return $fraction === '' ? $integer : $integer . '.' . $fraction;
+    }
+
+    /** Exactly the documented lookup by session: the same two hosts and only that query. */
+    private static function is_allowed_lookup_url($url, $query) {
+        return $url === 'https://sandboxapi.upayments.com/api/v1/get-payment-status?' . $query
+            || $url === 'https://apiv2api.upayments.com/api/v1/get-payment-status?' . $query;
     }
 
     private static function is_allowed_status_url($url, $track_id) {
