@@ -207,6 +207,11 @@ final class WordPressCopyStoreTest extends TestCase {
         self::assertSame(array('wp_postmeta', 'wp_posts', 0, '_supcheckout_disable_subscription', Keys::TAKEOVER_COPY_MARKER, 'product', 'product_variation', 50), $this->db->prepared[3]['args']);
         $claims = end($this->db->prepared);
         self::assertSame(array('wp_supcheckout_billing_attempts', 'claimed', 'dispatching', '2026-10-17 00:00:00'), $claims['args'], 'the drain reads the table claims are pinned to');
+        $this->db->col = array('cycle_key', 'state', 'track_id');
+        $store->table_claims_open(CopyStore::TABLE_NEW, '2026-10-17 00:00:00');
+        $claims = end($this->db->prepared);
+        self::assertSame(array('wp_supcheckout_billing_attempts', 'claimed', 'dispatching', '2026-10-17 00:00:00', 'dispatching'), $claims['args']);
+        self::assertStringContainsString('OR (state = %s AND track_id IS NOT NULL)', $claims['query'], 'a charge UPayments knows is in flight at any age');
         foreach ($this->db->prepared as $statement) {
             self::assertSame(substr_count($statement['query'], '%'), count($statement['args']), 'one argument per placeholder');
         }

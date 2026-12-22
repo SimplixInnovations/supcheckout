@@ -451,14 +451,26 @@ final class WordPressCopyStore implements FinalizeStore {
         if (!$this->table_exists($which)) {
             return 0;
         }
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; the drain must see live claim state.
-        $count = $wpdb->get_var($wpdb->prepare(
-            'SELECT COUNT(*) FROM %i WHERE state IN (%s, %s) AND updated_gmt >= %s',
-            self::table($which),
-            'claimed',
-            'dispatching',
-            (string) $since_gmt
-        ));
+        if (in_array('track_id', $this->table_columns($which), true)) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; the drain must see live claim state.
+            $count = $wpdb->get_var($wpdb->prepare(
+                'SELECT COUNT(*) FROM %i WHERE (state IN (%s, %s) AND updated_gmt >= %s) OR (state = %s AND track_id IS NOT NULL)',
+                self::table($which),
+                'claimed',
+                'dispatching',
+                (string) $since_gmt,
+                'dispatching'
+            ));
+        } else {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; the drain must see live claim state.
+            $count = $wpdb->get_var($wpdb->prepare(
+                'SELECT COUNT(*) FROM %i WHERE state IN (%s, %s) AND updated_gmt >= %s',
+                self::table($which),
+                'claimed',
+                'dispatching',
+                (string) $since_gmt
+            ));
+        }
         $this->note_read();
         return is_numeric($count) ? (int) $count : null;
     }

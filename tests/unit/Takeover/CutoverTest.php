@@ -181,6 +181,22 @@ final class CutoverTest extends TestCase {
         self::assertSame('dispatching', $this->store->tables['new'][str_repeat('5', 64)]['state'], 'copied as is: never auto-expired, so it stays held');
     }
 
+    public function test_a_charge_with_a_known_payment_never_changes_tables_whatever_its_age(): void {
+        $this->seed_store();
+        $this->store->columns[] = 'track_id';
+        $this->store->new_columns[] = 'track_id';
+        $key = str_repeat('7', 64);
+        $this->store->add_legacy_row(array('cycle_key' => $key, 'parent_order_id' => 7, 'owner_token' => 'o', 'state' => 'dispatching', 'payment_id' => null, 'track_id' => 'track-1', 'updated_gmt' => gmdate('Y-m-d H:i:s', 1800000000 - 90000)));
+
+        self::assertSame('claims_in_flight', $this->cutover()->run()['error'], 'its result is still to come, in this table');
+        self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
+
+        $this->store->tables['legacy'][$key]['state'] = 'resolved';
+        $result = $this->cutover()->run();
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertSame('track-1', $this->store->tables['new'][$key]['track_id']);
+    }
+
     public function test_a_stale_claimed_row_refuses_the_cutover_because_its_worker_may_still_dispatch(): void {
         $this->seed_store();
         // A worker claimed on the legacy table and stalled: after a cutover it could still

@@ -245,9 +245,18 @@ function supcheckout_matrix_assert_restored(array $before, array $after, array $
             $now[$row['cycle_key']] = $row;
         }
         foreach ($before['billing_legacy'] as $row) {
-            supcheckout_cert_assert(isset($now[$row['cycle_key']]) && $now[$row['cycle_key']] === $row, 'legacy billing row ' . substr($row['cycle_key'], 0, 12) . ' restored byte for byte');
+            supcheckout_cert_assert(isset($now[$row['cycle_key']]) && supcheckout_matrix_same_billing_row($row, $now[$row['cycle_key']]), 'legacy billing row ' . substr($row['cycle_key'], 0, 12) . ' restored byte for byte');
         }
     }
+}
+
+/**
+ * @param array<string, mixed> $before Row before the switch, perhaps of an older table.
+ * @param array<string, mixed> $now    Row now: the update adds columns, it changes no old one.
+ * @return bool
+ */
+function supcheckout_matrix_same_billing_row(array $before, array $now) {
+    return array_intersect_key($now, $before) === $before;
 }
 
 /**
@@ -493,7 +502,7 @@ function supcheckout_matrix_assert_renewal_once($parent_id, $renewals_before) {
     supcheckout_cert_assert(supcheckout_matrix_claims('upayments_billing_attempts', $parent_id) === array(), 'gate forced open: the legacy billing table holds no claim for it (single-written new table while cut over)');
 
     $again = supcheckout_matrix_renew_gate_open($parent_id);
-    supcheckout_cert_assert($again !== 'held' && $again !== 'dispatching_or_ambiguous', 'gate forced open: a second run for the same cycle claims nothing: ' . $again);
+    supcheckout_cert_assert($again === 'held', 'gate forced open: a second run finds the held cycle and claims nothing: ' . $again);
     supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'auto-deduct') === $calls_before + 1, 'gate forced open: the second run sent no auto-deduct request');
     supcheckout_cert_assert(count(supcheckout_matrix_claims('supcheckout_billing_attempts', $parent_id)) === 1, 'gate forced open: still exactly one claim for the cycle');
     supcheckout_cert_assert(supcheckout_matrix_renewal_count($parent_id) === $renewals_before + 1, 'gate forced open: exactly one renewal order was created');

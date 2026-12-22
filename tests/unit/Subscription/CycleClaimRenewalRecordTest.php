@@ -81,6 +81,27 @@ final class CycleClaimRenewalRecordTest extends TestCase {
         self::assertSame('track-1', CycleClaim::get($this->key)['track_id']);
     }
 
+    /** The worker waits for UPayments longer than the takeover waits for the worker. */
+    public function test_the_answer_reaches_the_table_in_use_after_a_takeover(): void {
+        foreach (array('held' => 'mark_held', 'resolved' => 'mark_resolved') as $state => $step) {
+            $this->setUp();
+            CycleClaim::mark_dispatching($this->key, 'owner');
+            $db = $GLOBALS['wpdb'];
+            $row = $db->rows(self::TABLE)[$this->key];
+            $db->add_table('wp_supcheckout_billing_attempts', $db->tables[self::TABLE]['columns'], array($row, array('cycle_key' => str_repeat('b', 64)) + $row));
+            // In another process: this worker's own copy of the state is old.
+            $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode(array('status' => 'cut_over', 'cut_over_at' => 1, 'cursor' => 0, 'totals' => array()));
+
+            self::assertTrue(CycleClaim::record_track($this->key, 'owner', 'track-1', '2026-01-01 00:05:00'));
+            self::assertTrue($step === 'mark_held' ? CycleClaim::mark_held($this->key, 'owner', 0, 201) : CycleClaim::mark_resolved($this->key, 'owner', 501, 'pay-1'));
+
+            foreach (array(self::TABLE, 'wp_supcheckout_billing_attempts') as $table) {
+                self::assertSame(array('track-1', $state), array($db->rows($table)[$this->key]['track_id'], $db->rows($table)[$this->key]['state']), $table);
+            }
+            self::assertSame('dispatching', $db->rows('wp_supcheckout_billing_attempts')[str_repeat('b', 64)]['state'], 'no other claim');
+        }
+    }
+
     /** @return array{0:string|null, 1:string|null} */
     private function recorded(): array {
         $row = $GLOBALS['wpdb']->rows(self::TABLE)[$this->key];

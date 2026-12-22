@@ -489,7 +489,7 @@ if ($phase === 'rerun_verify') {
     supcheckout_cert_assert($outcome === 'not_eligible' && supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'auto-deduct') === 1, 'automatic renewal charges stay blocked after rollback and run: no auto-deduct request');
     // Fix A1-01: the engine behind the gate, forced open, still refuses the held cycle.
     $outcome = supcheckout_matrix_renew_gate_open((int) $manifest['roles']['subscription_parent']);
-    supcheckout_cert_assert($outcome !== 'held' && $outcome !== 'dispatching_or_ambiguous' && supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'auto-deduct') === 1, 'gate forced open: the held cycle is never charged again after rollback and run');
+    supcheckout_cert_assert($outcome === 'held' && supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'auto-deduct') === 1, 'gate forced open: the held cycle is never charged again after rollback and run');
     return;
 }
 
@@ -756,10 +756,11 @@ if ($phase === 'pre0b_switch' || $phase === 'pre0b_rerun') {
         supcheckout_cert_assert(supcheckout_matrix_paused_notes($parent_id) === 1, 'exactly one paused-renewal note on the parent');
         // Review I1: the parent's billing history holds a held cycle (a possible earlier debit).
         supcheckout_matrix_assert_paused_note_kind($parent_id, true);
-        // Gate forced open: the due cycle claims in the new table, once, and is never charged twice.
-        supcheckout_cert_assert(supcheckout_matrix_renew_gate_open($parent_id) === 'held', 'gate forced open: the renewal claims its cycle and is held (auto-deduct capture stays fail-closed)');
-        supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'auto-deduct') === $calls_before + 1, 'gate forced open: exactly one auto-deduct request');
-        supcheckout_cert_assert(count(supcheckout_matrix_claims('supcheckout_billing_attempts', $parent_id)) === 3, 'the new cycle is claimed in supcheckout_billing_attempts');
+        // Gate forced open: the held cycle may have been charged, so no other cycle of this
+        // parent is claimed or charged (one open claim per parent).
+        supcheckout_cert_assert(supcheckout_matrix_renew_gate_open($parent_id) === 'held', 'gate forced open: the held cycle of the old version holds the parent');
+        supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'auto-deduct') === $calls_before, 'gate forced open: no auto-deduct request while an earlier cycle is not settled');
+        supcheckout_cert_assert(count(supcheckout_matrix_claims('supcheckout_billing_attempts', $parent_id)) === 2, 'gate forced open: no new cycle is claimed');
         supcheckout_cert_assert(count(supcheckout_matrix_claims('upayments_billing_attempts', $parent_id)) === 2, 'the legacy table is not written while cut over');
         supcheckout_matrix_save('pre0b-first.json', array('claims' => supcheckout_matrix_claims('supcheckout_billing_attempts', $parent_id)));
     } else {
@@ -792,9 +793,9 @@ if ($phase === 'pre0b_rollback') {
         $now[$row['cycle_key']] = $row;
     }
     foreach ($before_rows as $row) {
-        supcheckout_cert_assert($now[$row['cycle_key']] === $row, 'pre-switch billing row restored byte for byte');
+        supcheckout_cert_assert(supcheckout_matrix_same_billing_row($row, $now[$row['cycle_key']]), 'pre-switch billing row restored byte for byte');
     }
-    supcheckout_cert_assert(count($now) === count($before_rows) + 1, 'the cycle claimed after cutover is back-synced to the legacy table');
+    supcheckout_cert_assert(count($now) === count($before_rows), 'the legacy table has the same cycles as before the switch');
     supcheckout_cert_assert(get_user_meta((int) $manifest['user_id'], '_supcheckout_customer_token_v2_b1_' . $manifest['scope'], false) === array(), 'the new provenance copy is removed');
     $cards = supcheckout_matrix_saved_cards($manifest);
     supcheckout_cert_assert(is_array($cards) && $cards['result'] === 'success', 'saved-card access verifies under the legacy names after the rollback');

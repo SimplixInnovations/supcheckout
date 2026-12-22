@@ -718,6 +718,16 @@ final class RollbackTest extends TestCase {
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
     }
 
+    public function test_a_charge_with_a_known_payment_refuses_the_rollback_whatever_its_age(): void {
+        $this->seed_cut_over();
+        array_push($this->store->columns, 'updated_gmt', 'track_id');
+        array_push($this->store->new_columns, 'updated_gmt', 'track_id');
+        $this->store->tables['new'][self::key('3')] = array('cycle_key' => self::key('3'), 'parent_order_id' => 8, 'owner_token' => 'w', 'state' => 'dispatching', 'payment_id' => null, 'track_id' => 'track-1', 'updated_gmt' => gmdate('Y-m-d H:i:s', self::T0 - 90000));
+
+        self::assertSame('claims_in_flight', $this->rollback()->run()['error']);
+        self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
+    }
+
     public function test_claims_pinned_to_the_new_table_are_drained_before_the_table_back_sync(): void {
         $this->seed_cut_over();
         // A worker holds a claim in the new table (CycleClaim pins it there) when rollback starts.

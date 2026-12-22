@@ -768,6 +768,26 @@ class CycleClaim
     }
 
     /**
+     * A write that may follow the provider request. A takeover waits for a worker for a
+     * limited time only, and an answer can take longer: the claim's own table is then no
+     * longer the one in use, and the copy there would miss the answer. So the copy gets the
+     * same guarded write.
+     *
+     * @param callable(string):int $write Runs the write on a table and gives the changed rows.
+     * @return bool True when a table took it.
+     */
+    private static function write_after_charge(string $cycle_key, string $owner_token, callable $write): bool
+    {
+        $table   = self::table_for($cycle_key, $owner_token);
+        $written = $write($table) === 1;
+        TakeoverState::refresh();
+        if (self::table_name() !== $table) {
+            $written = $write(self::table_name()) === 1 || $written;
+        }
+        return $written;
+    }
+
+    /**
      * Records the track ID UPayments gave the charge, and when to ask about it first. Written
      * once, only after the request was sent and before anything else is done with the answer:
      * without it a charge can only be found by hand.
@@ -780,31 +800,29 @@ class CycleClaim
         if ($track_id === '') {
             return false;
         }
-        global $wpdb;
-        $table = self::table_for($cycle_key, $owner_token);
-
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owner-token-guarded write to the plugin-owned billing-attempt journal; cached state is unsafe.
-        $updated = (int) $wpdb->query(
-            $wpdb->prepare(
-                "UPDATE %i
-                    SET track_id = %s,
-                        next_verify_gmt = %s,
-                        updated_gmt = %s
-                    WHERE cycle_key = %s
-                      AND owner_token = %s
-                      AND state = %s
-                      AND track_id IS NULL",
-                $table,
-                $track_id,
-                $next_verify_gmt,
-                current_time('mysql', true),
-                $cycle_key,
-                $owner_token,
-                self::STATE_DISPATCHING
-            )
-        );
-
-        return $updated === 1;
+        return self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($track_id, $next_verify_gmt, $cycle_key, $owner_token): int {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owner-token-guarded write to the plugin-owned billing-attempt journal; cached state is unsafe.
+            return (int) $wpdb->query(
+                $wpdb->prepare(
+                    "UPDATE %i
+                        SET track_id = %s,
+                            next_verify_gmt = %s,
+                            updated_gmt = %s
+                        WHERE cycle_key = %s
+                          AND owner_token = %s
+                          AND state = %s
+                          AND track_id IS NULL",
+                    $table,
+                    $track_id,
+                    $next_verify_gmt,
+                    current_time('mysql', true),
+                    $cycle_key,
+                    $owner_token,
+                    self::STATE_DISPATCHING
+                )
+            );
+        });
     }
 
     /**
@@ -862,36 +880,35 @@ class CycleClaim
         ?int $http_status = null,
         string $reason = ''
     ): bool {
-        global $wpdb;
-        $table   = self::table_for($cycle_key, $owner_token);
         $now_gmt = current_time('mysql', true);
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic held-state transition on the plugin-owned billing-attempt journal; cached state is unsafe.
-        $updated = (int) $wpdb->query(
-            $wpdb->prepare(
-                "UPDATE %i
-                    SET state = %s,
-                        updated_gmt = %s,
-                        curl_errno = %d,
-                        http_status = %d,
-                        hold_reason = %s
-                    WHERE cycle_key = %s
-                      AND owner_token = %s
-                      AND state IN (%s, %s)",
-                $table,
-                self::STATE_HELD,
-                $now_gmt,
-                null === $curl_errno ? 0 : $curl_errno,
-                null === $http_status ? 0 : $http_status,
-                $reason,
-                $cycle_key,
-                $owner_token,
-                self::STATE_CLAIMED,
-                self::STATE_DISPATCHING
-            )
-        );
-
-        return $updated === 1;
+        return self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($now_gmt, $curl_errno, $http_status, $reason, $cycle_key, $owner_token): int {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic held-state transition on the plugin-owned billing-attempt journal; cached state is unsafe.
+            return (int) $wpdb->query(
+                $wpdb->prepare(
+                    "UPDATE %i
+                        SET state = %s,
+                            updated_gmt = %s,
+                            curl_errno = %d,
+                            http_status = %d,
+                            hold_reason = %s
+                        WHERE cycle_key = %s
+                          AND owner_token = %s
+                          AND state IN (%s, %s)",
+                    $table,
+                    self::STATE_HELD,
+                    $now_gmt,
+                    null === $curl_errno ? 0 : $curl_errno,
+                    null === $http_status ? 0 : $http_status,
+                    $reason,
+                    $cycle_key,
+                    $owner_token,
+                    self::STATE_CLAIMED,
+                    self::STATE_DISPATCHING
+                )
+            );
+        });
     }
 
     /**
@@ -918,39 +935,40 @@ class CycleClaim
         int $renewal_order_id,
         string $payment_id
     ): bool {
-        global $wpdb;
-        $table   = self::table_for($cycle_key, $owner_token);
         $now_gmt = current_time('mysql', true);
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic resolved-state transition on the plugin-owned billing-attempt journal; cached state is unsafe.
-        $updated = (int) $wpdb->query(
-            $wpdb->prepare(
-                "UPDATE %i
-                    SET state = %s,
-                        resolved_gmt = %s,
-                        updated_gmt = %s,
-                        renewal_order_id = %d,
-                        payment_id = %s
-                    WHERE cycle_key = %s
-                      AND owner_token = %s
-                      AND state IN (%s, %s)",
-                $table,
-                self::STATE_RESOLVED,
-                $now_gmt,
-                $now_gmt,
-                $renewal_order_id,
-                $payment_id,
-                $cycle_key,
-                $owner_token,
-                self::STATE_DISPATCHING,
-                self::STATE_HELD
-            )
-        );
+        $updated = self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($now_gmt, $renewal_order_id, $payment_id, $cycle_key, $owner_token): int {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic resolved-state transition on the plugin-owned billing-attempt journal; cached state is unsafe.
+            return (int) $wpdb->query(
+                $wpdb->prepare(
+                    "UPDATE %i
+                        SET state = %s,
+                            resolved_gmt = %s,
+                            updated_gmt = %s,
+                            renewal_order_id = %d,
+                            payment_id = %s
+                        WHERE cycle_key = %s
+                          AND owner_token = %s
+                          AND state IN (%s, %s)",
+                    $table,
+                    self::STATE_RESOLVED,
+                    $now_gmt,
+                    $now_gmt,
+                    $renewal_order_id,
+                    $payment_id,
+                    $cycle_key,
+                    $owner_token,
+                    self::STATE_DISPATCHING,
+                    self::STATE_HELD
+                )
+            );
+        });
 
-        if ($updated === 1) {
+        if ($updated) {
             self::unpin($cycle_key, $owner_token);
         }
-        return $updated === 1;
+        return $updated;
     }
 
     /**
