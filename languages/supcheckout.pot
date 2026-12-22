@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-22T03:39:24+00:00\n"
+"POT-Creation-Date: 2026-12-22T02:49:19+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -723,10 +723,11 @@ msgstr ""
 #: src/Payment/CheckoutOrchestrator.php:1592
 #: src/Payment/CheckoutOrchestrator.php:1600
 #: src/Payment/CheckoutOrchestrator.php:1608
-#: src/Payment/CheckoutOrchestrator.php:1658
-#: src/Payment/CheckoutOrchestrator.php:1685
-#: src/Payment/CheckoutOrchestrator.php:1692
-#: src/Payment/CheckoutOrchestrator.php:1767
+#: src/Payment/CheckoutOrchestrator.php:1617
+#: src/Payment/CheckoutOrchestrator.php:1645
+#: src/Payment/CheckoutOrchestrator.php:1660
+#: src/Payment/CheckoutOrchestrator.php:1687
+#: src/Payment/CheckoutOrchestrator.php:1694
 msgid "Payment request could not be completed. Please try again."
 msgstr ""
 
@@ -792,169 +793,194 @@ msgstr ""
 msgid "Create payment response received."
 msgstr ""
 
-#. translators: %s: UPayments order ID of the payment request.
-#: src/Payment/CheckoutOrchestrator.php:1707
-#, php-format
-msgid "UPayments accepted a payment request (order ID %s) but returned no usable payment link, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment."
-msgstr ""
-
-#: src/Payment/PaymentLifecycle.php:299
+#: src/Payment/PaymentLifecycle.php:329
 msgid "SUPCheckout has not received a UPayments callback for this order. This is usual for an abandoned payment; if the customer reports paying, check the UPayments merchant dashboard before fulfilling the order."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1071
+#: src/Payment/PaymentLifecycle.php:1119
 msgid "SUPCheckout dropped some queued UPayments payment checks for this order; review the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1110
+#: src/Payment/PaymentLifecycle.php:1158
 #, php-format
 msgid "SUPCheckout for UPayments could not verify a callback for another payment attempt on this order (track %s). Check the UPayments merchant dashboard for a captured payment."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1119
+#: src/Payment/PaymentLifecycle.php:1167
 #, php-format
 msgid "UPayments still reports another payment attempt on this order (track %s) as not completed. SUPCheckout stopped checking it automatically; if the UPayments dashboard later shows it captured, review this order."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1396
+#: src/Payment/PaymentLifecycle.php:1484
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not apply it. Review the order against the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1399
+#: src/Payment/PaymentLifecycle.php:1487
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s) whose amount or currency no longer matches the order. SUPCheckout did not apply it. Review it in the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1413
+#: src/Payment/PaymentLifecycle.php:1501
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not mark the order paid. Review the order against the UPayments merchant dashboard before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1416
+#: src/Payment/PaymentLifecycle.php:1504
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose currency does not match the order currency. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1419
+#: src/Payment/PaymentLifecycle.php:1507
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose amount does not match the order total. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1505
+#: src/Payment/PaymentLifecycle.php:1593
 msgid "UPayments confirmed a captured payment for this order, but WooCommerce could not record it. SUPCheckout for UPayments will retry; if the order stays unpaid, review it manually."
 msgstr ""
 
 #. translators: %s: UPayments payment ID.
-#: src/Payment/PaymentLifecycle.php:1560
+#: src/Payment/PaymentLifecycle.php:1648
 #, php-format
 msgid "UPayments captured a payment (payment ID %s) for this order after its payment method was changed. SUPCheckout did not mark the order paid. Check whether the customer also paid another way, and refund in the UPayments merchant dashboard if so."
 msgstr ""
 
 #. translators: %s: UPayments payment ID of the extra capture.
-#: src/Payment/PaymentLifecycle.php:1563
+#: src/Payment/PaymentLifecycle.php:1651
 #, php-format
 msgid "UPayments captured an additional payment (payment ID %s) for this already-paid order. The customer may have been charged twice. Refund it in the UPayments merchant dashboard; SUPCheckout does not refund automatically."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1721
+#. translators: %s: UPayments track ID.
+#: src/Payment/PaymentLifecycle.php:1847
+#, php-format
+msgid "UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard."
+msgstr ""
+
+#: src/Payment/PaymentLifecycle.php:1873
+msgid "UPayments reports this payment as cancelled. The result is not final, so the order is marked as failed and SUPCheckout checks it again for a limited time."
+msgstr ""
+
+#: src/Payment/PaymentLifecycle.php:1875
+msgid "UPayments reports this payment as not completed. The result is not final, so SUPCheckout checks it again for a limited time."
+msgstr ""
+
+#: src/Payment/PaymentLifecycle.php:1877
 msgid "UPayments authenticated payment result is terminal failure."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1722
+#: src/Payment/PaymentLifecycle.php:1879
 msgid "UPayments authenticated payment result is cancelled."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1795
+#: src/Payment/PaymentLifecycle.php:1953
 msgid "SUPCheckout could not schedule the automatic UPayments payment check for this order. Verify the payment in the UPayments merchant dashboard before fulfilling it."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1809
+#: src/Payment/PaymentLifecycle.php:1971
+msgid "UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created. If the order is still unpaid after that, review it in the UPayments merchant dashboard."
+msgstr ""
+
+#: src/Payment/PaymentLifecycle.php:1972
 msgid "SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2055
+#: src/Payment/PaymentLifecycle.php:2237
 msgid "Your payment was cancelled. You can try again when you are ready."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2064
+#: src/Payment/PaymentLifecycle.php:2246
 msgid "We are confirming your payment with UPayments. You will receive your order confirmation once it is verified."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2079
+#: src/Payment/PaymentLifecycle.php:2261
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr ""
 
-#: src/Privacy/PersonalData.php:58
-#: src/Privacy/PersonalData.php:71
+#: src/Privacy/PersonalData.php:59
+#: src/Privacy/PersonalData.php:72
 msgid "UPayments payment tokens (SUPCheckout)"
 msgstr ""
 
-#: src/Privacy/PersonalData.php:125
-#: src/Privacy/PersonalData.php:132
-#: src/Privacy/PersonalData.php:150
+#: src/Privacy/PersonalData.php:126
+#: src/Privacy/PersonalData.php:134
+#: src/Privacy/PersonalData.php:156
 msgid "UPayments customer token"
 msgstr ""
 
-#: src/Privacy/PersonalData.php:126
+#: src/Privacy/PersonalData.php:127
 msgid "Saved on (UTC)"
 msgstr ""
 
-#: src/Privacy/PersonalData.php:133
+#: src/Privacy/PersonalData.php:135
+#: src/Privacy/PersonalData.php:139
 msgid "Saved by"
 msgstr ""
 
-#: src/Privacy/PersonalData.php:133
+#: src/Privacy/PersonalData.php:135
 msgid "The UPayments plugin. SUPCheckout only reads it; an administrator or the UPayments plugin removes it."
 msgstr ""
 
-#: src/Privacy/PersonalData.php:148
+#: src/Privacy/PersonalData.php:138
+msgid "Customer token"
+msgstr ""
+
+#: src/Privacy/PersonalData.php:139
+msgid "Not SUPCheckout (user profile field customer_unique_token). SUPCheckout only reads it; an administrator or the plugin that saved it removes it."
+msgstr ""
+
+#: src/Privacy/PersonalData.php:154
 msgid "Order"
 msgstr ""
 
-#: src/Privacy/PersonalData.php:153
+#: src/Privacy/PersonalData.php:159
 msgid "UPayments card token"
 msgstr ""
 
-#: src/Privacy/PersonalData.php:176
+#: src/Privacy/PersonalData.php:183
 msgid "Kept the UPayments customer token the UPayments plugin saved in the user profile: it is that plugin's data, so SUPCheckout does not erase it. An administrator or the UPayments plugin removes it."
 msgstr ""
 
-#: src/Privacy/PersonalData.php:218
+#: src/Privacy/PersonalData.php:184
+msgid "Kept the customer token in the user profile field customer_unique_token: SUPCheckout did not save it, so it does not erase it. An administrator or the plugin that saved it removes it."
+msgstr ""
+
+#: src/Privacy/PersonalData.php:226
 msgid "Kept the UPayments customer token in the user profile: SUPCheckout could not confirm that no active subscription needs it. Run the erase again, or cancel the subscriptions first."
 msgstr ""
 
 #. translators: %s: order number of the subscription.
-#: src/Privacy/PersonalData.php:225
+#: src/Privacy/PersonalData.php:233
 #, php-format
 msgid "Kept the UPayments customer token in the user profile: the active subscription in order #%s needs it to renew."
 msgstr ""
 
 #. translators: %s: order number.
-#: src/Privacy/PersonalData.php:250
+#: src/Privacy/PersonalData.php:258
 #, php-format
 msgid "Kept the UPayments card and customer tokens of order #%s: its subscription is active and needs them to renew."
 msgstr ""
 
 #. translators: %s: order number.
-#: src/Privacy/PersonalData.php:266
+#: src/Privacy/PersonalData.php:274
 #, php-format
 msgid "Kept the UPayments payment references of order #%s: they are the payment record of the order."
 msgstr ""
 
-#: src/Privacy/PersonalData.php:427
+#: src/Privacy/PersonalData.php:435
 msgid "UPayments (SUPCheckout)"
 msgstr ""
 
-#: src/Privacy/PersonalData.php:428
-msgid "UPayments customer and card tokens for saved cards and subscriptions, on the shopper's orders and profile, whether SUPCheckout or the UPayments plugin saved them. Shown masked."
+#: src/Privacy/PersonalData.php:436
+msgid "UPayments customer and card tokens for saved cards and subscriptions, on the shopper's orders and profile, whether or not SUPCheckout saved them. Shown masked."
 msgstr ""
 
 #: src/Provider/SigningDiagnostics.php:195
@@ -1549,15 +1575,15 @@ msgstr ""
 msgid "Data written only by the official UPayments plugin was found. SUPCheckout never deletes another plugin's data, not even at Finalize: Finalize lists what remains so you can remove it with that plugin's own tools or leave it."
 msgstr ""
 
-#: src/Takeover/Preflight.php:902
-msgid "User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept; SUPCheckout never reads or deletes it. The count covers every user of this WordPress installation (the whole network on multisite)."
+#: src/Takeover/Preflight.php:903
+msgid "User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept. SUPCheckout reads it only to include it, masked, in a shopper's personal data export, and never changes or deletes it. The count covers every user of this WordPress installation (the whole network on multisite)."
 msgstr ""
 
-#: src/Takeover/Preflight.php:927
+#: src/Takeover/Preflight.php:928
 msgid "An unused UPayments subscriptions table exists. It is reported only and never changed."
 msgstr ""
 
-#: src/Takeover/Preflight.php:944
+#: src/Takeover/Preflight.php:945
 msgid "Leftovers from the official UPayments plugin were found. Review them; the switch never deletes pages or changes checkout fields."
 msgstr ""
 
