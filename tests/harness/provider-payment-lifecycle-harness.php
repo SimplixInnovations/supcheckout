@@ -2383,7 +2383,6 @@ namespace {
     $own_gateway = (new \ReflectionClass(\Simplixi\SUPCheckout\Gateway\Gateway::class))->newInstanceWithoutConstructor();
     $own_gateway->apiKey = 'test-api-key';
     $own_gateway->hmacSecret = 'test-hmac-secret';
-    $own_gateway->testMode = 'yes';
     \Simplixi\SUPCheckout\Payment\state()['gateway'] = $own_gateway;
     $twin = $u2_order(844);
     $u2_unverified($twin, 'track-twin');
