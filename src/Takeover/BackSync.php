@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Takeover;
 
 use Simplixi\SUPCheckout\Payment\OrderLock;
+use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 use Simplixi\SUPCheckout\Token\CustomerTokenIdentity;
 
 defined('ABSPATH') || exit;
@@ -10,6 +11,9 @@ defined('ABSPATH') || exit;
 /**
  * Rollback's new → legacy back-sync (Sub-project 0b Task 10), run only while `cut_over`,
  * under the Quiesce lease and with the official plugin inactive.
+ *
+ * An order whose billing dates or subscription status differ under the two names is recorded
+ * first, in its own save (BillingStateDivergence::record()), so its renewals stay held.
  *
  * Absent-fill only (amended after review). While cut over SUPCheckout writes order, user
  * and product meta and Keys::options() under BOTH names (the window model), so a name that
@@ -74,6 +78,10 @@ final class BackSync {
             $order = function_exists('wc_get_order') ? wc_get_order($order_id) : false;
             if (!is_object($order) || !method_exists($order, 'get_payment_method')) {
                 return self::outcome(self::MISSING);
+            }
+            // The removal of the new names would drop the evidence that the two copies differed.
+            if ($meta && !BillingStateDivergence::record($order)) {
+                return self::outcome(self::FAILED);
             }
             $sync = $meta ? self::object_meta($order, Keys::order_meta(), 'order_meta', (string) $order_id) : array('changed' => false, 'divergent' => array());
             if ($sync === null) {

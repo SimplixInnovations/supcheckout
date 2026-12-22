@@ -7,15 +7,11 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
-use Simplixi\SUPCheckout\Takeover\Cutover;
 use Simplixi\SUPCheckout\Takeover\Finalize;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Rollback;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
-use Simplixi\SUPCheckout\Tests\Takeover\CutoverTest;
 use Simplixi\SUPCheckout\Tests\Takeover\FakeCopyStore;
-use Simplixi\SUPCheckout\Tests\Takeover\FakeCrudObject;
-use Simplixi\SUPCheckout\Tests\Takeover\FakeCutoverSystem;
 
 /**
  * A held cycle tells the merchant once. It ends by itself only when nothing was ever sent for
@@ -24,6 +20,8 @@ use Simplixi\SUPCheckout\Tests\Takeover\FakeCutoverSystem;
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
 final class OpenCyclesTest extends TestCase {
+    use TakeoverOfEngineOrder;
+
     private const PARENT = 70;
     private const BILLED = '_upay_last_billed_at';
 
@@ -134,11 +132,7 @@ final class OpenCyclesTest extends TestCase {
         self::assert_still_held();
 
         // The next takeover copies the one date that is left: equal copies that prove nothing.
-        CutoverTest::state('verified');
-        $result = self::with_takeover_order(static function () use ($store) {
-            return (new Cutover($store, self::official_is_off()))->run();
-        });
-        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::cut_over_again($store);
         self::assertSame(array($old), \WC_Order::$saved[self::PARENT]['meta'][Keys::order_meta()[self::BILLED]]);
         self::use_table($store, 'new');
         self::assert_still_held();
@@ -369,50 +363,12 @@ final class OpenCyclesTest extends TestCase {
     /** The real Cutover, then two dates that differ, then the hold. */
     private static function hold_in_a_real_takeover(string $old, string $new): FakeCopyStore {
         self::parent(array(self::BILLED => $old));
-        $GLOBALS['supcheckout_test_options']['woocommerce_upayments_settings'] = array('enabled' => 'yes', 'api_key' => 'test-api-key-123');
-        $GLOBALS['supcheckout_test_options']['upayments_token_identity_secret_v2'] = hash('sha256', 'secret');
-        CutoverTest::state('verified');
-        $store = new FakeCopyStore();
-        $store->new_table_exists = true;
-        CycleClaim::maybe_install();
-        $store->columns = $store->new_columns = array_keys($GLOBALS['wpdb']->tables[CycleClaim::table_name()]['columns']);
-        $result = self::with_takeover_order(static function () use ($store) {
-            return (new Cutover($store, self::official_is_off()))->run();
-        });
-        self::assertTrue($result['ok'], (string) json_encode($result));
+        $store = self::cut_over_for_real();
         self::set_meta(Keys::order_meta()[self::BILLED], $new);
-        CycleClaim::maybe_install();
         self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
         self::assertSame(array('copies_differ'), array_column(self::claims(), 'hold_reason'));
         $store->tables['new'] = $GLOBALS['wpdb']->rows(CycleClaim::table_name());
         return $store;
-    }
-
-    private static function official_is_off(): FakeCutoverSystem {
-        $system = new FakeCutoverSystem();
-        $system->official = null;
-        return $system;
-    }
-
-    /** Runs a takeover step on the parent, and keeps what it did to the meta. */
-    private static function with_takeover_order(callable $step): array {
-        $engine_orders = $GLOBALS['supcheckout_test_status_orders'];
-        $engine_db = $GLOBALS['wpdb'];
-        $GLOBALS['wpdb'] = $engine_db->store;
-        $order = new FakeCrudObject(self::PARENT, 'upayments', \WC_Order::$saved[self::PARENT]['meta']);
-        $GLOBALS['supcheckout_test_status_orders'] = array(self::PARENT => $order);
-        try {
-            return $step();
-        } finally {
-            $GLOBALS['supcheckout_test_status_orders'] = $engine_orders;
-            $GLOBALS['wpdb'] = $engine_db;
-            \WC_Order::$saved[self::PARENT]['meta'] = $order->persisted_meta();
-        }
-    }
-
-    private static function use_table(FakeCopyStore $store, string $which): void {
-        CycleClaim::maybe_install();
-        $GLOBALS['wpdb']->tables[CycleClaim::table_name()]['rows'] = $store->tables[$which];
     }
 
     private static function assert_still_held(): void {

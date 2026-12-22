@@ -1,0 +1,255 @@
+<?php
+
+namespace Simplixi\SUPCheckout\Tests\Subscription;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
+use Simplixi\SUPCheckout\Takeover\Finalize;
+use Simplixi\SUPCheckout\Takeover\Rollback;
+use Simplixi\SUPCheckout\Takeover\TakeoverState;
+use Simplixi\SUPCheckout\Tests\Takeover\FakeCopyStore;
+
+/**
+ * N6: a rollback removes one of the two billing copies. When they differ, the subscription is
+ * held from then on, also when no billing pass has seen the difference, because its cycle was
+ * not due. The gate is forced open here.
+ */
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
+final class TakeoverDivergenceHoldTest extends TestCase {
+    use TakeoverOfEngineOrder;
+
+    private const PARENT = 70;
+    private const BILLED = '_upay_last_billed_at';
+    private const NEW_BILLED = '_supcheckout_last_billed_at';
+    private const RECORD = '_supcheckout_billing_copies_differed_v1';
+
+    protected function setUp(): void {
+        require_once dirname(__DIR__, 2) . '/support/renewal-engine-fixture.php';
+        \supcheckout_test_reset_renewal_engine();
+        $GLOBALS['supcheckout_test_http_response'] = array('response' => array('code' => 200), 'body' => '{"status":true,"data":{"trackId":"track-1"}}');
+        \WC_Order::create(self::PARENT, array(
+            'UPayments_AutoDeduction' => 'no', self::BILLED => '2026-01-01 00:00:00',
+            '_upay_subscription_status' => 'active', '_upay_subscription_plan' => 'monthly', '_upay_subscription_interval' => '1',
+            '_upay_customer_unique_token' => '12345678', '_upay_credit_card_token' => 'card-A',
+        ));
+        CycleClaim::maybe_install();
+    }
+
+    /**
+     * @param array<string, string|null> $copies Meta key => value; null: no such copy.
+     * @param string                     $now    A day on which the copy that is left is due.
+     */
+    #[DataProvider('differences')]
+    public function test_a_difference_that_no_pass_has_seen_is_held_after_a_rollback(array $copies, string $now): void {
+        $store = self::cut_over_for_real();
+        self::set_copies($copies);
+
+        self::roll_back($store);
+
+        self::use_table($store, 'legacy');
+        self::assertSame(array(), self::claims(), 'the subscription had no open claim');
+        self::now($now);
+        self::assert_held_for_good();
+
+        self::set_copies(array(self::BILLED => '2026-02-01 00:00:00'));
+        self::now('2026-03-10 00:00:00');
+        self::assert_held_for_good();
+
+        // The next takeover copies the one date that is left.
+        $store->tables['legacy'] = $GLOBALS['wpdb']->rows(CycleClaim::table_name());
+        self::cut_over_again($store);
+        self::use_table($store, 'new');
+        self::assert_held_for_good();
+    }
+
+    public static function differences(): array {
+        return array(
+            'SUPCheckout has the later date' => array(array(self::NEW_BILLED => '2026-02-05 00:00:00'), '2026-02-10 00:00:00'),
+            'the official plugin has the later date' => array(array(self::BILLED => '2026-02-05 00:00:00'), '2026-03-10 00:00:00'),
+            'cancelled in SUPCheckout only' => array(array('_supcheckout_subscription_status' => 'cancelled'), '2026-02-10 00:00:00'),
+            'no date under the old name' => array(array(self::BILLED => null, self::NEW_BILLED => '2026-01-05 00:00:00'), '2026-02-10 00:00:00'),
+            'no date in SUPCheckout' => array(array(self::NEW_BILLED => null), '2026-02-10 00:00:00'),
+        );
+    }
+
+    public function test_the_cycle_is_not_due_before_the_rollback(): void {
+        $store = self::cut_over_for_real();
+        self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
+        self::now('2026-02-09 00:00:00');
+        self::assertSame('not_due', \supcheckout_test_renew_gate_open(self::PARENT));
+        $store->tables['new'] = $GLOBALS['wpdb']->rows(CycleClaim::table_name());
+        self::assertSame(array(), $store->tables['new']);
+
+        self::roll_back($store);
+
+        self::use_table($store, 'legacy');
+        self::now('2026-02-10 00:00:00');
+        self::assert_held_for_good();
+        self::assertSame(
+            array(self::BILLED => array(array('2026-01-01 00:00:00'), array('2026-02-05 00:00:00'))),
+            json_decode((string) \WC_Order::meta(self::PARENT, self::RECORD), true),
+            'the date that is removed stays readable'
+        );
+    }
+
+    public function test_copies_that_agree_cost_no_write_and_are_charged_as_before(): void {
+        $store = self::cut_over_for_real();
+        $saves = 0;
+
+        self::roll_back($store, null, $saves);
+
+        self::assertSame(1, $saves, 'the removal of the copies, as before');
+        self::assertArrayNotHasKey(self::RECORD, \WC_Order::$saved[self::PARENT]['meta']);
+        self::use_table($store, 'legacy');
+        \supcheckout_test_renew_gate_open(self::PARENT);
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+    }
+
+    #[DataProvider('interruptions')]
+    public function test_the_hold_survives_an_interrupted_rollback(string $step): void {
+        $store = self::cut_over_for_real();
+        self::set_copies(array(self::BILLED => null, self::NEW_BILLED => '2026-01-05 00:00:00'));
+
+        self::roll_back($store, $step);
+        self::roll_back($store);
+
+        self::assertCount(1, \WC_Order::$saved[self::PARENT]['meta'][self::RECORD], 'recorded once');
+        self::use_table($store, 'legacy');
+        self::assert_held_for_good();
+    }
+
+    public static function interruptions(): array {
+        return array('orders synced' => array('orders_synced'), 'rechecked' => array('rechecked'), 'rolled back' => array('rolled_back'), 'copies removed' => array('copies_removed'));
+    }
+
+    public function test_a_failed_record_stops_the_rollback_with_both_copies_in_place(): void {
+        $store = self::cut_over_for_real();
+        self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
+
+        $result = self::with_takeover_order(static function ($order) use ($store) {
+            $order->fail_next_save = true;
+            return (new Rollback($store, self::official_is_off()))->run();
+        });
+
+        self::assertSame(array('back_sync_mismatch', 'cut_over'), array($result['error'], TakeoverState::get()['status']));
+        self::assertSame(array('2026-02-05 00:00:00'), \WC_Order::$saved[self::PARENT]['meta'][self::NEW_BILLED]);
+    }
+
+    /** The date is edited after the rollback has read this order. */
+    public function test_a_later_date_written_during_the_rollback_is_held_too(): void {
+        $store = self::cut_over_for_real();
+        $result = self::with_takeover_order(static function ($order) use ($store) {
+            $system = self::official_is_off();
+            $system->on_step = static function ($step) use ($order) {
+                if ($step === 'options_synced') {
+                    $order->external_write(self::NEW_BILLED, array('2026-02-05 00:00:00'));
+                }
+            };
+            return (new Rollback($store, $system))->run();
+        });
+        self::assertNull($result['error']);
+
+        self::use_table($store, 'legacy');
+        self::assert_held_for_good();
+    }
+
+    /** SUPCheckout writes the old names only once it is rolled back: a normal change, not a difference. */
+    public function test_a_change_after_the_rollback_is_no_difference(): void {
+        $store = self::cut_over_for_real();
+        self::with_takeover_order(static function ($order) use ($store) {
+            $system = self::official_is_off();
+            $system->on_step = static function ($step) use ($order) {
+                if ($step === 'rolled_back') {
+                    $order->external_write(self::BILLED, array('2026-02-05 00:00:00'));
+                    $order->external_write('_upay_subscription_status', array('paused'));
+                }
+            };
+            return (new Rollback($store, $system))->run();
+        });
+
+        self::assertArrayNotHasKey(self::RECORD, \WC_Order::$saved[self::PARENT]['meta']);
+    }
+
+    /** Finalize removes only what is equal, so the difference itself is still there. */
+    public function test_finalize_keeps_a_difference_that_no_pass_has_seen(): void {
+        $store = self::cut_over_for_real();
+        self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
+
+        $result = self::with_takeover_order(static function () use ($store) {
+            return (new Finalize($store, self::official_is_off()))->run(true);
+        });
+
+        self::assertNull($result['error'], (string) json_encode($result));
+        self::assertSame('finalized', TakeoverState::get()['status']);
+        self::assertSame(array('2026-01-01 00:00:00'), \WC_Order::$saved[self::PARENT]['meta'][self::BILLED]);
+        self::use_table($store, 'new');
+        self::now('2026-03-10 00:00:00');
+        self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls']);
+    }
+
+    /** A takeover writes the date under the old name over the one SUPCheckout has. */
+    public function test_a_takeover_that_overwrites_a_later_date_holds_the_subscription(): void {
+        self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
+
+        $store = self::cut_over_for_real();
+
+        self::assertSame(array('2026-01-01 00:00:00'), \WC_Order::$saved[self::PARENT]['meta'][self::NEW_BILLED]);
+        self::use_table($store, 'new');
+        self::assert_held_for_good();
+    }
+
+    public function test_a_takeover_that_brings_an_old_copy_up_to_date_holds_nothing(): void {
+        self::set_copies(array(self::NEW_BILLED => '2025-12-01 00:00:00', '_supcheckout_subscription_status' => 'paused'));
+
+        self::cut_over_for_real();
+
+        self::assertArrayNotHasKey(self::RECORD, \WC_Order::$saved[self::PARENT]['meta']);
+    }
+
+    // -----------------------------------------------------------------
+
+    /** @param string|null $stop_at The process ends when the rollback reaches this step. */
+    private static function roll_back(FakeCopyStore $store, ?string $stop_at = null, int &$saves = 0): void {
+        $result = self::with_takeover_order(static function ($order) use ($store, $stop_at, &$saves) {
+            $system = self::official_is_off();
+            $system->on_step = static function ($step) use ($stop_at) {
+                if ($step === $stop_at) {
+                    throw new \RuntimeException('the process ends here');
+                }
+            };
+            $result = (new Rollback($store, $system))->run();
+            $saves = $order->saves;
+            return $result;
+        });
+        self::assertSame($stop_at === null ? null : 'error', $result['error'], (string) json_encode($result));
+    }
+
+    /** @param array<string, string|null> $copies */
+    private static function set_copies(array $copies): void {
+        foreach ($copies as $key => $value) {
+            \WC_Order::$saved[self::PARENT]['meta'][$key] = $value === null ? array() : array($value);
+        }
+    }
+
+    private static function now(string $now): void { $GLOBALS['supcheckout_test_engine_now'] = $now; }
+
+    private static function assert_held_for_good(): void {
+        for ($run = 0; $run < 3; $run++) {
+            self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
+        }
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls'], 'not even the card lookup');
+        self::assertSame(array('copies_differ'), array_column(self::claims(), 'hold_reason'));
+        $notes = \WC_Order::$saved[self::PARENT]['notes'];
+        self::assertCount(1, $notes);
+        self::assertStringContainsString('during a switch or a rollback', $notes[0]);
+        self::assertStringContainsString('does not continue by itself', $notes[0]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function claims(): array { return array_values($GLOBALS['wpdb']->rows(CycleClaim::table_name())); }
+}

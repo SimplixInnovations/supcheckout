@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Takeover;
 
 use Simplixi\SUPCheckout\Payment\OrderLock;
+use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 
 defined('ABSPATH') || exit;
 
@@ -24,7 +25,8 @@ defined('ABSPATH') || exit;
  *   names have callbacks, so nothing scheduled is lost;
  * - orders (ORDER_BATCH per step, under the per-order lock): a `supcheckout` payment_method
  *   that an in-flight cut-over request still wrote becomes `upayments` (journaled), and every
- *   new Keys::order_meta() key and Keys::takeover_markers() meta is deleted, in one save();
+ *   new Keys::order_meta() key and Keys::takeover_markers() meta is deleted, in one save(); a
+ *   billing date that is still later under the new name is recorded first (BillingStateDivergence);
  * - users: every new user key, including H12 provenance under the new prefix;
  * - products: new Keys::product_meta() keys and takeover markers;
  * - options: every new-name option copy, except gateway settings kept for a
@@ -203,6 +205,10 @@ final class CopyRemoval {
             $order = function_exists('wc_get_order') ? wc_get_order($order_id) : false;
             if (!is_object($order) || !method_exists($order, 'get_payment_method')) {
                 return BackSync::MISSING;
+            }
+            // A date written after BackSync read this order.
+            if (!BillingStateDivergence::record_later_date($order)) {
+                return BackSync::FAILED;
             }
             $changed = BackSync::repoint_payment_method($order);
             $changed = self::delete_keys($order, $keys) || $changed;

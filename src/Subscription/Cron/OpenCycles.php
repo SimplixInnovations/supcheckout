@@ -235,6 +235,9 @@ final class OpenCycles {
      */
     private static function note($order, array $row): string {
         $reason = self::was_never_sent($row) ? (string) $row['hold_reason'] : self::RESULT_UNKNOWN;
+        if ($reason === self::COPIES_DIFFER && BillingStateDivergence::is_recorded($order)) {
+            return __('This automatic renewal is on hold and no charge was sent. The billing dates or the status saved by SUPCheckout and by the official UPayments plugin were different during a switch or a rollback, so the customer may already have paid. Check the UPayments dashboard. SUPCheckout does not continue by itself.', 'supcheckout');
+        }
         if ($reason === self::COPIES_DIFFER) {
             return __('This automatic renewal is on hold and no charge was sent. The billing dates or the status saved by SUPCheckout and by the official UPayments plugin differ, so the customer may already have paid. Check the UPayments dashboard. SUPCheckout continues by itself only if both copies are still there and are the same again before the next billing date.', 'supcheckout');
         }
