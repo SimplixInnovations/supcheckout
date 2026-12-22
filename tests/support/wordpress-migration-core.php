@@ -86,6 +86,11 @@ namespace Simplixi\SUPCheckout\Token {
             }
 
             public static function force_refresh_order_meta($order) {
+                if (is_object($order) && property_exists($order, 'saved_meanwhile')) {
+                    foreach ($order->saved_meanwhile as $key => $value) {
+                        $order->update_meta_data($key, $value);
+                    }
+                }
                 return is_object($order) && (!property_exists($order, 'refresh_ok') || $order->refresh_ok === true);
             }
             public static function clear_stale_attempt_metadata($order) {

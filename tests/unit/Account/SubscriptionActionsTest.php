@@ -193,7 +193,12 @@ final class SubscriptionActionsTest extends TestCase {
     /** A paused subscription of the signed-in customer 7. */
     private function paused_subscription(string $card_state): \WC_Order {
         require_once dirname(__DIR__, 2) . '/support/wc-order-revalidation-fixture.php';
+        \supcheckout_test_reset_wp_options();
         $order = new class() extends \WC_Order {
+            /** @var array What another process saved after this one loaded the order. */
+            public $saved_meanwhile = array();
+            /** @var bool */
+            public $refresh_ok = true;
             public function get_user_id() { return 7; }
         };
         $order->set_id(44);
@@ -226,12 +231,44 @@ final class SubscriptionActionsTest extends TestCase {
     public function test_resume_is_refused_while_card_is_needed(): void {
         $order = $this->paused_subscription('needs_reauth');
 
-        self::assertSame(array('Buy this subscription again to continue it. You were not charged for a renewal.', 'error'), $this->act('resume'));
+        self::assertSame(array('Your payment was received. We have no card on file to renew this subscription. To continue it later, buy it again and choose a saved card at checkout.', 'error'), $this->act('resume'));
         self::assertSame('paused', $order->get_meta('_upay_subscription_status'));
         self::assertSame(0, $order->saves);
 
         self::assertSame('success', $this->act('unsubscribe')[1], 'the customer can still cancel');
         self::assertSame('cancelled', $order->get_meta('_upay_subscription_status'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function test_a_change_waits_for_the_order_and_is_decided_on_its_latest_state(): void {
+        $order = $this->paused_subscription('');
+        $order->saved_meanwhile = array('_supcheckout_renewal_card_state_v1' => 'needs_reauth');
+
+        self::assertSame(array(\Simplixi\SUPCheckout\Subscription\RenewalCardCapture::customer_text(), 'error'), $this->act('resume'));
+        self::assertSame(0, $order->saves, 'the card check ended while the customer clicked Resume');
+
+        $order->saved_meanwhile = array('_upay_subscription_status' => 'cancelled');
+        self::assertSame(array('Invalid subscription state transition.', 'error'), $this->act('unsubscribe'));
+        self::assertSame(0, $order->saves);
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function test_a_change_is_refused_while_another_process_works_on_the_order(): void {
+        $order = $this->paused_subscription('');
+        $lock = \Simplixi\SUPCheckout\Payment\OrderLock::acquire(44);
+        self::assertNotNull($lock);
+
+        self::assertSame(array('Your subscription could not be changed just now. Please try again.', 'error'), $this->act('unsubscribe'));
+        self::assertSame('paused', $order->get_meta('_upay_subscription_status'));
+
+        \Simplixi\SUPCheckout\Payment\OrderLock::release(44, $lock);
+        $order->refresh_ok = false;
+        self::assertSame(array('Your subscription could not be changed just now. Please try again.', 'error'), $this->act('unsubscribe'));
+        $order->refresh_ok = true;
+        self::assertSame('success', $this->act('unsubscribe')[1], 'the order is free again');
+        self::assertNotNull(\Simplixi\SUPCheckout\Payment\OrderLock::acquire(44));
     }
 
     #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
