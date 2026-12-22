@@ -103,6 +103,8 @@ final class Finalize {
     private $transitioned_at = 0;
     /** @var bool A rescan came back clean: only the table retirement is left. */
     private $settled = false;
+    /** @var BlockedObjects The order or product that stopped this run. */
+    private $blocked;
 
     /**
      * @param FinalizeStore|null  $store  Store; WordPress when omitted.
@@ -112,6 +114,7 @@ final class Finalize {
         $this->store = $store instanceof FinalizeStore ? $store : new WordPressCopyStore();
         $this->system = $system instanceof RollbackSystem ? $system : new WordPressCutoverSystem();
         $this->removed = FinalizeRemoval::no_removals();
+        $this->blocked = new BlockedObjects();
     }
 
     /**
@@ -520,7 +523,8 @@ final class Finalize {
                 }
                 continue;
             }
-            $out = $phase === FinalizeRemoval::PHASE_TABLE ? $this->retire_table($removal) : FinalizeRemoval::step($this->store, $this->system, $removal, true);
+            $this->blocked = new BlockedObjects();
+            $out = $phase === FinalizeRemoval::PHASE_TABLE ? $this->retire_table($removal) : FinalizeRemoval::step($this->store, $this->system, $removal, true, $this->blocked, $this->pass > 1);
             $this->absorb($out);
             if (in_array($out['status'], array('busy', 'lease_lost', 'official_active'), true)) {
                 return $out['status'];
@@ -931,6 +935,7 @@ final class Finalize {
      * @return array{ok:bool, removed:array<string,int>, kept:list<array<string,mixed>>, reported:array<string,mixed>, forced:bool, error:string|null, steps:list<string>, report:array<string,mixed>}
      */
     private function result($error) {
+        $blocked = $error === null ? array() : $this->blocked->stopped('finalize', $error, $error === 'removal_incomplete');
         return array(
             'ok' => $error === null && $this->kept === array(),
             'removed' => $this->removed,
@@ -939,7 +944,7 @@ final class Finalize {
             'forced' => self::forced(TakeoverState::get()),
             'error' => $error,
             'steps' => $this->steps,
-            'report' => $this->report,
+            'report' => $blocked === array() ? $this->report : $this->report + array('blocked' => $blocked),
         );
     }
 }

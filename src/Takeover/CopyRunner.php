@@ -269,12 +269,15 @@ final class CopyRunner {
                 ++$progress['totals']['orders_missing'];
             } else {
                 $mismatches = $copy['mismatches'];
+                $verified = true;
                 if ($copy['status'] === OrderCopier::FAILED) {
                     $mismatches[] = self::SAVE_FAILED;
                 } elseif ($copy['status'] === OrderCopier::COPIED) {
                     $verify = OrderCopier::verify($this->store->load_order($order_id));
                     $mismatches = array_merge($mismatches, $verify['mismatches']);
+                    $verified = $verify['ok'];
                 }
+                $progress['blocked'] = self::block($progress['blocked'], BlockedObjects::ORDERS, $order_id, $copy, $verified);
                 ++$progress['totals']['orders'];
                 $progress['totals']['orders_copied'] += $copy['copied'] > 0 ? 1 : 0;
                 $progress['mismatches']['orders'] = self::add_group($progress['mismatches']['orders'], $mismatches);
@@ -320,12 +323,15 @@ final class CopyRunner {
             $copy = $product === null ? null : OrderCopier::copy_meta($product, Keys::product_meta());
             if ($copy !== null && $copy['status'] !== OrderCopier::MISSING) {
                 $mismatches = $copy['mismatches'];
+                $verified = true;
                 if ($copy['status'] === OrderCopier::FAILED) {
                     $mismatches[] = self::SAVE_FAILED;
                 } else {
                     $verify = OrderCopier::verify_meta($this->store->load_product($product_id), Keys::product_meta());
                     $mismatches = array_merge($mismatches, $verify['mismatches']);
+                    $verified = $verify['ok'];
                 }
+                $progress['blocked'] = self::block($progress['blocked'], BlockedObjects::PRODUCTS, $product_id, $copy, $verified);
                 ++$progress['totals']['products'];
                 $progress['totals']['products_copied'] += $copy['copied'] > 0 ? 1 : 0;
                 $progress['mismatches']['products'] = self::add_group($progress['mismatches']['products'], $mismatches);
@@ -381,7 +387,24 @@ final class CopyRunner {
         if (!TakeoverState::transition($blocked ? TakeoverState::PREFLIGHT_OK : TakeoverState::VERIFIED)) {
             return self::STOPPED;
         }
+        if ($blocked) {
+            (new BlockedObjects($progress['blocked']))->stopped('copy', self::MISMATCH);
+        }
         return $blocked ? self::MISMATCH : self::VERIFIED;
+    }
+
+    /**
+     * @param array<string, array{count:int, ids:list<int>, exceptions:list<string>}> $groups   Recorded so far.
+     * @param string                                                                  $group    BlockedObjects group.
+     * @param int                                                                     $id       Object ID.
+     * @param array{status:string, copied:int, exception?:string}                     $copy     The copy.
+     * @param bool                                                                    $verified Its verify().
+     * @return array<string, array{count:int, ids:list<int>, exceptions:list<string>}>
+     */
+    private static function block(array $groups, $group, $id, array $copy, $verified) {
+        $blocked = new BlockedObjects($groups);
+        OrderCopier::block($blocked, $group, $id, $copy, $verified);
+        return $blocked->groups();
     }
 
     /**
@@ -457,8 +480,10 @@ final class CopyRunner {
         foreach ($default as $key => $item) {
             $stored = array_key_exists($key, $value) ? $value[$key] : $item;
             if ($item === array()) {
-                // A list (mismatch key names): kept as stored, strings only.
-                $out[$key] = is_array($stored) ? array_values(array_filter($stored, 'is_string')) : array();
+                // A list (mismatch key names, blocked IDs): kept as stored, strings and integers only.
+                $out[$key] = is_array($stored) ? array_values(array_filter($stored, static function ($entry) {
+                    return is_string($entry) || is_int($entry);
+                })) : array();
             } elseif (is_array($item)) {
                 $out[$key] = is_array($stored) ? self::fill($item, $stored) : $item;
             } else {
@@ -483,6 +508,7 @@ final class CopyRunner {
                 'orders' => $group, 'disagreements' => $group, 'users' => $group, 'products' => $group, 'table' => $group,
             ),
             'anomalies' => array('users_multi_row' => $group),
+            'blocked' => BlockedObjects::none(),
             'max_copied_key' => '',
         );
     }

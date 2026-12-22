@@ -41,7 +41,9 @@ defined('ABSPATH') || exit;
  * makes, and no payment state is ever touched.
  *
  * Orders are written under the per-order OrderLock (the payment lifecycle holds it), each in
- * one save(): a failure persists nothing.
+ * one save(), and read again afterwards: WooCommerce catches an \Exception from another
+ * plugin's hook, so save() returning is no proof. A value that did not arrive fails the
+ * object, and the rollback stops before anything removes its new-name copy.
  */
 final class BackSync {
     public const SYNCED = 'synced';
@@ -61,7 +63,7 @@ final class BackSync {
      *
      * @param int  $order_id Order ID.
      * @param bool $meta     Also absent-fill legacy meta (false after the transition).
-     * @return array{status:string, divergent:list<string>}
+     * @return array{status:string, divergent:list<string>, exception?:string}
      * @throws \RuntimeException When a journal entry cannot be stored (nothing is written).
      */
     public static function order($order_id, $meta) {
@@ -75,12 +77,14 @@ final class BackSync {
             if (!is_object($order) || !method_exists($order, 'get_payment_method')) {
                 return self::outcome(self::MISSING);
             }
-            $sync = $meta ? self::object_meta($order, Keys::order_meta(), 'order_meta', (string) $order_id) : array('changed' => false, 'divergent' => array());
+            $sync = $meta ? self::object_meta($order, Keys::order_meta(), 'order_meta', (string) $order_id) : array('filled' => array(), 'divergent' => array());
             if ($sync === null) {
                 return self::outcome(self::FAILED);
             }
-            $changed = self::repoint_payment_method($order) || $sync['changed'];
-            return self::outcome(self::save($order, $changed), $sync['divergent']);
+            $changed = self::repoint_payment_method($order) || $sync['filled'] !== array();
+            return self::save($order, $changed, $sync, static function () use ($order_id) {
+                return wc_get_order($order_id);
+            });
         } finally {
             OrderLock::release($order_id, $token);
         }
@@ -106,7 +110,7 @@ final class BackSync {
     /**
      * @param RollbackStore $store      Store.
      * @param int           $product_id Product ID.
-     * @return array{status:string, divergent:list<string>}
+     * @return array{status:string, divergent:list<string>, exception?:string}
      */
     public static function product(RollbackStore $store, $product_id) {
         $product = $store->load_product($product_id);
@@ -117,7 +121,9 @@ final class BackSync {
         if ($sync === null) {
             return self::outcome(self::FAILED);
         }
-        return self::outcome(self::save($product, $sync['changed']), $sync['divergent']);
+        return self::save($product, $sync['filled'] !== array(), $sync, static function () use ($store, $product_id) {
+            return $store->load_product($product_id);
+        });
     }
 
     /**
@@ -247,10 +253,11 @@ final class BackSync {
      * @param array<string, string> $map    Legacy => new.
      * @param string                $target Journal target.
      * @param string                $id     Object ID for the journal path.
-     * @return array{changed:bool, divergent:list<string>}|null Null when a row cannot be read.
+     * @return array{filled:array<string, list<mixed>>, divergent:list<string>}|null Null when a row
+     *         cannot be read. filled: legacy key => the values added to it (in memory).
      */
     private static function object_meta($object, array $map, $target, $id) {
-        $changed = false;
+        $filled = array();
         $divergent = array();
         foreach ($map as $legacy => $new_key) {
             $legacy = (string) $legacy;
@@ -270,26 +277,43 @@ final class BackSync {
             foreach ($new_values as $value) {
                 $object->add_meta_data($legacy, $value);
             }
-            $changed = true;
+            $filled[$legacy] = $new_values;
         }
-        return array('changed' => $changed, 'divergent' => $divergent);
+        return array('filled' => $filled, 'divergent' => $divergent);
     }
 
     /**
-     * @param object $object  CRUD object.
-     * @param bool   $changed Anything to persist.
-     * @return string SYNCED or FAILED.
+     * Save, then read the object again: every filled value and the payment_method must be there.
+     *
+     * @param object                                                            $object  CRUD object.
+     * @param bool                                                              $changed Anything to persist.
+     * @param array{filled:array<string, list<mixed>>, divergent:list<string>} $sync    object_meta().
+     * @param callable                                                          $reload  function (): mixed, the stored object.
+     * @return array{status:string, divergent:list<string>, exception?:string} SYNCED or FAILED.
      */
-    private static function save($object, $changed) {
+    private static function save($object, $changed, array $sync, $reload) {
         if (!$changed) {
-            return self::SYNCED;
+            return self::outcome(self::SYNCED, $sync['divergent']);
         }
         try {
             $object->save();
         } catch (\Throwable $e) {
-            return self::FAILED;
+            return self::outcome(self::FAILED, $sync['divergent']) + array('exception' => BlockedObjects::class_of($e));
         }
-        return self::SYNCED;
+        $stored = call_user_func($reload);
+        $arrived = is_object($stored) && !self::has_new_payment_method($stored);
+        foreach ($sync['filled'] as $legacy => $values) {
+            $arrived = $arrived && OrderCopier::values($stored, $legacy) === $values;
+        }
+        return self::outcome($arrived ? self::SYNCED : self::FAILED, $sync['divergent']);
+    }
+
+    /**
+     * @param object $object CRUD object.
+     * @return bool An order still carrying `supcheckout`.
+     */
+    public static function has_new_payment_method($object) {
+        return method_exists($object, 'get_payment_method') && $object->get_payment_method() === Keys::GATEWAY;
     }
 
     /**

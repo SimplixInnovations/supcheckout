@@ -141,6 +141,8 @@ final class Rollback {
     private $found = 0;
     /** @var int System time of the transition (start of the settle barrier). */
     private $transitioned_at = 0;
+    /** @var BlockedObjects Orders and products that stopped this run. */
+    private $blocked;
 
     /**
      * @param RollbackStore|null  $store  Store; WordPress when omitted.
@@ -149,6 +151,7 @@ final class Rollback {
     public function __construct($store = null, $system = null) {
         $this->store = $store instanceof RollbackStore ? $store : new WordPressCopyStore();
         $this->system = $system instanceof RollbackSystem ? $system : new WordPressCutoverSystem();
+        $this->blocked = new BlockedObjects();
     }
 
     /**
@@ -529,7 +532,8 @@ final class Rollback {
         $locked = 0;
         while (true) {
             $was = isset($removal['phase']) ? $removal['phase'] : CopyRemoval::PHASE_CRON;
-            $out = CopyRemoval::step($this->store, $this->system, $removal, $keep);
+            $this->blocked = new BlockedObjects();
+            $out = CopyRemoval::step($this->store, $this->system, $removal, $keep, $this->blocked, $this->pass > 1);
             $this->add_conflicts($out['conflicts']);
             $this->restored += $out['restored'];
             if ($out['status'] === CopyRemoval::LOCKED) {
@@ -784,7 +788,10 @@ final class Rollback {
                 $cursor = $id;
                 $outcome = $this->back_sync_one($kind, $id);
                 $this->add_divergent($outcome['divergent']);
-                $mismatches += ($outcome['status'] === BackSync::SYNCED || $outcome['status'] === BackSync::MISSING) ? 0 : 1;
+                if ($outcome['status'] !== BackSync::SYNCED && $outcome['status'] !== BackSync::MISSING) {
+                    ++$mismatches;
+                    $this->block($kind, $id, $outcome);
+                }
                 if (!$this->lease->maybe_renew()) {
                     return 'lease_lost';
                 }
@@ -801,9 +808,24 @@ final class Rollback {
     }
 
     /**
+     * @param string                                                                    $kind    orders, users or products.
+     * @param int                                                                       $id      Object ID.
+     * @param array{status:string, divergent:list<string>, exception?:string} $outcome A BackSync outcome that failed.
+     * @return void
+     */
+    private function block($kind, $id, array $outcome) {
+        if ($outcome['status'] === BackSync::LOCKED) {
+            $this->blocked->add(BlockedObjects::LOCKED_ORDERS, $id);
+        } elseif ($kind !== 'users') {
+            // A user is written without a save hook: a failure there is the database's.
+            $this->blocked->add($kind === 'orders' ? BlockedObjects::ORDERS : BlockedObjects::PRODUCTS, $id, isset($outcome['exception']) ? $outcome['exception'] : null);
+        }
+    }
+
+    /**
      * @param string $kind Kind.
      * @param int    $id   Object ID.
-     * @return array{status:string, divergent:list<string>} A BackSync outcome.
+     * @return array{status:string, divergent:list<string>, exception?:string} A BackSync outcome.
      */
     private function back_sync_one($kind, $id) {
         if ($kind === 'users') {
@@ -924,6 +946,10 @@ final class Rollback {
      */
     private function result($error) {
         $report = $this->report;
+        $blocked = $error === null ? array() : $this->blocked->stopped($this->mode, $error, $error === 'removal_incomplete');
+        if ($blocked !== array()) {
+            $report['blocked'] = $blocked;
+        }
         foreach ($this->conflicts as $conflict) {
             if ($conflict['target'] === BackSync::SETTINGS_DIVERGED) {
                 $report['settings_diverged'] = array('kept' => array(Keys::SETTINGS_OPTION), 'legacy' => $conflict['path'], 'hint' => self::SETTINGS_DIVERGED_HINT);

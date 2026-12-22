@@ -83,10 +83,14 @@ final class CopyRemoval {
      * @param RollbackSystem             $system   Cron.
      * @param array<string, mixed>       $progress {phase, cursor}.
      * @param list<string>               $keep     Option copies kept (gateway settings with a `settings_diverged` conflict).
+     * @param BlockedObjects|null        $blocked  Receives the order or product that stopped the step.
+     * @param bool                       $verify   Read each changed object again (the rescans): one that still
+     *                                             holds a copy cannot be saved, and WooCommerce hid the error.
      * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int}
      * @throws \RuntimeException When an audit entry cannot be stored.
      */
-    public static function step(RollbackStore $store, RollbackSystem $system, array $progress, array $keep = array()) {
+    public static function step(RollbackStore $store, RollbackSystem $system, array $progress, array $keep = array(), $blocked = null, $verify = false) {
+        $blocked = $blocked instanceof BlockedObjects ? $blocked : new BlockedObjects();
         self::$removed = 0;
         $phase = isset($progress['phase']) && in_array($progress['phase'], self::ORDER, true) ? (string) $progress['phase'] : self::PHASE_CRON;
         $cursor = isset($progress['cursor']) ? $progress['cursor'] : 0;
@@ -94,11 +98,11 @@ final class CopyRemoval {
             case self::PHASE_CRON:
                 return self::cron($system);
             case self::PHASE_ORDERS:
-                return self::flush_after_batch($store, $phase, self::orders($store, (int) $cursor));
+                return self::flush_after_batch($store, $phase, self::orders($store, (int) $cursor, $blocked, $verify));
             case self::PHASE_USERS:
                 return self::flush_after_batch($store, $phase, self::users($store, (int) $cursor));
             case self::PHASE_PRODUCTS:
-                return self::flush_after_batch($store, $phase, self::products($store, (int) $cursor));
+                return self::flush_after_batch($store, $phase, self::products($store, (int) $cursor, $blocked, $verify));
             case self::PHASE_OPTIONS:
                 return self::options($keep);
             case self::PHASE_TABLE:
@@ -166,11 +170,13 @@ final class CopyRemoval {
     }
 
     /**
-     * @param RollbackStore $store  Store.
-     * @param int           $cursor Last order done.
+     * @param RollbackStore  $store   Store.
+     * @param int            $cursor  Last order done.
+     * @param BlockedObjects $blocked Receives the order that stopped the batch.
+     * @param bool           $verify  See step().
      * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int}
      */
-    private static function orders(RollbackStore $store, $cursor) {
+    private static function orders(RollbackStore $store, $cursor, BlockedObjects $blocked, $verify) {
         $ids = $store->rollback_order_ids_after($cursor, CopyRunner::ORDER_BATCH);
         if ($ids === array()) {
             return self::result(self::CONTINUE_RUN, self::PHASE_USERS, 0);
@@ -178,7 +184,7 @@ final class CopyRemoval {
         $done = $cursor;
         $keys = array_merge(array_values(Keys::order_meta()), Keys::takeover_markers());
         foreach ($ids as $order_id) {
-            $status = self::order($order_id, $keys);
+            $status = self::order($order_id, $keys, $blocked, $verify);
             if ($status !== BackSync::SYNCED && $status !== BackSync::MISSING) {
                 self::audit('orders', $cursor, $done);
                 return self::result($status === BackSync::LOCKED ? self::LOCKED : self::FAILED, self::PHASE_ORDERS, $done);
@@ -190,13 +196,16 @@ final class CopyRemoval {
     }
 
     /**
-     * @param int          $order_id Order ID.
-     * @param list<string> $keys     New keys and markers.
+     * @param int            $order_id Order ID.
+     * @param list<string>   $keys     New keys and markers.
+     * @param BlockedObjects $blocked  Receives the order when it is locked or cannot be saved.
+     * @param bool           $verify   See step().
      * @return string A BackSync status.
      */
-    private static function order($order_id, array $keys) {
+    private static function order($order_id, array $keys, BlockedObjects $blocked, $verify) {
         $token = OrderLock::acquire($order_id);
         if ($token === null) {
+            $blocked->add(BlockedObjects::LOCKED_ORDERS, $order_id);
             return BackSync::LOCKED;
         }
         try {
@@ -206,7 +215,12 @@ final class CopyRemoval {
             }
             $changed = BackSync::repoint_payment_method($order);
             $changed = self::delete_keys($order, $keys) || $changed;
-            return self::counted(self::save($order, $changed), $changed);
+            $status = self::save($order, $changed, $blocked, BlockedObjects::ORDERS, $order_id);
+            if ($verify && $changed && $status === BackSync::SYNCED && self::still_holds(wc_get_order($order_id), $keys)) {
+                $blocked->add(BlockedObjects::ORDERS, $order_id);
+                return BackSync::FAILED;
+            }
+            return self::counted($status, $changed);
         } finally {
             OrderLock::release($order_id, $token);
         }
@@ -238,11 +252,13 @@ final class CopyRemoval {
     }
 
     /**
-     * @param RollbackStore $store  Store.
-     * @param int           $cursor Last product done.
+     * @param RollbackStore  $store   Store.
+     * @param int            $cursor  Last product done.
+     * @param BlockedObjects $blocked Receives the product that stopped the batch.
+     * @param bool           $verify  See step().
      * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int}
      */
-    private static function products(RollbackStore $store, $cursor) {
+    private static function products(RollbackStore $store, $cursor, BlockedObjects $blocked, $verify) {
         $ids = $store->rollback_product_ids_after($cursor, CopyRunner::PRODUCT_BATCH);
         if ($ids === array()) {
             return self::result(self::CONTINUE_RUN, self::PHASE_OPTIONS, 0);
@@ -252,7 +268,12 @@ final class CopyRemoval {
         foreach ($ids as $product_id) {
             $product = $store->load_product($product_id);
             $changed = is_object($product) && self::delete_keys($product, $keys);
-            if (is_object($product) && self::counted(self::save($product, $changed), $changed) !== BackSync::SYNCED) {
+            $status = is_object($product) ? self::save($product, $changed, $blocked, BlockedObjects::PRODUCTS, $product_id) : BackSync::SYNCED;
+            if ($verify && $changed && $status === BackSync::SYNCED && self::still_holds($store->load_product($product_id), $keys)) {
+                $blocked->add(BlockedObjects::PRODUCTS, $product_id);
+                $status = BackSync::FAILED;
+            }
+            if (self::counted($status, $changed) !== BackSync::SYNCED) {
                 self::audit('products', $cursor, $done);
                 return self::result(self::FAILED, self::PHASE_PRODUCTS, $done);
             }
@@ -341,17 +362,38 @@ final class CopyRemoval {
     }
 
     /**
-     * @param object $object  CRUD object.
-     * @param bool   $changed Anything to persist.
+     * @param mixed        $object Freshly loaded CRUD object.
+     * @param list<string> $keys   New keys and markers.
+     * @return bool Whether a new name is still stored on it.
+     */
+    private static function still_holds($object, array $keys) {
+        if (!is_object($object)) {
+            return false;
+        }
+        foreach ($keys as $key) {
+            if (OrderCopier::values($object, $key) !== array()) {
+                return true;
+            }
+        }
+        return BackSync::has_new_payment_method($object);
+    }
+
+    /**
+     * @param object         $object  CRUD object.
+     * @param bool           $changed Anything to persist.
+     * @param BlockedObjects $blocked Receives the object when its save throws.
+     * @param string         $group   BlockedObjects group.
+     * @param int            $id      Object ID.
      * @return string BackSync::SYNCED or BackSync::FAILED.
      */
-    private static function save($object, $changed) {
+    private static function save($object, $changed, BlockedObjects $blocked, $group, $id) {
         if (!$changed) {
             return BackSync::SYNCED;
         }
         try {
             $object->save();
         } catch (\Throwable $e) {
+            $blocked->add($group, $id, BlockedObjects::class_of($e));
             return BackSync::FAILED;
         }
         return BackSync::SYNCED;

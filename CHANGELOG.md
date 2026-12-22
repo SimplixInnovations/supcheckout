@@ -6,6 +6,12 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### A rollback that meets an order it cannot save
+
+- **The rollback names what stopped it.** When another plugin's code keeps an order from being saved, the rollback stops as before, and now says which orders (the first 10 IDs and the total), the error type and the next step: in WP-CLI, the REST answer, the switch operation in the admin and the WooCommerce log. The error's own message is not shown, because it can hold personal data. The switch, the copy before it and Finalize say the same. The store keeps working meanwhile, and a second run completes once the cause is gone.
+- **An error that WooCommerce hides is found too.** WooCommerce catches some errors while saving an order and carries on. The rollback now reads every order and product it changed again. If a value did not arrive under its old name, the rollback stops before the switch back and keeps the copy under the new name. Before, that one value could be lost while the rollback reported success.
+- **Payments keep arriving while a rollback is unfinished.** An order that still carries SUPCheckout's gateway name after the switch back counts as this gateway's order until the clean-up ends. Its captured payment is recorded at once by the UPayments notification, the hourly re-check and the lost-notification lookup.
+
 ### The renewal card of a subscription bought with a new card (A1-08)
 
 - **The card is stored only when it is certain.** UPayments saves a new card but does not say which one it was. SUPCheckout now notes which cards the customer has before the payment request, and looks again about 2 minutes, 30 minutes and 6 hours after the verified capture. Exactly one new card, with every check passed, becomes the renewal card (the UPayments card token, never a card number). A look that gets no usable answer is tried again after five minutes, up to six times, before it counts. A subscription the customer paused meanwhile gets its card too and stays paused.
