@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-22T06:29:37+00:00\n"
+"PO-Revision-Date: 2026-12-22T06:58:22+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -39,33 +39,37 @@ msgstr ""
 msgid "https://simplixi.com"
 msgstr ""
 
-#: src/Account/SubscriptionActions.php:59
+#: src/Account/SubscriptionActions.php:65
 msgid "Unauthorized request."
 msgstr "طلب غير مصرّح به."
 
-#: src/Account/SubscriptionActions.php:81
+#: src/Account/SubscriptionActions.php:87
 msgid "Invalid subscription request."
 msgstr "طلب اشتراك غير صالح."
 
-#: src/Account/SubscriptionActions.php:93
-msgid "Invalid subscription state transition."
-msgstr "انتقال غير صالح لحالة الاشتراك."
-
-#: src/Account/SubscriptionActions.php:110
+#: src/Account/SubscriptionActions.php:111
 msgid "Invalid request."
 msgstr "طلب غير صالح."
 
-#: src/Account/SubscriptionActions.php:117
+#: src/Account/SubscriptionActions.php:154
+msgid "Invalid subscription state transition."
+msgstr "انتقال غير صالح لحالة الاشتراك."
+
+#: src/Account/SubscriptionActions.php:185
 msgid "Your subscription has been cancelled."
 msgstr "تم إلغاء اشتراكك."
 
-#: src/Account/SubscriptionActions.php:120
+#: src/Account/SubscriptionActions.php:188
 msgid "Subscription paused."
 msgstr "تم إيقاف الاشتراك مؤقتًا."
 
-#: src/Account/SubscriptionActions.php:123
+#: src/Account/SubscriptionActions.php:191
 msgid "Subscription resumed."
 msgstr "تم استئناف الاشتراك."
+
+#: src/Account/SubscriptionActions.php:201
+msgid "Your subscription could not be changed just now. Please try again."
+msgstr "تعذّر تغيير اشتراكك الآن. يرجى المحاولة مرة أخرى."
 
 #: src/Admin/GatewaySettings.php:76
 msgid "Choose your payment method and complete your payment on the secure UPayments page."
@@ -618,188 +622,188 @@ msgid "Run migration batch"
 msgstr ""
 
 #. translators: %s: fixed reason code (secret_missing).
-#: src/Payment/CheckoutOrchestrator.php:110
+#: src/Payment/CheckoutOrchestrator.php:159
 #, php-format
 msgid "The payment request was not sent (reason code: %s): UPayments requires every request to be signed and no Secret Key (HMAC) is saved for this mode. Enter it in the gateway settings. The customer was asked to try again."
 msgstr ""
 
 #. translators: %s: fixed reason code (unsignable_request).
-#: src/Payment/CheckoutOrchestrator.php:117
+#: src/Payment/CheckoutOrchestrator.php:166
 #, php-format
 msgid "The payment request was not sent (reason code: %s): its address is not a UPayments API address that can be signed. The customer was asked to try again."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:129
+#: src/Payment/CheckoutOrchestrator.php:178
 msgid "UPayments could not be reached to start this payment (network error or timeout). The customer was asked to try again."
 msgstr ""
 
 #. translators: %s: fixed reason code (signature_rejected).
-#: src/Payment/CheckoutOrchestrator.php:137
+#: src/Payment/CheckoutOrchestrator.php:186
 #, php-format
 msgid "(reason code: %s; check the Secret Key (HMAC) and the server clock)"
 msgstr ""
 
 #. translators: 1: HTTP status code, 2: sanitized provider reason.
-#: src/Payment/CheckoutOrchestrator.php:143
+#: src/Payment/CheckoutOrchestrator.php:192
 #, php-format
 msgid "UPayments rejected the payment request (HTTP %1$d): %2$s"
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:145
+#: src/Payment/CheckoutOrchestrator.php:194
 msgid "no reason given"
 msgstr ""
 
 #. translators: %s: ISO 4217 currency code.
-#: src/Payment/CheckoutOrchestrator.php:169
+#: src/Payment/CheckoutOrchestrator.php:218
 #, php-format
 msgid "SUPCheckout did not start this payment: UPayments does not support the order currency %s."
 msgstr ""
 
 #. translators: 1: ISO 4217 currency code, 2: number of decimal places the currency allows.
-#: src/Payment/CheckoutOrchestrator.php:186
+#: src/Payment/CheckoutOrchestrator.php:235
 #, php-format
 msgid "SUPCheckout did not start this payment: the order total has more decimal places than %1$s allows (%2$d). Set %1$s to %2$d decimals in the WooCommerce or WooCommerce Multilingual currency settings."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:253
-#: src/Payment/CheckoutOrchestrator.php:260
-#: src/Payment/CheckoutOrchestrator.php:269
-#: src/Payment/CheckoutOrchestrator.php:280
-#: src/Payment/CheckoutOrchestrator.php:311
-#: src/Payment/CheckoutOrchestrator.php:319
-#: src/Payment/CheckoutOrchestrator.php:540
-#: src/Payment/CheckoutOrchestrator.php:546
-#: src/Payment/CheckoutOrchestrator.php:553
-#: src/Payment/CheckoutOrchestrator.php:583
-#: src/Payment/CheckoutOrchestrator.php:590
-#: src/Payment/CheckoutOrchestrator.php:594
-#: src/Payment/CheckoutOrchestrator.php:605
-#: src/Payment/CheckoutOrchestrator.php:614
-#: src/Payment/CheckoutOrchestrator.php:618
-#: src/Payment/CheckoutOrchestrator.php:625
-#: src/Payment/CheckoutOrchestrator.php:640
-#: src/Payment/CheckoutOrchestrator.php:645
-#: src/Payment/CheckoutOrchestrator.php:658
+#: src/Payment/CheckoutOrchestrator.php:302
+#: src/Payment/CheckoutOrchestrator.php:309
+#: src/Payment/CheckoutOrchestrator.php:318
+#: src/Payment/CheckoutOrchestrator.php:329
+#: src/Payment/CheckoutOrchestrator.php:360
+#: src/Payment/CheckoutOrchestrator.php:368
+#: src/Payment/CheckoutOrchestrator.php:589
+#: src/Payment/CheckoutOrchestrator.php:595
+#: src/Payment/CheckoutOrchestrator.php:602
+#: src/Payment/CheckoutOrchestrator.php:632
+#: src/Payment/CheckoutOrchestrator.php:639
+#: src/Payment/CheckoutOrchestrator.php:643
+#: src/Payment/CheckoutOrchestrator.php:654
 #: src/Payment/CheckoutOrchestrator.php:663
+#: src/Payment/CheckoutOrchestrator.php:667
 #: src/Payment/CheckoutOrchestrator.php:674
-#: src/Payment/CheckoutOrchestrator.php:678
-#: src/Payment/CheckoutOrchestrator.php:685
-#: src/Payment/CheckoutOrchestrator.php:708
-#: src/Payment/CheckoutOrchestrator.php:721
-#: src/Payment/CheckoutOrchestrator.php:850
-#: src/Payment/CheckoutOrchestrator.php:910
-#: src/Payment/CheckoutOrchestrator.php:921
-#: src/Payment/CheckoutOrchestrator.php:935
-#: src/Payment/CheckoutOrchestrator.php:946
-#: src/Payment/CheckoutOrchestrator.php:963
+#: src/Payment/CheckoutOrchestrator.php:689
+#: src/Payment/CheckoutOrchestrator.php:694
+#: src/Payment/CheckoutOrchestrator.php:707
+#: src/Payment/CheckoutOrchestrator.php:712
+#: src/Payment/CheckoutOrchestrator.php:723
+#: src/Payment/CheckoutOrchestrator.php:727
+#: src/Payment/CheckoutOrchestrator.php:734
+#: src/Payment/CheckoutOrchestrator.php:757
+#: src/Payment/CheckoutOrchestrator.php:770
+#: src/Payment/CheckoutOrchestrator.php:899
+#: src/Payment/CheckoutOrchestrator.php:959
 #: src/Payment/CheckoutOrchestrator.php:970
-#: src/Payment/CheckoutOrchestrator.php:982
-#: src/Payment/CheckoutOrchestrator.php:992
-#: src/Payment/CheckoutOrchestrator.php:1038
-#: src/Payment/CheckoutOrchestrator.php:1048
-#: src/Payment/CheckoutOrchestrator.php:1053
-#: src/Payment/CheckoutOrchestrator.php:1059
-#: src/Payment/CheckoutOrchestrator.php:1064
-#: src/Payment/CheckoutOrchestrator.php:1093
-#: src/Payment/CheckoutOrchestrator.php:1182
-#: src/Payment/CheckoutOrchestrator.php:1202
-#: src/Payment/CheckoutOrchestrator.php:1212
-#: src/Payment/CheckoutOrchestrator.php:1218
+#: src/Payment/CheckoutOrchestrator.php:984
+#: src/Payment/CheckoutOrchestrator.php:995
+#: src/Payment/CheckoutOrchestrator.php:1012
+#: src/Payment/CheckoutOrchestrator.php:1019
+#: src/Payment/CheckoutOrchestrator.php:1031
+#: src/Payment/CheckoutOrchestrator.php:1041
+#: src/Payment/CheckoutOrchestrator.php:1087
+#: src/Payment/CheckoutOrchestrator.php:1097
+#: src/Payment/CheckoutOrchestrator.php:1102
+#: src/Payment/CheckoutOrchestrator.php:1108
+#: src/Payment/CheckoutOrchestrator.php:1113
+#: src/Payment/CheckoutOrchestrator.php:1142
+#: src/Payment/CheckoutOrchestrator.php:1231
 #: src/Payment/CheckoutOrchestrator.php:1251
-#: src/Payment/CheckoutOrchestrator.php:1292
-#: src/Payment/CheckoutOrchestrator.php:1370
-#: src/Payment/CheckoutOrchestrator.php:1407
-#: src/Payment/CheckoutOrchestrator.php:1422
+#: src/Payment/CheckoutOrchestrator.php:1261
+#: src/Payment/CheckoutOrchestrator.php:1267
+#: src/Payment/CheckoutOrchestrator.php:1300
+#: src/Payment/CheckoutOrchestrator.php:1341
+#: src/Payment/CheckoutOrchestrator.php:1419
 #: src/Payment/CheckoutOrchestrator.php:1456
-#: src/Payment/CheckoutOrchestrator.php:1462
-#: src/Payment/CheckoutOrchestrator.php:1480
-#: src/Payment/CheckoutOrchestrator.php:1485
-#: src/Payment/CheckoutOrchestrator.php:1505
-#: src/Payment/CheckoutOrchestrator.php:1525
-#: src/Payment/CheckoutOrchestrator.php:1542
+#: src/Payment/CheckoutOrchestrator.php:1471
+#: src/Payment/CheckoutOrchestrator.php:1500
+#: src/Payment/CheckoutOrchestrator.php:1506
+#: src/Payment/CheckoutOrchestrator.php:1524
+#: src/Payment/CheckoutOrchestrator.php:1529
 #: src/Payment/CheckoutOrchestrator.php:1549
-#: src/Payment/CheckoutOrchestrator.php:1575
-#: src/Payment/CheckoutOrchestrator.php:1589
-#: src/Payment/CheckoutOrchestrator.php:1600
-#: src/Payment/CheckoutOrchestrator.php:1608
-#: src/Payment/CheckoutOrchestrator.php:1616
-#: src/Payment/CheckoutOrchestrator.php:1666
-#: src/Payment/CheckoutOrchestrator.php:1696
-#: src/Payment/CheckoutOrchestrator.php:1703
-#: src/Payment/CheckoutOrchestrator.php:1843
+#: src/Payment/CheckoutOrchestrator.php:1569
+#: src/Payment/CheckoutOrchestrator.php:1592
+#: src/Payment/CheckoutOrchestrator.php:1599
+#: src/Payment/CheckoutOrchestrator.php:1634
+#: src/Payment/CheckoutOrchestrator.php:1648
+#: src/Payment/CheckoutOrchestrator.php:1659
+#: src/Payment/CheckoutOrchestrator.php:1667
+#: src/Payment/CheckoutOrchestrator.php:1675
+#: src/Payment/CheckoutOrchestrator.php:1725
+#: src/Payment/CheckoutOrchestrator.php:1755
+#: src/Payment/CheckoutOrchestrator.php:1762
+#: src/Payment/CheckoutOrchestrator.php:1899
 msgid "Payment request could not be completed. Please try again."
 msgstr "تعذّر إتمام طلب الدفع. يرجى المحاولة مرة أخرى."
 
-#: src/Payment/CheckoutOrchestrator.php:491
-#: src/Payment/CheckoutOrchestrator.php:780
-#: src/Payment/CheckoutOrchestrator.php:790
-#: src/Payment/CheckoutOrchestrator.php:799
-#: src/Payment/CheckoutOrchestrator.php:818
-#: src/Payment/CheckoutOrchestrator.php:1270
-#: src/Payment/CheckoutOrchestrator.php:1353
+#: src/Payment/CheckoutOrchestrator.php:540
+#: src/Payment/CheckoutOrchestrator.php:829
+#: src/Payment/CheckoutOrchestrator.php:839
+#: src/Payment/CheckoutOrchestrator.php:848
+#: src/Payment/CheckoutOrchestrator.php:867
+#: src/Payment/CheckoutOrchestrator.php:1319
+#: src/Payment/CheckoutOrchestrator.php:1402
 msgid "Please select a valid payment type."
 msgstr "يرجى اختيار نوع دفع صالح."
 
-#: src/Payment/CheckoutOrchestrator.php:510
+#: src/Payment/CheckoutOrchestrator.php:559
 msgid "Payment methods could not be loaded. Please try again."
 msgstr "تعذّر تحميل طرق الدفع. يرجى المحاولة مرة أخرى."
 
-#: src/Payment/CheckoutOrchestrator.php:714
-#: src/Payment/CheckoutOrchestrator.php:727
-#: src/Payment/CheckoutOrchestrator.php:736
-#: src/Payment/CheckoutOrchestrator.php:755
-#: src/Payment/CheckoutOrchestrator.php:765
-#: src/Payment/CheckoutOrchestrator.php:771
+#: src/Payment/CheckoutOrchestrator.php:763
+#: src/Payment/CheckoutOrchestrator.php:776
+#: src/Payment/CheckoutOrchestrator.php:785
+#: src/Payment/CheckoutOrchestrator.php:804
+#: src/Payment/CheckoutOrchestrator.php:814
+#: src/Payment/CheckoutOrchestrator.php:820
 msgid "Please select a valid UPayments payment method."
 msgstr "يرجى اختيار طريقة دفع صالحة من UPayments."
 
-#: src/Payment/CheckoutOrchestrator.php:805
+#: src/Payment/CheckoutOrchestrator.php:854
 msgid "Please log in to purchase a subscription."
 msgstr "يرجى تسجيل الدخول لشراء اشتراك."
 
-#: src/Payment/CheckoutOrchestrator.php:812
+#: src/Payment/CheckoutOrchestrator.php:861
 msgid "Subscription payments require Credit Card."
 msgstr "يتطلب الدفع للاشتراكات بطاقة ائتمان."
 
-#: src/Payment/CheckoutOrchestrator.php:825
+#: src/Payment/CheckoutOrchestrator.php:874
 msgid "Please Enable Save Card Toggle to Proceed with Subscription Purchase."
 msgstr "يرجى تفعيل خيار حفظ البطاقة لمتابعة شراء الاشتراك."
 
-#: src/Payment/CheckoutOrchestrator.php:832
+#: src/Payment/CheckoutOrchestrator.php:881
 msgid "Please select a valid Billing Interval."
 msgstr "يرجى اختيار فترة فوترة صالحة."
 
-#: src/Payment/CheckoutOrchestrator.php:1265
-#: src/Payment/CheckoutOrchestrator.php:1300
+#: src/Payment/CheckoutOrchestrator.php:1314
+#: src/Payment/CheckoutOrchestrator.php:1349
 msgid "Please log in to use a saved card."
 msgstr "يرجى تسجيل الدخول لاستخدام بطاقة محفوظة."
 
-#: src/Payment/CheckoutOrchestrator.php:1275
 #: src/Payment/CheckoutOrchestrator.php:1324
-#: src/Payment/CheckoutOrchestrator.php:1336
+#: src/Payment/CheckoutOrchestrator.php:1373
+#: src/Payment/CheckoutOrchestrator.php:1385
 msgid "Please select a valid payment method."
 msgstr "يرجى اختيار طريقة دفع صالحة."
 
-#: src/Payment/CheckoutOrchestrator.php:1348
+#: src/Payment/CheckoutOrchestrator.php:1397
 msgid "Please log in to save a card or purchase a subscription."
 msgstr "يرجى تسجيل الدخول لحفظ بطاقة أو شراء اشتراك."
 
-#: src/Payment/CheckoutOrchestrator.php:1554
+#: src/Payment/CheckoutOrchestrator.php:1604
 msgid "Create payment request prepared."
 msgstr ""
 
-#: src/Payment/CheckoutOrchestrator.php:1594
+#: src/Payment/CheckoutOrchestrator.php:1653
 msgid "Create payment response received."
 msgstr ""
 
 #. translators: %s: UPayments order ID of the payment request.
-#: src/Payment/CheckoutOrchestrator.php:1723
+#: src/Payment/CheckoutOrchestrator.php:1782
 #, php-format
 msgid "UPayments accepted a payment request (order ID %s) but returned no usable payment link, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment."
 msgstr "قبلت UPayments طلب دفع (رقم الطلب %s) لكنها لم تُرجع رابط دفع صالحًا، لذلك طُلب من العميل المحاولة مرة أخرى. تحقّق في لوحة تحكم UPayments من وجود دفعة بهذا الرقم قبل تحصيل دفعة أخرى."
 
 #. translators: %s: UPayments order ID of the payment request.
-#: src/Payment/CheckoutOrchestrator.php:1836
+#: src/Payment/CheckoutOrchestrator.php:1892
 #, php-format
 msgid "UPayments accepted a payment request (order ID %s), but SUPCheckout could not record it because another process was updating the order, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment."
 msgstr "قبلت UPayments طلب دفع (رقم الطلب %s) لكن تعذّر على SUPCheckout تسجيله لأن عملية أخرى كانت تحدّث الطلب، لذلك طُلب من العميل المحاولة مرة أخرى. تحقّق في لوحة تحكم UPayments من وجود دفعة بهذا الرقم قبل تحصيل دفعة أخرى."
@@ -934,81 +938,81 @@ msgstr "نؤكد عملية الدفع مع UPayments. ستصلك رسالة ت�
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr "لم تكتمل عملية الدفع. يرجى المحاولة مرة أخرى أو اختيار طريقة دفع أخرى."
 
-#: src/Privacy/PersonalData.php:66
-#: src/Privacy/PersonalData.php:79
+#: src/Privacy/PersonalData.php:67
+#: src/Privacy/PersonalData.php:80
 msgid "UPayments payment tokens (SUPCheckout)"
 msgstr "رموز الدفع في UPayments (SUPCheckout)"
 
-#: src/Privacy/PersonalData.php:133
-#: src/Privacy/PersonalData.php:141
-#: src/Privacy/PersonalData.php:163
+#: src/Privacy/PersonalData.php:134
+#: src/Privacy/PersonalData.php:142
+#: src/Privacy/PersonalData.php:164
 msgid "UPayments customer token"
 msgstr "رمز العميل في UPayments"
 
-#: src/Privacy/PersonalData.php:134
+#: src/Privacy/PersonalData.php:135
 msgid "Saved on (UTC)"
 msgstr "تاريخ الحفظ (بالتوقيت العالمي UTC)"
 
-#: src/Privacy/PersonalData.php:142
-#: src/Privacy/PersonalData.php:146
+#: src/Privacy/PersonalData.php:143
+#: src/Privacy/PersonalData.php:147
 msgid "Saved by"
 msgstr "حفظه"
 
-#: src/Privacy/PersonalData.php:142
+#: src/Privacy/PersonalData.php:143
 msgid "The UPayments plugin. SUPCheckout only reads it; an administrator or the UPayments plugin removes it."
 msgstr "إضافة UPayments. يقرؤه SUPCheckout فقط؛ ويحذفه المسؤول أو إضافة UPayments."
 
-#: src/Privacy/PersonalData.php:145
+#: src/Privacy/PersonalData.php:146
 msgid "Customer token"
 msgstr "رمز العميل"
 
-#: src/Privacy/PersonalData.php:146
+#: src/Privacy/PersonalData.php:147
 msgid "Not SUPCheckout (user profile field customer_unique_token). SUPCheckout only reads it; an administrator or the plugin that saved it removes it."
 msgstr "ليس SUPCheckout (الحقل customer_unique_token في ملف المستخدم). يقرؤه SUPCheckout فقط؛ ويحذفه المسؤول أو الإضافة التي حفظته."
 
-#: src/Privacy/PersonalData.php:161
+#: src/Privacy/PersonalData.php:162
 msgid "Order"
 msgstr "الطلب"
 
-#: src/Privacy/PersonalData.php:166
+#: src/Privacy/PersonalData.php:167
 msgid "UPayments card token"
 msgstr "رمز البطاقة في UPayments"
 
-#: src/Privacy/PersonalData.php:190
+#: src/Privacy/PersonalData.php:191
 msgid "Kept the UPayments customer token the UPayments plugin saved in the user profile: it is that plugin's data, so SUPCheckout does not erase it. An administrator or the UPayments plugin removes it."
 msgstr "تم الإبقاء على رمز عميل UPayments الذي حفظته إضافة UPayments في ملف المستخدم: إنه من بيانات تلك الإضافة، لذا لا يمحوه SUPCheckout. يحذفه المسؤول أو إضافة UPayments."
 
-#: src/Privacy/PersonalData.php:191
+#: src/Privacy/PersonalData.php:192
 msgid "Kept the customer token in the user profile field customer_unique_token: SUPCheckout did not save it, so it does not erase it. An administrator or the plugin that saved it removes it."
 msgstr "تم الإبقاء على رمز العميل في الحقل customer_unique_token في ملف المستخدم: لم يحفظه SUPCheckout، لذا لا يمحوه. يحذفه المسؤول أو الإضافة التي حفظته."
 
-#: src/Privacy/PersonalData.php:233
+#: src/Privacy/PersonalData.php:234
 msgid "Kept the UPayments customer token in the user profile: SUPCheckout could not confirm that no active subscription needs it. Run the erase again, or cancel the subscriptions first."
 msgstr "أُبقي على رمز العميل في UPayments في ملف المستخدم: تعذّر على SUPCheckout التأكد من أن أي اشتراك نشط لا يحتاج إليه. شغّل المسح مرة أخرى، أو ألغِ الاشتراكات أولًا."
 
 #. translators: %s: order number of the subscription.
-#: src/Privacy/PersonalData.php:240
+#: src/Privacy/PersonalData.php:241
 #, php-format
 msgid "Kept the UPayments customer token in the user profile: the active subscription in order #%s needs it to renew."
 msgstr "أُبقي على رمز العميل في UPayments في ملف المستخدم: يحتاج إليه الاشتراك النشط في الطلب رقم %s ليتجدد."
 
 #. translators: %s: order number.
-#: src/Privacy/PersonalData.php:278
+#: src/Privacy/PersonalData.php:285
 #, php-format
 msgid "Kept the UPayments card and customer tokens of order #%s: its subscription is active and needs them to renew."
 msgstr "أُبقي على رمزي البطاقة والعميل في UPayments للطلب رقم %s: اشتراكه نشط ويحتاج إليهما ليتجدد."
 
 #. translators: %s: order number.
-#: src/Privacy/PersonalData.php:294
+#: src/Privacy/PersonalData.php:301
 #, php-format
 msgid "Kept the UPayments payment references of order #%s: they are the payment record of the order."
 msgstr "أُبقي على مراجع الدفع في UPayments للطلب رقم %s: فهي سجل الدفع الخاص بالطلب."
 
-#: src/Privacy/PersonalData.php:456
+#: src/Privacy/PersonalData.php:463
 msgid "UPayments (SUPCheckout)"
 msgstr "UPayments (SUPCheckout)"
 
-#: src/Privacy/PersonalData.php:457
+#: src/Privacy/PersonalData.php:464
 msgid "UPayments customer and card tokens for saved cards and subscriptions, on the shopper's orders and profile, whether or not SUPCheckout saved them. Shown masked."
 msgstr "رموز عميل وبطاقات UPayments للبطاقات المحفوظة والاشتراكات، في طلبات المتسوق وملفه، سواء حفظها SUPCheckout أم لا. معروضةً بشكل مُقنَّع."
 
@@ -1169,10 +1173,6 @@ msgstr "نعم"
 msgid "Automatic Renewal"
 msgstr "التجديد التلقائي"
 
-#: src/Subscription/Presentation.php:316
-msgid "Paused. SUPCheckout has no card for this subscription. The customer has to buy it again to continue it."
-msgstr "متوقف مؤقتًا. لا توجد لدى SUPCheckout بطاقة لهذا الاشتراك. لمتابعته يجب أن يشتريه العميل مرة أخرى."
-
 #: src/Subscription/Presentation.php:324
 msgid "Paused. An earlier automatic charge could not be confirmed: check the UPayments dashboard before you collect this renewal manually or send a payment link."
 msgstr ""
@@ -1311,13 +1311,19 @@ msgstr "متوقف مؤقتًا"
 msgid "Cancelled"
 msgstr "ملغى"
 
-#: src/Subscription/RenewalCardCapture.php:65
-msgid "Buy this subscription again to continue it. You were not charged for a renewal."
-msgstr "اشترِ هذا الاشتراك مرة أخرى لمتابعته. لم يُخصم منك أي مبلغ للتجديد."
+#: src/Subscription/RenewalCardCapture.php:68
+msgid "Your payment was received. We have no card on file to renew this subscription. To continue it later, buy it again and choose a saved card at checkout."
+msgstr "تم استلام دفعتك. لا توجد لدينا بطاقة محفوظة لتجديد هذا الاشتراك. لمتابعته لاحقًا، اشترِه مرة أخرى واختر بطاقة محفوظة عند الدفع."
 
-#: src/Subscription/RenewalCardCapture.php:269
-msgid "Card needed: SUPCheckout could not tell for certain which saved card belongs to this subscription, so it stored no renewal card and paused the subscription. No renewal was charged. To continue the subscription, the customer has to buy it again."
-msgstr "البطاقة مطلوبة: لم يتمكن SUPCheckout من تحديد البطاقة المحفوظة الخاصة بهذا الاشتراك بشكل مؤكد، لذلك لم يحفظ أي بطاقة للتجديد وأوقف الاشتراك مؤقتًا. لم يُخصم أي مبلغ للتجديد. لمتابعة الاشتراك يجب أن يشتريه العميل مرة أخرى."
+#: src/Subscription/RenewalCardCapture.php:74
+msgid "The payment was received, but SUPCheckout could not tell for certain which card was used, so it stored no renewal card and paused the subscription. Collect the next renewal manually or send the customer a payment link. The customer can also buy the subscription again and choose a saved card at checkout."
+msgstr "تم استلام الدفعة، لكن لم يتمكن SUPCheckout من تحديد البطاقة المستخدمة بشكل مؤكد، لذلك لم يحفظ أي بطاقة للتجديد وأوقف الاشتراك مؤقتًا. حصّل التجديد القادم يدويًا أو أرسل إلى العميل رابط دفع. يمكن للعميل أيضًا شراء الاشتراك مرة أخرى واختيار بطاقة محفوظة عند الدفع."
+
+#. translators: %s: explanation for the merchant.
+#: src/Subscription/RenewalCardCapture.php:333
+#, php-format
+msgid "Card needed: %s"
+msgstr "البطاقة مطلوبة: %s"
 
 #: src/Subscription/Scheduling/LifecycleScheduler.php:140
 msgid "Automatic renewal charges are paused: SUPCheckout cannot yet confirm an automatic UPayments charge. An earlier automatic charge for this subscription could not be confirmed. Check the UPayments dashboard for that payment before you collect this renewal manually or send a payment link, so the customer is not charged twice."
