@@ -222,6 +222,10 @@ $sig_orders[] = $sig_order = supcheckout_sig_order();
 $sig_result = supcheckout_sig_deliver($sig_order, 'adapter', 'valid', $sig_answer);
 supcheckout_cert_assert($sig_result === $sig_unsigned && get_option(WebhookDiagnostics::OPTION) === false, 'the legacy adapter processes a signed notification like an unsigned one and stores nothing');
 
+// --- The setup checks read the option the real gateway reads. ---
+supcheckout_cert_assert($sig_gateway->get_option_key() === Keys::settings_option_names()[0], 'the setup checks and the gateway use the same settings option');
+supcheckout_cert_assert(Checks::settings(Environment::from_wordpress()) === (array) get_option($sig_gateway->get_option_key(), array()), 'the setup checks read the settings of the gateway');
+
 // --- Only a changed Secret Key (HMAC) ends the warning. ---
 $sig_settings_name = supcheckout_cert_identity()['settings'];
 $sig_settings = get_option($sig_settings_name);

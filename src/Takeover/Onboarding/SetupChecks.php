@@ -14,8 +14,8 @@ defined('ABSPATH') || exit;
  * Read-only, like Preflight, whose seams it reuses: one availability probe for the
  * credential, account mode and the server clock (the probe response's Date header), none
  * when no Secret Key (HMAC) signs it, one callback probe (at most two loopback GETs) for the
- * callback and both cache checks. Settings come from Keys::SETTINGS_OPTION and the API key
- * is never part of a check. The multilingual check only reports WooCommerce Multilingual
+ * callback and both cache checks. Settings are the ones the gateway uses in the current
+ * takeover state (Checks::settings()) and the API key is never part of a check. The multilingual check only reports WooCommerce Multilingual
  * gateway settings and writes nothing. The optional sandbox test payment is designed in
  * Sub-project 2 through the core checkout lifecycle, so `test_payment` is deferred.
  */

@@ -72,11 +72,16 @@ final class Checks {
     }
 
     /**
+     * The settings the gateway itself uses in the current takeover state: the first name of
+     * Keys::settings_option_names(), which is the option WooCommerce builds from
+     * Keys::gateway_id(). A leftover under any other name is not read: the gateway does not
+     * use it either.
+     *
      * @param Environment $env Environment.
      * @return array<string, mixed> The saved gateway settings; the key is only ever passed on to the probe.
      */
     public static function settings(Environment $env) {
-        $settings = $env->option(Keys::SETTINGS_OPTION, array());
+        $settings = $env->option(Keys::settings_option_names()[0], array());
         return is_array($settings) ? $settings : array();
     }
 
@@ -222,7 +227,8 @@ final class Checks {
      * payments are confirmed by the authenticated status check, signed or not. A counted
      * notification had its status check accepted, so its text never sends the merchant to the
      * Secret Key. While our own requests are not accepted, payments are affected, and only the
-     * Secret Key (HMAC) check and its notice speak.
+     * Secret Key (HMAC) check and its notice speak. The API key can be refused at the same
+     * time (the credential check), so every text speaks only for the signature.
      *
      * @param Environment                                                                         $env      Environment.
      * @param list<array{severity:string, code:string, message:string, data:array<string,mixed>}> $findings Credential findings of this run.
@@ -236,21 +242,28 @@ final class Checks {
         }
         if ($status['unconfirmed']) {
             return self::check('webhook_signature', self::WARN, 'webhook_signature_unconfirmed',
-                __('The signature of recent UPayments notifications could not be confirmed. The saved Secret Key (HMAC) works: UPayments accepted it when SUPCheckout checked these payments. Nothing needs to be changed for payments to work. A proxy or firewall that changes the address or content of a request can be the cause.', 'supcheckout'),
+                __('The signature of recent payment notifications could not be confirmed. The Secret Key (HMAC) SUPCheckout uses works: UPayments accepted it when SUPCheckout checked these payments. This warning alone needs no change for payments to work. A proxy or firewall that changes the address or content of a request can be the cause.', 'supcheckout'),
                 array('last_valid_at' => $status['valid_at'] > 0 ? $status['valid_at'] : null, 'reason' => $status['reason']));
         }
-        if ($status['unknown_format']) {
-            return self::check('webhook_signature', self::SKIPPED, 'signature_format_unknown',
-                __('UPayments sent a signature in a format SUPCheckout does not know yet. Payments are not affected.', 'supcheckout'));
+        $unknown_format = $status['unknown_format']
+            ? __('A notification arrived with a signature in a format SUPCheckout does not know yet. This does not affect payments.', 'supcheckout')
+            : '';
+        if ($status['valid_at'] === 0 && $unknown_format !== '') {
+            return self::check('webhook_signature', self::SKIPPED, 'signature_format_unknown', $unknown_format);
         }
         if ($status['valid_at'] === 0) {
             return self::check('webhook_signature', self::SKIPPED, 'no_signed_notification',
                 __('No UPayments notification with a confirmed signature has been seen yet. This is only information; there is nothing to do.', 'supcheckout'));
         }
-        return self::check('webhook_signature', self::PASS, null,
-            /* translators: %s: date and time in UTC, for example 2026-12-23 14:05. */
-            sprintf(__('The last UPayments notification with a valid signature arrived on %s UTC.', 'supcheckout'), gmdate('Y-m-d H:i', $status['valid_at'])),
-            array('last_valid_at' => $status['valid_at']));
+        /* translators: %s: date and time in UTC, for example 2026-12-23 14:05. */
+        $message = sprintf(__('The last UPayments notification with a valid signature arrived on %s UTC.', 'supcheckout'), gmdate('Y-m-d H:i', $status['valid_at']));
+        $data = array('last_valid_at' => $status['valid_at']);
+        if ($unknown_format !== '') {
+            // Anyone can send an odd signature: it never replaces the last valid time.
+            $message .= ' ' . $unknown_format;
+            $data['unknown_format'] = true;
+        }
+        return self::check('webhook_signature', self::PASS, null, $message, $data);
     }
 
     /**
