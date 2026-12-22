@@ -8,6 +8,8 @@ on:
       - 'src/Provider/**'
       - 'src/Payment/CheckoutPayload.php'
       - 'src/Payment/CheckoutOrchestrator.php'
+      - 'src/Payment/ChargeLookup.php'
+      - 'src/Payment/StatusVerifier.php'
       - 'tests/provider/**'
       - '.github/workflows/provider-sandbox-certification.yml'
       - 'docs/project/ENTERPRISE-CERTIFICATION.md'
@@ -19,6 +21,8 @@ on:
       - 'src/Provider/**'
       - 'src/Payment/CheckoutPayload.php'
       - 'src/Payment/CheckoutOrchestrator.php'
+      - 'src/Payment/ChargeLookup.php'
+      - 'src/Payment/StatusVerifier.php'
       - 'tests/provider/**'
       - '.github/workflows/provider-sandbox-certification.yml'
       - 'docs/project/ENTERPRISE-CERTIFICATION.md'
@@ -54,14 +58,16 @@ jobs:
           coverage: none
           tools: none
       - name: Syntax-check provider smoke
-        run: php -l tests/provider/sandbox-charge-smoke.php
-      - name: Execute one bounded signed public-sandbox Charge initialization
+        run: |
+          php -l tests/provider/sandbox-charge-smoke.php
+          php -l tests/provider/sandbox-session-lookup.php
+      - name: Execute one bounded signed public-sandbox Charge initialization and one session lookup
         env:
           # UPayments' published public sandbox credentials
           # (https://developers.upayments.com/reference/hmac-authentication and the
           # Test Environment page): the non-whitelabel sandbox API key and the sandbox
           # Secret Key (HMAC) that signs its requests. Used only for one bounded
-          # Charge initialization. Never substitute merchant credentials.
+          # Charge initialization and one lookup of its unpaid session. Never substitute merchant credentials.
           SUPCHECKOUT_UPAYMENTS_SANDBOX_TOKEN: NWty8gdjt79cf756hdtyu6u8jht5ns6gfhgy8hdjL
           SUPCHECKOUT_UPAYMENTS_SANDBOX_HMAC_SECRET: sk_test_01a0a4b450b4c4738b586d7f33134d44
           GITHUB_RUN_ID: ${{ github.run_id }}

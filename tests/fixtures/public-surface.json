@@ -1588,6 +1588,14 @@
         "function": "as_has_scheduled_action",
         "hook": "supcheckout_reconciliation_sweep",
         "group": "supcheckout",
+        "args": "[0:expr(self::LOOKUPS_ONLY)]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_has_scheduled_action",
+        "hook": "supcheckout_reconciliation_sweep",
+        "group": "supcheckout",
         "args": "[]",
         "contexts": "static"
     },
@@ -1637,6 +1645,14 @@
     {
         "kind": "schedule_reference",
         "function": "as_schedule_single_action",
+        "hook": "supcheckout_reconciliation_sweep",
+        "group": "supcheckout",
+        "args": "[0:expr(self::LOOKUPS_ONLY)]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_schedule_single_action",
         "hook": "supcheckout_takeover_copy_batch",
         "group": "supcheckout",
         "args": "[]",
@@ -1673,6 +1689,14 @@
         "hook": "supcheckout_process_due_parent",
         "group": "supcheckout",
         "args": "[parent_order_id:int,cycle_due_gmt:int,retry_attempt:int]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_unschedule_all_actions",
+        "hook": "supcheckout_reconciliation_sweep",
+        "group": "supcheckout",
+        "args": "[0:expr(self::LOOKUPS_ONLY)]",
         "contexts": "static"
     },
     {

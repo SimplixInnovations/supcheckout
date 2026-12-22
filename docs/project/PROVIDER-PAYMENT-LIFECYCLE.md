@@ -161,7 +161,8 @@ Only exact provider values receive state-changing meaning:
 | `PENDING` | `PENDING` | remain unpaid; reconcile |
 | `AUTHORIZED` | `PENDING` | remain unpaid; reconcile |
 | `APPROVED` | `PENDING` | remain unpaid; reconcile |
-| `NOT CAPTURED` / `FAILED` / `ERROR` | `FAILED` | fail only an unverified/unpaid order; keep checking until the result is final |
+| `NOT CAPTURED` with transaction `status` `PENDING`, not final | `PENDING` | not paid yet: remain unpaid; reconcile |
+| `NOT CAPTURED` (final, or any other `status`, or none) / `FAILED` / `ERROR` | `FAILED` | fail only an unverified/unpaid order; keep checking until the result is final |
 | `CANCELED` | `CANCELLED` | final: cancel only an unverified/unpaid order. Not final: fail it and keep checking |
 | `FAILURE` / `CANCELLED` (undocumented; the official plugin handles them) | `FAILED` / `CANCELLED` | as the two rows above |
 | `NULL` provider result | `INDETERMINATE` | remain unpaid; reconcile |
@@ -171,7 +172,7 @@ Only exact provider values receive state-changing meaning:
 
 Unknown future values fail closed. Provider documentation indicating pending/processing/NULL-style outcomes are non-terminal is preserved rather than guessed into failure.
 
-**The transaction-level `status` field is not the result.** The table above classifies the transaction's `result`. The separate `data.transaction.status` field is not used for classification. The takeover rehearsal (2026-10-18, order #11590, `docs/project/evidence/TAKEOVER-REHEARSAL-2026-10-18.md`) observed this sandbox response for a KNET session that errored before authorization:
+**The transaction-level `status` field is not the result.** The table above classifies the transaction's `result`. The separate `data.transaction.status` field is not used for classification, with one exception: `NOT CAPTURED` with `status: "PENDING"` (`error_message: "Not Processed"`) is UPayments' documented answer for a payment page that was opened but not paid, so it is pending and not a decline. `ProviderResult::is_not_processed()` decides this for every path (callback, re-check, sweep, lookup); it compares the status without case or surrounding space. `isTerminalStatus: true` always wins: with it the same answer is a final decline, as UPayments documents for an expired link and for white-label KNET. A missing or false flag leaves it pending. No `status` value can ever make a payment captured. The takeover rehearsal (2026-10-18, order #11590, `docs/project/evidence/TAKEOVER-REHEARSAL-2026-10-18.md`) observed this sandbox response for a KNET session that errored before authorization:
 - `transaction.status: "error"`;
 - `result: null`, `payment_date: null`, `tran_id: ""`;
 - no `isTerminalStatus` field.
@@ -254,6 +255,45 @@ The hourly sweep looks up at most 10 orders per run, each at most once every 6 h
 
 A binding mismatch clears the unverified cursor and does not schedule blind retries.
 
+A re-check that the local rate gate refused asked UPayments nothing, so it is scheduled again on the same attempt. This happens at most once in a row: a gate that stays full still ends after eight runs. In the capture-only queue such a refusal does not count as a run; the queue still ends at its cycle cap.
+
+### Lost callbacks: finding the track of an accepted Charge
+
+When neither the notification nor the browser return arrives, the order has no track to check. UPayments documents a lookup by session for this ([Get payment status by query](https://developers.upayments.com/reference/checkpaymentstatusbyquery)): `GET get-payment-status?session_id=…`. The lookup **only names a track**. `StatusVerifier::discover_track()` drops the result, amount and payment ID of its answer, and `verify()` with that track, bound as for every callback, is the only thing that can change the order.
+
+1. An accepted Charge stores its session (from the `session_id` of an https `upayments.com` link) or its track (`trackId`, `transactionData.track_id`) with its provider order identity in `ChargeLookup`: at most three Charges per order.
+2. After its other re-checks, the hourly sweep asks UPayments about up to 10 orders, one Charge per order. Only an order a request is sent for counts. A Charge is first due 45 minutes after it was accepted. The most recently due orders come first, and orders never asked about come before second tries, so old hopeless Charges never keep new orders waiting. The order status does not matter: WooCommerce may have cancelled the order already.
+3. The answer must match the session, the provider order identity and the order reference. Anything else is not used, ends that lookup and leaves one note that asks for a review in the UPayments dashboard.
+4. A pending or failed order whose current Charge it is takes the primary route: unverified cursor, then the authenticated check. Every other case takes the capture-only queue, so only a capture is ever applied.
+5. A Charge that a callback or an authenticated check already resolved is removed without a request.
+6. When lookups are left over, one follow-up action runs five minutes later and does only this part, and so on until none are left. A batch takes at most the 18 re-check slots of its minute in the rate gate and leaves the minutes in between free. A run starts no request after 200 seconds, so it stays under Action Scheduler's 300-second limit even when every request times out; the rest stays due.
+7. A separate step without any request (`tidy_lookups()`, 50 orders a run, longest due first) removes what is older than 48 hours and writes the notes that are due. It does not wait for the lookups.
+
+| Answer | Counts as | Next |
+|---|---|---|
+| `track_id` null, or HTTP 404 | a try | after 6 hours; two tries at most |
+| HTTP 5xx, unusable lookup answer | a run | next hourly sweep; six runs at most |
+| Network error, HTTP 401 or 429, missing or refused credentials | a run | next hourly sweep; the batch stops without a follow-up |
+| Refused by the local rate gate | nothing | the follow-up; the batch stops |
+| The `trackId` of the Charge response is unknown (404) or another payment's | a try | next run asks for the session, if the Charge named one |
+| Older than 48 hours | the end | removed without a request |
+
+A customer who returns to the store with a result that is still pending sees the neutral "We are confirming your payment" page, because paying again at once could charge them twice. The order keeps the WooCommerce status `pending` and the cart is not emptied, so they can still pay it later: from My account → Orders → Pay, from the order's payment link, or by placing the same checkout again.
+
+No lookup ends silently, and none changes the status by itself:
+
+- **No callback received.** An unpaid order whose lookup finds no payment gets this note once, in the first sweep at least 45 minutes after its newest Charge (30 minutes for an order without an identifier). A second try later adds nothing. `_supcheckout_no_callback_noted_v1` = `lookup` means the note is still owed, `noted` that it is written, so overlapping runs write it once.
+- **The check of the found track is refused** (HTTP 400, 401 or 403), or its answer is a decline that an order in another status ignores: the same note, once.
+- **The answer cannot be used** (a capture without a payment ID, a missing or invalid amount) or is about another payment: one note names the payment request and asks for a review.
+
+Limits:
+
+- An order charged before this version, or whose Charge timed out, has no identifier. It keeps the plain missing-callback note.
+- At most 120 lookups an hour (12 runs of 10). An abandoned payment page takes two of them, so about 60 abandoned payments an hour are fully covered. Without the follow-ups, or above that rate, the newest orders are still looked up, and the others keep their note and are removed after 48 hours.
+- The identifiers are removed by the sweep. While SUPCheckout or WooCommerce is deactivated, or while the order is in the trash (WooCommerce order queries leave trashed orders out), they stay on the order. They go in the first sweep after the plugin is active again or the order is restored, when the order is deleted, or at once with the Erase Personal Data tool, which reaches the customer's orders outside the trash.
+- UPayments does not document which track a session returns after several tries. SUPCheckout checks the one it gets. A second lost payment in a session whose first track is already known is not found.
+- The lookup by session was never used against UPayments before this version. The Provider Sandbox Certification workflow now sends one such request for an unpaid session. A paid session has not been exercised.
+
 ## Concurrency contract
 
 A database-backed per-order lock prevents browser return, webhook and reconciliation workers from concurrently driving the same Woo lifecycle.
@@ -265,7 +305,7 @@ Stale-lock takeover uses compare-and-swap semantics against the exact stored loc
 The verifier:
 
 - accepts only HTTPS UPayments status endpoints under the exact allowed hosts/path;
-- rejects query-bearing/foreign endpoints before sending credentials;
+- rejects query-bearing/foreign endpoints before sending credentials (the session lookup has its own exact allow-list: the same two hosts and path, and only `session_id`);
 - disables redirects;
 - keeps TLS verification enabled;
 - uses a finite 15-second timeout;

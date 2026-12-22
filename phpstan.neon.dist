@@ -46,6 +46,7 @@ parameters:
         - src/Migration/MigrationExecutor.php
         - src/Migration/MigrationPreflight.php
         - src/Migration/MigrationSettings.php
+        - src/Payment/ChargeLookup.php
         - src/Payment/CheckoutOrchestrator.php
         - src/Payment/CheckoutPayload.php
         - src/Payment/OrderLock.php

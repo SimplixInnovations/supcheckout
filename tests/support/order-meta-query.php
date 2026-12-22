@@ -25,7 +25,7 @@ if (!function_exists('supcheckout_test_effective_meta_query')) {
     }
 
     /**
-     * WP_Meta_Query semantics for '=', EXISTS and NOT EXISTS, one key or a list of keys.
+     * WP_Meta_Query semantics for '=', '<', '<=', EXISTS and NOT EXISTS, one key or a list of keys.
      *
      * @param array<string,list<mixed>> $meta  Meta rows by key.
      * @param array<mixed>              $query Meta query or clause.
@@ -39,6 +39,12 @@ if (!function_exists('supcheckout_test_effective_meta_query')) {
             }
             if ($compare === 'EXISTS') { return $rows !== array(); }
             if ($compare === 'NOT EXISTS') { return $rows === array(); }
+            if ($compare === '<' || $compare === '<=') {
+                foreach ($rows as $row) {
+                    if ($compare === '<' ? (float) $row < (float) $query['value'] : (float) $row <= (float) $query['value']) { return true; }
+                }
+                return false;
+            }
             if ($compare !== '=') { throw new \LogicException('unsupported compare ' . $compare); }
             return in_array((string) $query['value'], array_map('strval', array_filter($rows, 'is_scalar')), true);
         }

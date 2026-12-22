@@ -180,11 +180,12 @@ $gateway_sites = array(
         'upayments' => array('legacy_text_domain', 'logger_source'),
     ),
     'src/Migration/MigrationSettings.php' => array('woocommerce_upayments_settings' => array('compat_constant')),
+    'src/Payment/ChargeLookup.php' => array('upayments' => array('provider_host')),
     'src/Payment/CheckoutPayload.php' => array('upayments' => array('payment_type_sentinel', 'provider_host')),
     'src/Payment/PaymentLifecycle.php' => array(
         'woocommerce_api_wc_upayments' => array('callback_route'),
     ),
-    'src/Payment/StatusVerifier.php' => array('upayments' => array('provider_host', 'provider_host')),
+    'src/Payment/StatusVerifier.php' => array('upayments' => array('provider_host', 'provider_host', 'provider_host', 'provider_host')),
     'src/Provider/EndpointResolver.php' => array('upayments' => array('provider_host', 'provider_host')),
     'src/Release/Identity.php' => array(
         'upayments' => array('registry', 'registry'),

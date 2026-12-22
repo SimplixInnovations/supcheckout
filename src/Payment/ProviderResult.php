@@ -56,6 +56,26 @@ final class ProviderResult {
     }
 
     /**
+     * Whether a NOT CAPTURED transaction was never processed: the customer opened the
+     * payment page, and perhaps chose a method, but did not pay. UPayments then answers
+     * status PENDING ("Not Processed") and documents it as pending, not failed. Without
+     * that status NOT CAPTURED stays a decline, and so does a final one: the caller
+     * (StatusVerifier, the only reader of that flag) checks it first.
+     *
+     * The result must match exactly, as in classify(). The status is compared without case
+     * or surrounding space: reading it too widely only keeps an order unpaid and re-checked.
+     *
+     * @param array<mixed> $transaction Provider transaction.
+     * @return bool
+     */
+    public static function is_not_processed(array $transaction) {
+        return isset($transaction['result'], $transaction['status'])
+            && $transaction['result'] === 'NOT CAPTURED'
+            && is_string($transaction['status'])
+            && strtoupper(trim($transaction['status'])) === 'PENDING';
+    }
+
+    /**
      * Whether the provider says the payment was refunded, in full or in part.
      *
      * @param mixed $result Provider transaction result.

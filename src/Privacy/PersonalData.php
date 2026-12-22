@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Privacy;
 
+use Simplixi\SUPCheckout\Payment\ChargeLookup;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 defined('ABSPATH') || exit;
@@ -13,6 +14,8 @@ defined('ABSPATH') || exit;
  * - the UPayments customer token record in the user's profile (H12 provenance, one per
  *   site and credential scope), under its legacy and SUPCheckout names;
  * - the UPayments card token and customer token kept on each order;
+ * - erased only: the payment-session identifiers an order keeps for up to 48 hours to find
+ *   a payment whose callback was lost (Payment\ChargeLookup);
  * - read-only: the customer token another plugin saved in the user profile
  *   (Keys::official_only()['user_meta']; the UPayments plugin writes it). The key is not
  *   namespaced, so the token is labelled as the UPayments plugin's data only when the store
@@ -250,6 +253,11 @@ final class PersonalData {
      */
     private static function erase_order($order, array $result) {
         $number = (string) $order->get_order_number();
+        // Payment-session identifiers kept for up to 48 hours to find a lost callback.
+        if (ChargeLookup::forget($order)) {
+            $order->save();
+            $result['items_removed'] = true;
+        }
         $has_tokens = self::order_value($order, '_upay_credit_card_token') !== '' || self::order_value($order, '_upay_customer_unique_token') !== '';
         if ($has_tokens && self::is_active_subscription($order)) {
             $result['items_retained'] = true;

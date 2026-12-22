@@ -4,9 +4,10 @@
  *
  * This script performs exactly one non-whitelabel Charge initialization with
  * UPayments' documented public sandbox API key, signed (HMAC) with the documented
- * public sandbox Secret Key through SUPCheckout's own RequestSigner. It does not
- * complete a payment, follow the returned payment link, poll status, issue a
- * refund, save a card, or dispatch a recurring charge.
+ * public sandbox Secret Key through SUPCheckout's own RequestSigner. It then asks once,
+ * with one signed GET through StatusVerifier::discover_track(), which track that unpaid
+ * session has. It does not complete a payment, follow the returned payment link, poll
+ * status, retry, issue a refund, save a card, or dispatch a recurring charge.
  */
 
 declare(strict_types=1);
@@ -29,6 +30,7 @@ require_once $root . '/src/Provider/EndpointResolver.php';
 require_once $root . '/src/Provider/RequestSigner.php';
 require_once $root . '/src/Provider/SigningSecret.php';
 require_once $root . '/src/Payment/CheckoutPayload.php';
+require_once __DIR__ . '/sandbox-session-lookup.php';
 
 use Simplixi\SUPCheckout\Payment\CheckoutPayload;
 use Simplixi\SUPCheckout\Provider\EndpointResolver;
@@ -105,7 +107,8 @@ $payload = array(
     ),
     'order' => array(
         'id'          => $order_id,
-        'reference'   => $order_id,
+        // The same value as reference.id, so the lookup below has one expected reference.
+        'reference'   => $reference_id,
         'description' => 'SUPCheckout bounded sandbox initialization',
         'currency'    => 'KWD',
         'amount'      => 1.0,
@@ -221,4 +224,36 @@ supcheckout_provider_assert(
     'provider payment link stays on the bounded UPayments sandbox host allowlist'
 );
 
-echo "CERT: UPayments public-sandbox signed Charge initialization verified; no payment completion attempted.\n";
+// One signed GET, no retry: the lookup that finds a payment whose callback never arrived.
+$transport = static function (string $url, array $args): array {
+    $headers = array();
+    foreach ($args['headers'] as $name => $value) {
+        $headers[] = $name . ': ' . $value;
+    }
+    $lookup = curl_init();
+    curl_setopt_array($lookup, array(
+        CURLOPT_URL            => $url,
+        CURLOPT_HTTPGET        => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_MAXREDIRS      => 0,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_USERAGENT      => 'SUPCheckout-Enterprise-Certification/0.1.0',
+        CURLOPT_HTTPHEADER     => $headers,
+    ));
+    $lookup_body = curl_exec($lookup);
+    return array(
+        'response' => array('code' => (int) curl_getinfo($lookup, CURLINFO_HTTP_CODE)),
+        'body'     => is_string($lookup_body) ? $lookup_body : '',
+    );
+};
+$lookup = supcheckout_provider_session_lookup($decoded['data'], $order_id, $reference_id, $token, $hmac_secret, $transport);
+
+foreach (supcheckout_provider_session_lookup_checks($lookup) as $check) {
+    supcheckout_provider_assert($check[0], $check[1]);
+}
+
+echo "CERT: UPayments public-sandbox signed Charge initialization and one unpaid session lookup verified; no payment completion attempted.\n";

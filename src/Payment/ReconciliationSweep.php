@@ -22,12 +22,24 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  *   swept order waits RECHECK_AFTER_SECONDS, so orders stuck at a non-final result
  *   cannot hold the batch every hour.
  * It also leaves one neutral note on a charged pending order that never got a
- * callback (no provider call).
+ * callback (no provider call), and in a batch of its own looks up accepted Charges whose
+ * callback never came (PaymentLifecycle::recover_lost_callback()). When lookups are left
+ * over, a follow-up run five minutes later does only that part, and so on until none are:
+ * up to 120 orders an hour, still within the re-checks' share of StatusRateGate.
  */
 final class ReconciliationSweep {
     public const HOOK = 'supcheckout_reconciliation_sweep';
     private const GROUP = 'supcheckout';
     private const BATCH = 10;
+    // Orders a run asks UPayments about; each takes one or two requests.
+    private const LOOKUP_BATCH = 10;
+    // The argument of the follow-up action.
+    private const LOOKUPS_ONLY = 'lookups';
+    private const FOLLOW_UP_SECONDS = 300;
+    // Action Scheduler gives an action 300 seconds. No request starts after REQUESTS_UNTIL
+    // (a lookup is two requests of at most 15 seconds each), no upkeep after UPKEEP_UNTIL.
+    private const REQUESTS_UNTIL_SECONDS = 200;
+    private const UPKEEP_UNTIL_SECONDS = 260;
     // Rows read per query: orders left to their scheduled check take no place in the batch.
     private const SCAN = 50;
     public const LOOKBACK_SECONDS = 172800;
@@ -97,8 +109,8 @@ final class ReconciliationSweep {
     }
 
     /**
-     * Deactivation cleanup (A3-08): cancels the recurring action (exact hook, arguments and
-     * group, never group-wide) and deletes the throttle marker, so a reactivation schedules
+     * Deactivation cleanup (A3-08): cancels the recurring action and its follow-up (exact
+     * hook, arguments and group, never group-wide) and deletes the throttle marker, so a reactivation schedules
      * the sweep on its first admin, WP-Cron or WP-CLI request. Before Action Scheduler
      * initialises only the marker goes; ensure_scheduled() then finds the existing action.
      *
@@ -110,6 +122,7 @@ final class ReconciliationSweep {
                 && !(class_exists('ActionScheduler') && !\ActionScheduler::is_initialized())
             ) {
                 as_unschedule_all_actions(self::HOOK, array(), self::GROUP);
+                as_unschedule_all_actions(self::HOOK, array(self::LOOKUPS_ONLY), self::GROUP);
             }
         } finally {
             delete_option(self::ENSURED_OPTION);
@@ -117,11 +130,28 @@ final class ReconciliationSweep {
     }
 
     /**
+     * Runs only from Action Scheduler, which ships with WooCommerce.
+     *
+     * @param string $only LOOKUPS_ONLY for a follow-up; nothing for the hourly run.
      * @return void
      */
-    public static function run() {
-        // Runs only from Action Scheduler, which ships with WooCommerce.
+    public static function run($only = '') {
+        $started = time();
+        if ($only !== self::LOOKUPS_ONLY) {
+            self::recheck_orders($started);
+        }
+        $left = self::look_up_charges($started + self::REQUESTS_UNTIL_SECONDS);
+        if (self::tidy_charges($started + self::UPKEEP_UNTIL_SECONDS) || $left) {
+            self::schedule_follow_up($only === self::LOOKUPS_ONLY);
+        }
+    }
+
+    /** An order the time limit leaves out is still a candidate in the next hourly run. */
+    private static function recheck_orders($started) {
         foreach (self::candidates() as $order_id) {
+            if (time() >= $started + self::REQUESTS_UNTIL_SECONDS) {
+                break;
+            }
             PaymentLifecycle::sweep_order($order_id);
         }
         $now = time();
@@ -134,6 +164,123 @@ final class ReconciliationSweep {
         foreach ($quiet as $order_id) {
             PaymentLifecycle::note_missing_callback($order_id);
         }
+    }
+
+    /**
+     * Only an order UPayments was asked about counts against the batch.
+     *
+     * @param int $until Unix time after which no lookup starts.
+     * @return bool Whether lookups are left that a follow-up can do.
+     */
+    private static function look_up_charges($until) {
+        $order_ids = self::lookups_due();
+        $sent = 0;
+        foreach (self::first_lookups_first($order_ids) as $order_id) {
+            if ($sent >= self::LOOKUP_BATCH || time() >= $until) {
+                return true;
+            }
+            $result = PaymentLifecycle::recover_lost_callback($order_id);
+            if ($result === PaymentLifecycle::LOOKUP_LIMITED) {
+                return true;
+            }
+            if ($result === PaymentLifecycle::LOOKUP_DOWN) {
+                return false;
+            }
+            $sent += $result === PaymentLifecycle::LOOKUP_SENT ? 1 : 0;
+        }
+        return count($order_ids) >= self::SCAN;
+    }
+
+    /**
+     * Ends expired lookups and writes owed notes, without a request, so a backlog of lookups
+     * delays neither (PaymentLifecycle::tidy_lookups()).
+     *
+     * @param int $until Unix time after which no order is started.
+     * @return bool Whether orders may be left.
+     */
+    private static function tidy_charges($until) {
+        $order_ids = self::upkeep_due();
+        foreach ($order_ids as $order_id) {
+            if (time() >= $until) {
+                return true;
+            }
+            PaymentLifecycle::tidy_lookups($order_id);
+        }
+        return count($order_ids) >= self::SCAN;
+    }
+
+    /**
+     * One follow-up at a time. The follow-up that is running still counts as scheduled, so it
+     * does not look before it schedules the next one.
+     *
+     * @param bool $is_follow_up Whether this run is a follow-up itself.
+     * @return void
+     */
+    private static function schedule_follow_up($is_follow_up) {
+        $args = array(self::LOOKUPS_ONLY);
+        if (!function_exists('as_schedule_single_action') || !function_exists('as_has_scheduled_action')
+            || (!$is_follow_up && as_has_scheduled_action(self::HOOK, $args, self::GROUP))
+        ) {
+            return;
+        }
+        try {
+            as_schedule_single_action(time() + self::FOLLOW_UP_SECONDS, self::HOOK, $args, self::GROUP);
+        } catch (\Throwable $e) {
+            // Action Scheduler could not save it: the next hourly run goes on.
+            return;
+        }
+    }
+
+    /**
+     * Orders with a Charge to look up, the most recently due first: under a backlog new
+     * orders still get their lookup, and the oldest ones expire. No status, payment method
+     * or creation date: WooCommerce may have cancelled the order, another attempt may have
+     * paid it, and an old order can be charged today. ChargeLookup removes the key within 48
+     * hours.
+     *
+     * @return list<int>
+     */
+    private static function lookups_due() {
+        $due = ChargeLookup::due_meta_query(time());
+        return self::positive_ids(wc_get_orders(array(
+            'limit' => self::SCAN,
+            'return' => 'ids',
+            'orderby' => array(key($due) => 'DESC'),
+            'meta_query' => OrderMetaQuery::hpos($due),
+            OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($due),
+        )));
+    }
+
+    /**
+     * Orders whose missing-callback note is owed or whose oldest entry has expired, longest
+     * due first. The same open scope as lookups_due().
+     *
+     * @return list<int>
+     */
+    private static function upkeep_due() {
+        $due = ChargeLookup::upkeep_meta_query(time());
+        return self::positive_ids(wc_get_orders(array(
+            'limit' => self::SCAN,
+            'return' => 'ids',
+            'orderby' => array(key($due) => 'ASC'),
+            'meta_query' => OrderMetaQuery::hpos($due),
+            OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($due),
+        )));
+    }
+
+    /**
+     * Orders never asked about come before those UPayments already had no payment for.
+     *
+     * @param list<int> $order_ids Orders with a lookup due.
+     * @return list<int>
+     */
+    private static function first_lookups_first(array $order_ids) {
+        $now = time();
+        $first = array_values(array_filter($order_ids, static function ($order_id) use ($now) {
+            $order = wc_get_order($order_id);
+            return is_object($order) && ChargeLookup::has_first_lookup_due($order, $now);
+        }));
+        return array_merge($first, array_values(array_diff($order_ids, $first)));
     }
 
     /**
@@ -174,17 +321,24 @@ final class ReconciliationSweep {
      * @return list<int>
      */
     private static function query(array $statuses, $date_created, array $meta_query, $limit) {
-        $order_ids = wc_get_orders(array(
+        return self::positive_ids(wc_get_orders(array(
             'limit' => (int) $limit,
+            'return' => 'ids',
             'status' => $statuses,
             'payment_method' => Keys::payment_method_query(),
             'date_created' => $date_created,
             'orderby' => 'date',
             'order' => 'ASC',
-            'return' => 'ids',
             'meta_query' => OrderMetaQuery::hpos($meta_query),
             OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($meta_query),
-        ));
+        )));
+    }
+
+    /**
+     * @param mixed $order_ids wc_get_orders() result.
+     * @return list<int>
+     */
+    private static function positive_ids($order_ids) {
         if (!is_array($order_ids)) {
             return array();
         }

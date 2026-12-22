@@ -22,6 +22,7 @@ namespace Simplixi\SUPCheckout\Tests\Payment;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Payment\ChargeLookup;
 use Simplixi\SUPCheckout\Payment\CheckoutOrchestrator;
 use Simplixi\SUPCheckout\Payment\StatusVerifier;
 
@@ -78,6 +79,8 @@ final class CheckoutOrchestratorTest extends TestCase {
     private function stateful_order(array $meta, $paid = false): \WC_Order {
         $order = new class(42, 'KWD', '10.000', array(new \WC_Order_Item_Product(new \WC_Product('simple')))) extends \WC_Order {
             public $meta = array();
+            /** What the last save_meta_data() wrote. */
+            public $saved_meta = array();
             public $paid = false;
             public $notes = array();
             public function add_order_note($note, $is_customer_note = 0, $added_by_user = false) { $this->notes[] = array($note, $is_customer_note); return 1; }
@@ -85,7 +88,7 @@ final class CheckoutOrchestratorTest extends TestCase {
             public function add_meta_data($key, $value, $unique = false) { $this->meta[$key] = $value; }
             public function update_meta_data($key, $value) { $this->meta[$key] = $value; }
             public function delete_meta_data($key) { unset($this->meta[$key]); }
-            public function save_meta_data() {}
+            public function save_meta_data() { $this->saved_meta = $this->meta; }
             public function is_paid() { return $this->paid; }
             public function needs_payment() { return !$this->paid; }
         };
@@ -94,8 +97,8 @@ final class CheckoutOrchestratorTest extends TestCase {
         return $order;
     }
 
-    private function charge_success_executor(callable $during_charge): callable {
-        return static function ($route, $method, $body) use ($during_charge) {
+    private function charge_success_executor(callable $during_charge, $link = 'https://sandbox.upayments.com/pay/attempt-a'): callable {
+        return static function ($route, $method, $body) use ($during_charge, $link) {
             if ($route !== 'charge') {
                 return array();
             }
@@ -104,7 +107,7 @@ final class CheckoutOrchestratorTest extends TestCase {
                 'transport_ok' => true,
                 'http_status' => 201,
                 'curl_errno' => 0,
-                'body' => json_encode(array('status' => true, 'data' => array('link' => 'https://sandbox.upayments.com/pay/attempt-a'))),
+                'body' => json_encode(array('status' => true, 'data' => array('link' => $link))),
             );
         };
     }
@@ -177,8 +180,12 @@ final class CheckoutOrchestratorTest extends TestCase {
         $result = $orchestrator->process(42);
 
         self::assertSame('failure', $result['result']);
-        self::assertSame('attempt-p0', $order->get_meta('UPayments_order_id'));
-        self::assertSame('', $order->get_meta('_simplixpay_upayments_prior_requested_v1'));
+        self::assertSame(array('UPayments_order_id' => 'attempt-p0'), $order->meta);
+        // UPayments accepted the Charge, but nothing on the order can match its payment.
+        self::assertCount(1, $order->notes);
+        self::assertMatchesRegularExpression('/order ID [0-9a-f]{32}\)/', $order->notes[0][0]);
+        self::assertStringContainsString('another process was updating the order', $order->notes[0][0]);
+        self::assertSame(0, $order->notes[0][1], 'the note is private');
     }
 
     public function test_an_order_paid_during_charge_is_never_rotated(): void {
@@ -192,14 +199,20 @@ final class CheckoutOrchestratorTest extends TestCase {
             $this->charge_success_executor(static function () use ($fresh) {
                 // A late capture for attempt P0 completed the order meanwhile.
                 $GLOBALS['supcheckout_test_status_orders'][42] = $fresh;
-            }),
+            }, 'https://sandbox.upayments.com?session_id=session-1234567890'),
             supcheckout_test_callback_url_resolver()
         );
 
         $result = $orchestrator->process(42);
 
         self::assertSame('attempt-p0', $fresh->get_meta('UPayments_order_id'));
-        self::assertSame('', $fresh->get_meta('_simplixpay_upayments_prior_requested_v1'));
+        self::assertSame($fresh->meta, $fresh->saved_meta, 'the extra Charge and its session reach the database');
+        self::assertSame(array('session-1234567890'), array_column($fresh->saved_meta[ChargeLookup::ENTRIES_META], 'session'));
+        // The new Charge joins the known attempts, so its own capture is noted as a duplicate.
+        $prior = $fresh->get_meta('_simplixpay_upayments_prior_requested_v1');
+        self::assertIsArray($prior);
+        self::assertCount(1, $prior);
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $prior[0]);
         self::assertSame('success', $result['result']);
         self::assertStringNotContainsString('sandbox.upayments.com', $result['redirect']);
         self::assertSame('', $fresh->get_meta(StatusVerifier::CHARGE_AMOUNT_META));
@@ -412,6 +425,88 @@ final class CheckoutOrchestratorTest extends TestCase {
 
         self::assertSame('success', $orchestrator->process(42)['result']);
         self::assertSame('attempt-p0', $order->get_meta('UPayments_order_id'), 'a paid order is never rotated');
+        self::assertCount(1, $order->get_meta('_simplixpay_upayments_prior_requested_v1'));
+    }
+
+    /** @return \WC_Order The order after a Charge that finished while the order was being paid. */
+    private function order_paid_during_charge(array $meta, array $data): \WC_Order {
+        \supcheckout_test_reset_wp_options();
+        $order = $this->stateful_order($meta);
+        $GLOBALS['supcheckout_test_status_orders'][42] = $order;
+        $orchestrator = new CheckoutOrchestrator(
+            new CheckoutOrchestratorGateway(),
+            static function () { return ''; },
+            static function ($route) use ($order, $data) {
+                if ($route !== 'charge') {
+                    return array();
+                }
+                $order->paid = true;
+                return array('transport_ok' => true, 'http_status' => 201, 'curl_errno' => 0, 'body' => json_encode(array('status' => true, 'data' => $data)));
+            },
+            supcheckout_test_callback_url_resolver()
+        );
+        self::assertSame('success', $orchestrator->process(42)['result']);
+        return $order;
+    }
+
+    public function test_a_charge_on_an_order_paid_meanwhile_is_known_but_changes_nothing_else(): void {
+        $before = array(
+            'UPayments_order_id' => 'attempt-p0',
+            StatusVerifier::CHARGE_AMOUNT_META => 'snapshot-p0',
+            '_supcheckout_sweep_parked_v1' => 'track-t',
+            '_simplixpay_upayments_prior_requested_v1' => array('p1', 'p2', 'p3', 'p4', 'p5'),
+        );
+
+        $order = $this->order_paid_during_charge($before, array('link' => 'https://sandbox.upayments.com?session_id=1234567890'));
+
+        $prior = $order->get_meta('_simplixpay_upayments_prior_requested_v1');
+        self::assertSame(array('p2', 'p3', 'p4', 'p5'), array_slice($prior, 0, 4));
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $prior[4], 'the newest attempt is never the one dropped');
+        self::assertSame($prior[4], ChargeLookup::entries($order)[0]['requested'], 'its lost callback is looked up too');
+        self::assertSame(
+            array_diff_key($before, array('_simplixpay_upayments_prior_requested_v1' => 1)),
+            array_intersect_key($order->meta, array_diff_key($before, array('_simplixpay_upayments_prior_requested_v1' => 1)))
+        );
+        self::assertSame(array(), $order->notes);
+    }
+
+    public function test_a_first_charge_on_an_order_paid_another_way_meanwhile_is_still_known(): void {
+        $order = $this->order_paid_during_charge(array(), array('link' => 'https://sandbox.upayments.com?session_id=1234567890'));
+
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $order->get_meta('UPayments_order_id'), 'a callback can match nothing without it');
+        self::assertSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META));
+        self::assertSame('', $order->get_meta('_simplixpay_upayments_prior_requested_v1'));
+    }
+
+    public function test_an_accepted_charge_stores_its_lookup_identifiers_for_its_own_attempt(): void {
+        foreach (array(
+            'hosted link' => array(array('link' => 'https://sandbox.upayments.com?session_id=1234567890'), 'success', '1234567890', null),
+            'track only, no link' => array(array('trackId' => 'track-1'), 'failure', null, 'track-1'),
+        ) as $label => list($data, $result_state, $session, $track)) {
+            list($result, $order) = $this->process_with_charge_response('no', $data, array('UPayments_order_id' => 'attempt-p0'));
+
+            self::assertSame($result_state, $result['result'], $label);
+            $entries = ChargeLookup::entries($order);
+            self::assertCount(1, $entries, $label);
+            $attempt = $result_state === 'success' ? $order->get_meta('UPayments_order_id') : $order->get_meta('_simplixpay_upayments_prior_requested_v1')[0];
+            self::assertSame(array($attempt, $session, $track), array($entries[0]['requested'], $entries[0]['session'], $entries[0]['track']), $label);
+            self::assertEqualsWithDelta(time() + 2700, $order->get_meta(ChargeLookup::DUE_META), 5, $label);
+            self::assertSame('lookup', $order->get_meta(ChargeLookup::NOTE_FLAG_META), $label . ': the missing-callback note waits');
+        }
+    }
+
+    public function test_a_charge_without_identifiers_keeps_the_early_missing_callback_note(): void {
+        list($result, $order) = $this->process_with_charge_response('no', array('link' => 'https://pay.example/pay/attempt-a'));
+
+        self::assertSame('success', $result['result']);
+        self::assertSame(array(), ChargeLookup::entries($order));
+        self::assertSame('', $order->get_meta(ChargeLookup::NOTE_FLAG_META));
+    }
+
+    public function test_the_session_of_a_charge_is_never_logged(): void {
+        list(, $order, $gateway) = $this->process_with_charge_response('no', array('link' => 'https://sandbox.upayments.com?session_id=1234567890'));
+
+        self::assertStringNotContainsString('1234567890', json_encode(array($gateway->logs, $order->notes)));
     }
 
     /** The attempt joins the bound identities ahead of older ones, and the merchant gets one private note. */

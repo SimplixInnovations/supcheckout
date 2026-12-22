@@ -291,6 +291,141 @@ final class StatusVerifierTest extends TestCase {
         );
     }
 
+    private const SESSION = '202513323503122837348352398992325171488591617987212';
+
+    /** The documented answer for a payment link nobody has used yet. */
+    private function unpaid_session(array $changes = array()): array {
+        return array_merge(array(
+            'order_id'                    => 'merchant-42',
+            'payment_id'                  => null,
+            'result'                      => 'NOT CAPTURED',
+            'error_message'               => 'Not Processed',
+            'track_id'                    => null,
+            'reference'                   => '42',
+            'total_price'                 => '10.000',
+            'currency_type'               => 'KWD',
+            'status'                      => 'PENDING',
+            'session_id'                  => self::SESSION,
+            'merchant_requested_order_id' => 'merchant-42',
+        ), $changes);
+    }
+
+    public function test_discover_track_signs_the_query_and_uses_the_reconcile_gate(): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $this->respond_with_transaction($this->unpaid_session(array('track_id' => 'track-abc', 'result' => 'CAPTURED', 'payment_id' => 'payment-123')));
+
+        $found = StatusVerifier::discover_track($gateway, $order, self::SESSION, 'merchant-42');
+
+        self::assertSame(array('state' => 'found', 'track' => 'track-abc', 'reason' => 'track_found'), $found, 'the answer carries no result, amount or payment ID');
+        self::assertCount(1, $GLOBALS['supcheckout_test_http_calls']);
+        $call = $GLOBALS['supcheckout_test_http_calls'][0];
+        self::assertSame('https://sandboxapi.upayments.com/api/v1/get-payment-status?session_id=' . self::SESSION, $call['url']);
+        self::assertSame(array(15, 1048576, 0, true), array($call['args']['timeout'], $call['args']['limit_response_size'], $call['args']['redirection'], $call['args']['sslverify']));
+        $headers = $call['args']['headers'];
+        self::assertSame('Bearer test-api-key-secret', $headers['Authorization']);
+        self::assertSame(
+            base64_encode(hash_hmac('sha256', $headers['X-Timestamp'] . 'GETget-payment-status?session_id=' . self::SESSION, 'test-hmac-secret', true)),
+            $headers['X-Signature'],
+            'the signed path includes the query string'
+        );
+        $slots = array_filter(array_keys($GLOBALS['supcheckout_test_options']), static function ($name) { return preg_match('/_29$/', $name) === 1; });
+        self::assertCount(1, $slots, 'the lookup takes a re-check slot, never one kept for callbacks');
+        self::assertStringNotContainsString(self::SESSION, serialize($GLOBALS['supcheckout_test_options']));
+    }
+
+    public function test_discover_track_returns_awaiting_for_null_track(): void {
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $this->respond_with_transaction($this->unpaid_session());
+
+        self::assertSame(
+            array('state' => 'awaiting', 'track' => null, 'reason' => 'no_track_yet'),
+            StatusVerifier::discover_track(new StatusVerifierGateway(), $order, self::SESSION, 'merchant-42')
+        );
+
+        $this->reset_fixtures();
+        $GLOBALS['supcheckout_test_http_response'] = array('response' => array('code' => 404), 'body' => '{"status":false,"message":"Transaction not found"}');
+        self::assertSame('awaiting', StatusVerifier::discover_track(new StatusVerifierGateway(), $order, self::SESSION, 'merchant-42')['state']);
+    }
+
+    public function test_discover_track_rejects_other_session_order_or_reference(): void {
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        foreach (array(
+            'session_id' => '999999999999',
+            'merchant_requested_order_id' => 'merchant-43',
+            'reference' => '43',
+        ) as $field => $value) {
+            foreach (array('track-abc', null) as $track) {
+                $this->reset_fixtures();
+                $this->respond_with_transaction($this->unpaid_session(array($field => $value, 'track_id' => $track)));
+                $answer = StatusVerifier::discover_track(new StatusVerifierGateway(), $order, self::SESSION, 'merchant-42');
+                self::assertSame(array('state' => 'mismatch', 'track' => null, 'reason' => 'lookup_' . $field), $answer);
+            }
+        }
+    }
+
+    public function test_discover_track_without_a_usable_answer_is_unavailable(): void {
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        foreach (array(
+            'server error' => array('response' => array('code' => 503), 'body' => 'x'),
+            'too many requests' => array('response' => array('code' => 429), 'body' => '{}'),
+            'plain 401' => array('response' => array('code' => 401), 'body' => '{}'),
+            'not JSON' => array('response' => array('code' => 201), 'body' => '<html>'),
+            'network' => new \SUPCheckout_Test_WP_Error(),
+        ) as $label => $response) {
+            $this->reset_fixtures();
+            $GLOBALS['supcheckout_test_http_response'] = $response;
+            self::assertSame('unavailable', StatusVerifier::discover_track(new StatusVerifierGateway(), $order, self::SESSION, 'merchant-42')['state'], $label);
+        }
+        foreach (array(
+            'no session in the answer' => array('session_id' => null),
+            'a number that lost its digits' => array('session_id' => 2.0E+50),
+            'unusable track' => array('track_id' => '../charge'),
+            'numeric track' => array('track_id' => 123),
+        ) as $label => $changes) {
+            $this->reset_fixtures();
+            $this->respond_with_transaction($this->unpaid_session($changes));
+            $answer = StatusVerifier::discover_track(new StatusVerifierGateway(), $order, self::SESSION, 'merchant-42');
+            self::assertSame(array('state' => 'unavailable', 'track' => null, 'reason' => 'invalid_status_response'), $answer, $label);
+        }
+    }
+
+    public function test_discover_track_sends_nothing_for_a_bad_session_destination_or_missing_secret(): void {
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $cases = array(array('session', '../x'), array('session', '123'), array('session', self::SESSION . '&invoice_id=1'));
+        foreach (array('scheme' => 'http', 'userinfo' => 'user@', 'port' => ':8443', 'host' => 'attacker.example', 'path_prefix' => '/api/v2/', 'url_suffix' => '&invoice_id=1') as $property => $value) {
+            $cases[] = array($property, $value);
+        }
+        $cases[] = array('url_suffix', '#x');
+        $cases[] = array('apiKey', '');
+        $cases[] = array('hmacSecret', '');
+        foreach ($cases as list($property, $value)) {
+            $this->reset_fixtures();
+            $gateway = new StatusVerifierGateway();
+            $session = self::SESSION;
+            if ($property === 'session') {
+                $session = $value;
+            } else {
+                $gateway->{$property} = $value;
+            }
+            self::assertSame('unavailable', StatusVerifier::discover_track($gateway, $order, $session, 'merchant-42')['state'], $property . ' ' . $value);
+            self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls'], $property . ' ' . $value);
+            self::assertSame(array(), $GLOBALS['supcheckout_test_options'], $property . ' ' . $value . ': no rate slot');
+        }
+    }
+
+    public function test_track_status_url_still_rejects_any_query_string(): void {
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        foreach (array('?session_id=' . self::SESSION, '?', '?x=1') as $suffix) {
+            $this->reset_fixtures();
+            $gateway = new StatusVerifierGateway();
+            $gateway->url_suffix = $suffix;
+            $reason = StatusVerifier::verify($gateway, $order, 'track-abc')['reason'];
+            self::assertSame('status_url_invalid', $reason, $suffix);
+            self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls'], $suffix);
+        }
+    }
+
     public function test_network_and_protocol_failures_remain_unauthenticated(): void {
         $gateway = new StatusVerifierGateway();
         $order = new StatusVerifierOrder(42, 'merchant-42');
@@ -423,6 +558,34 @@ final class StatusVerifierTest extends TestCase {
             self::assertSame(array(true, $classification, false), array($absent['bound'], $absent['classification'], $absent['terminal']), $provider_result . ' without the flag');
             $final = StatusVerifier::bind_transaction($gateway, $order, 'track-abc', array('isTerminalStatus' => true) + $transaction);
             self::assertSame(array(true, $classification, true), array($final['bound'], $final['classification'], $final['terminal']), $provider_result . ' final');
+        }
+    }
+
+    public function test_not_captured_with_status_pending_is_not_paid_yet_unless_it_is_final(): void {
+        $gateway = new StatusVerifierGateway();
+        $order = new StatusVerifierOrder(42, 'merchant-42');
+        $classify = function ($provider_result, array $fields) use ($gateway, $order) {
+            $bound = StatusVerifier::bind_transaction($gateway, $order, 'track-abc', $fields + $this->transaction($order, $provider_result));
+            return array($bound['bound'], $bound['classification'], $bound['terminal'], $bound['reason']);
+        };
+
+        $waiting = array(true, ProviderResult::PENDING, false, 'pending');
+        foreach (array('PENDING', 'pending', 'Pending', " PENDING\n") as $status) {
+            self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => $status, 'error_message' => 'Not Processed')), var_export($status, true));
+            self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => $status, 'isTerminalStatus' => false)), var_export($status, true) . ', not final');
+            // Only the flag says that a result is final, and then it always wins.
+            self::assertSame(array(true, ProviderResult::FAILED, true, 'failed'), $classify('NOT CAPTURED', array('status' => $status, 'isTerminalStatus' => true)), var_export($status, true) . ', final');
+        }
+        foreach (array(1, '1', 'true', null) as $flag) {
+            self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => 'PENDING', 'isTerminalStatus' => $flag)), 'only JSON true is final');
+        }
+        // A real decline: any other status, or none.
+        foreach (array(array(), array('status' => 'done'), array('status' => 'error'), array('status' => null), array('status' => array('PENDING')), array('status' => 'PENDING REVIEW')) as $fields) {
+            self::assertSame(array(true, ProviderResult::FAILED, true, 'failed'), $classify('NOT CAPTURED', array('isTerminalStatus' => true) + $fields), json_encode($fields));
+        }
+        // Only NOT CAPTURED is softened, and the status never makes a payment.
+        foreach (array('FAILED' => ProviderResult::FAILED, 'CANCELED' => ProviderResult::CANCELLED, 'CAPTURED' => ProviderResult::CAPTURED, 'not captured' => ProviderResult::INDETERMINATE, ' NOT CAPTURED' => ProviderResult::INDETERMINATE) as $provider_result => $class) {
+            self::assertSame($class, $classify($provider_result, array('status' => 'PENDING'))[1], $provider_result);
         }
     }
 
