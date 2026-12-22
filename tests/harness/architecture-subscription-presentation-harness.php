@@ -316,7 +316,7 @@ a4_assert(strpos($composition, 'register_presentation_hooks') !== false && strpo
 // branches the native ?DateTime / array parameter types make unreachable.
 // Verified renewals, first half (design C, gate still closed): CycleClaim.php re-pinned for
 // schema version 3 (renewal order, track and verification columns, one readiness query).
-a4_same('0ea5c91d894f02dc9475d1de6d40ecc1a5ed1b13', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
+a4_same('a2d2f40fbc03efd5c56c8eab58e125dd227d7a69', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
 a4_same('984770b415a374f1308279ce8c7533d046028428', a4_git_blob_sha($root . '/src/Subscription/Cron/CycleClaim.php'), 'protected CycleClaim blob remains exact');
 
 echo "\nArchitecture Subscription Presentation: {$pass} PASS / {$fail} FAIL\n";

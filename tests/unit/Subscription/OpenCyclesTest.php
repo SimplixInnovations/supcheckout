@@ -28,7 +28,7 @@ final class OpenCyclesTest extends TestCase {
     }
 
     public function test_copies_that_differ_give_one_note_and_the_cycle_continues_when_they_agree(): void {
-        self::cut_over_parent('2026-01-01 00:00:00', '2026-06-01 00:00:00');
+        self::cut_over_parent('2026-01-01 00:00:00', '2026-01-05 00:00:00');
         for ($run = 0; $run < 3; $run++) {
             self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
         }
@@ -36,7 +36,7 @@ final class OpenCyclesTest extends TestCase {
         self::assertStringContainsString('no charge was sent', self::notes()[0]);
         self::assertStringContainsString('official UPayments plugin', self::notes()[0]);
 
-        self::set_meta(self::BILLED, '2026-06-01 00:00:00');
+        self::set_meta(self::BILLED, '2026-01-05 00:00:00');
         \supcheckout_test_renew_gate_open(self::PARENT);
 
         self::assertCount(1, \supcheckout_test_auto_deduct_posts());
@@ -46,15 +46,15 @@ final class OpenCyclesTest extends TestCase {
 
     /** The takeover copied the held row; the released one must not come back with a rollback. */
     public function test_a_released_cycle_leaves_no_row_in_the_other_table(): void {
-        self::cut_over_parent('2026-01-01 00:00:00', '2026-06-01 00:00:00');
+        self::cut_over_parent('2026-01-01 00:00:00', '2026-01-05 00:00:00');
         \supcheckout_test_renew_gate_open(self::PARENT);
         $tables = Keys::tables();
         $db = $GLOBALS['wpdb'];
         $legacy = 'wp_' . array_keys($tables)[0];
         $db->tables[$legacy] = $db->tables[CycleClaim::table_name()];
 
-        self::set_meta(self::BILLED, gmdate('Y-m-d H:i:s'));
-        self::set_meta(Keys::order_meta()[self::BILLED], gmdate('Y-m-d H:i:s'));
+        self::set_meta(self::BILLED, '2026-02-09 00:00:00');
+        self::set_meta(Keys::order_meta()[self::BILLED], '2026-02-09 00:00:00');
         \supcheckout_test_renew_gate_open(self::PARENT);
 
         self::assertSame(array(), $db->rows($legacy));
@@ -62,13 +62,13 @@ final class OpenCyclesTest extends TestCase {
     }
 
     public function test_a_charge_with_an_unknown_result_gives_one_note_and_is_never_released(): void {
-        self::cut_over_parent('2026-06-01 00:00:00', '2026-06-01 00:00:00');
+        self::cut_over_parent('2026-01-05 00:00:00', '2026-01-05 00:00:00');
         $GLOBALS['supcheckout_test_http_response'] = new \SUPCheckout_Test_WP_Error();
         \supcheckout_test_renew_gate_open(self::PARENT);
         // The copies differ for a while, and agree again.
-        self::set_meta(self::BILLED, '2026-07-01 00:00:00');
+        self::set_meta(self::BILLED, '2026-01-06 00:00:00');
         \supcheckout_test_renew_gate_open(self::PARENT);
-        self::set_meta(self::BILLED, '2026-06-01 00:00:00');
+        self::set_meta(self::BILLED, '2026-01-05 00:00:00');
         for ($run = 0; $run < 3; $run++) {
             self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
         }
@@ -83,7 +83,7 @@ final class OpenCyclesTest extends TestCase {
     /** Not certain that nothing was sent: only a person can end it. */
     #[DataProvider('uncertain')]
     public function test_an_uncertain_hold_is_never_released(array $change): void {
-        self::cut_over_parent('2026-06-01 00:00:00', '2026-06-01 00:00:00');
+        self::cut_over_parent('2026-01-05 00:00:00', '2026-01-05 00:00:00');
         self::row($change + array('state' => 'held', 'hold_reason' => 'copies_differ'));
 
         self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
@@ -95,7 +95,7 @@ final class OpenCyclesTest extends TestCase {
 
     public static function uncertain(): array {
         return array(
-            'the request left' => array(array('dispatched_gmt' => '2026-07-01 00:00:00')),
+            'the request left' => array(array('dispatched_gmt' => '2026-02-05 00:00:00')),
             'a track' => array(array('track_id' => 'track-1')),
             'a payment ID' => array(array('payment_id' => 'p1')),
             'a row of an earlier version' => array(array('hold_reason' => null)),
@@ -104,7 +104,7 @@ final class OpenCyclesTest extends TestCase {
     }
 
     public function test_an_unfinished_attempt_of_an_earlier_version_is_never_released(): void {
-        self::parent(array('_upay_last_attempt_at' => '2026-05-01 00:00:00'));
+        self::parent(array('_upay_last_attempt_at' => '2026-02-05 00:00:00'));
         self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
         self::assertStringContainsString('UPayments dashboard', self::notes()[0]);
 
@@ -116,7 +116,7 @@ final class OpenCyclesTest extends TestCase {
     }
 
     public function test_a_note_that_cannot_be_written_changes_nothing(): void {
-        self::cut_over_parent('2026-01-01 00:00:00', '2026-06-01 00:00:00');
+        self::cut_over_parent('2026-01-01 00:00:00', '2026-01-05 00:00:00');
         \WC_Order::$refuse_notes = true;
 
         self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
@@ -254,8 +254,8 @@ final class OpenCyclesTest extends TestCase {
         $table = CycleClaim::table_name();
         $key = str_repeat('a', 64);
         $GLOBALS['wpdb']->tables[$table]['rows'][$key] = $row + array(
-            'cycle_key' => $key, 'parent_order_id' => (string) self::PARENT, 'owner_token' => 'other', 'cycle_due_gmt' => '2026-07-01 00:00:00',
-            'created_gmt' => '2026-07-01 00:00:00', 'updated_gmt' => '2026-07-01 00:00:00',
+            'cycle_key' => $key, 'parent_order_id' => (string) self::PARENT, 'owner_token' => 'other', 'cycle_due_gmt' => '2026-02-05 00:00:00',
+            'created_gmt' => '2026-02-05 00:00:00', 'updated_gmt' => '2026-02-05 00:00:00',
         ) + $GLOBALS['wpdb']->tables[$table]['columns'];
     }
 

@@ -117,7 +117,7 @@ class WC_Order {
     public function get_billing_last_name() { return $this->billing('last_name', 'Customer'); }
     public function get_billing_email() { return $this->billing('email', 'customer@example.test'); }
     public function get_date_created() { return new DateTime('2026-01-01 00:00:00', new DateTimeZone('UTC')); }
-    public function get_date_paid() { return $this->state['paid'] === null ? $this->get_date_created() : $this->state['paid']; }
+    public function get_date_paid() { return $this->state['paid'] === null && $this->state['via'] !== 'supcheckout_renewal' ? $this->get_date_created() : $this->state['paid']; }
     public function get_edit_order_url() { return ''; }
     public function get_date_completed() { return null; }
     public function needs_payment() { return in_array($this->state['status'], array('pending', 'failed'), true) && $this->state['total'] > 0; }
@@ -269,6 +269,8 @@ function supcheckout_test_reset_renewal_engine() {
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Engine_Orders();
     $GLOBALS['supcheckout_test_engine_logs'] = array();
     $GLOBALS['supcheckout_test_order_queries'] = array();
+    // A monthly parent paid on 2026-01-01 is due, and no period was missed.
+    $GLOBALS['supcheckout_test_engine_now'] = '2026-02-10 00:00:00';
     $GLOBALS['supcheckout_as_calls'] = array('scheduled' => array(), 'unscheduled' => array(), 'unscheduled_all' => array(), 'did_action' => array());
     ActionScheduler::$initialized = true;
     TakeoverState::flush_cache();
@@ -292,7 +294,7 @@ function supcheckout_test_reset_renewal_engine() {
 }
 
 function supcheckout_test_takeover_state(string $status): void {
-    $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode(array('status' => $status, 'cut_over_at' => 0, 'cursor' => 0, 'totals' => array()));
+    $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode(array('status' => $status, 'cut_over_at' => in_array($status, array('cut_over', 'finalized'), true) ? 1 : 0, 'cursor' => 0, 'totals' => array()));
     TakeoverState::flush_cache();
 }
 
@@ -309,7 +311,7 @@ function supcheckout_test_renew_gate_open(int $parent_id): string {
         $engine->setAccessible(true);
     }
     $outcome->setValue(null, Scheduler::OUTCOME_NOT_ELIGIBLE);
-    $engine->invoke(null, wc_get_order($parent_id), new DateTime('now', wp_timezone()), array('source' => 'upayments-cron'));
+    $engine->invoke(null, wc_get_order($parent_id), new DateTime($GLOBALS['supcheckout_test_engine_now'], wp_timezone()), array('source' => 'upayments-cron'));
     return (string) $outcome->getValue();
 }
 

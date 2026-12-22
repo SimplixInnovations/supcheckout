@@ -398,11 +398,15 @@ class Scheduler
                 );
                 return;
             }
+            // A new period never starts inside one that is paid. The dates of the parent can
+            // be edited; the period that a claim recorded cannot.
+            if ($history->paid_until !== null && $history->paid_until > $next_billing_date->getTimestamp()) {
+                $next_billing_date = (new \DateTime('@' . $history->paid_until))->setTimezone($next_billing_date->getTimezone());
+            }
             $cycle_due_gmt = CycleClaim::format_gmt_datetime($next_billing_date);
             // next_due() has proven that the plan moves a date forward.
-            $period_end_gmt = CycleClaim::format_gmt_datetime(
-                BillingDates::after($next_billing_date, (string) $subscriptionPlan, $subscriptionInterval) ?: $next_billing_date
-            );
+            $period_end = BillingDates::after($next_billing_date, (string) $subscriptionPlan, $subscriptionInterval) ?: $next_billing_date;
+            $period_end_gmt = CycleClaim::format_gmt_datetime($period_end);
             $cycle_key = CycleClaim::make_cycle_key((int) $order->get_id(), $history->charged + 1);
             $open_cycle = OpenCycles::blocking($order, $history, $cycle_key, $cycle_due_gmt, $period_end_gmt);
             if ($open_cycle !== null) {
@@ -422,12 +426,8 @@ class Scheduler
                 return;
             }
 
-            // Billing gate, part 2: the billing date is reached, by the parent's own dates
-            // and by the period the last charge paid for. The dates of the parent can be
-            // edited; the recorded period cannot.
-            if ($now < $next_billing_date
-                || ($history->paid_until !== null && $now->getTimestamp() < $history->paid_until)
-            ) {
+            // Billing gate, part 2: the period to pay for has started.
+            if ($now < $next_billing_date) {
                 self::set_outcome(self::OUTCOME_NOT_DUE);
                 return;
             }
@@ -479,6 +479,22 @@ class Scheduler
                     $context
                 );
                 return; // Zero POSTs: another plugin may have billed this cycle.
+            }
+
+            // ---- Missed periods are never collected ----
+            // The whole period is over, so charges were off or the subscription was paused.
+            // The merchant may have collected it, and the next ones, another way.
+            if ($now >= $period_end) {
+                self::hold_unsent_cycle(
+                    $order,
+                    $cycle_key,
+                    $cycle_due_gmt,
+                    $period_end_gmt,
+                    OpenCycles::MISSED_PERIODS,
+                    'At least one billing period has passed without a charge; cycle held.',
+                    $context
+                );
+                return;
             }
 
             // UPayments refuses a charge without the customer's name, email or phone.

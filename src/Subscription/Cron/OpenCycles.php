@@ -20,6 +20,7 @@ final class OpenCycles {
     public const LEGACY_ATTEMPT = 'legacy_attempt';
     public const COPIES_DIFFER = 'copies_differ';
     public const CUSTOMER_DETAILS = 'customer_details';
+    public const MISSED_PERIODS = 'missed_periods';
     public const HISTORY_UNCLEAR = 'history_unclear';
     public const PARENT_CHANGED = 'parent_changed';
     public const RENEWAL_ORDER = 'renewal_order';
@@ -29,6 +30,7 @@ final class OpenCycles {
     private const NEVER_SENT = array(
         self::COPIES_DIFFER,
         self::CUSTOMER_DETAILS,
+        self::MISSED_PERIODS,
         self::HISTORY_UNCLEAR,
         self::PARENT_CHANGED,
         self::RENEWAL_ORDER,
@@ -264,6 +266,8 @@ final class OpenCycles {
     /** @param string $reason A reason with no note of its own. */
     private static function explanation(string $reason): string {
         switch ($reason) {
+            case self::MISSED_PERIODS:
+                return __('At least one whole billing period passed without an automatic charge. SUPCheckout does not collect missed renewals. Check first whether the customer already paid for them another way.', 'supcheckout');
             case self::HISTORY_UNCLEAR:
                 return __('The period that the last automatic charge paid for cannot be read.', 'supcheckout');
             case self::PARENT_CHANGED:

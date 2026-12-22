@@ -20,7 +20,7 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
 final class SchedulerTakeoverDivergenceTest extends TestCase {
     private const PARENT = 70;
     private const T0 = '2026-01-01 00:00:00';
-    private const T1 = '2026-06-01 00:00:00';
+    private const T1 = '2026-01-05 00:00:00';
 
     protected function setUp(): void {
         require_once dirname(__DIR__, 2) . '/support/renewal-engine-fixture.php';

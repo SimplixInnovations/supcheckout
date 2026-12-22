@@ -30,6 +30,7 @@ final class AutoDeductPayloadTest extends TestCase {
         self::parent(array('_upay_subscription_interval' => '2'), 71);
 
         \supcheckout_test_renew_gate_open(self::PARENT);
+        $GLOBALS['supcheckout_test_engine_now'] = '2026-03-10 00:00:00';
         \supcheckout_test_renew_gate_open(71);
 
         $bodies = self::bodies();
