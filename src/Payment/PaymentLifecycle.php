@@ -75,7 +75,9 @@ final class PaymentLifecycle {
     // Unix time of the attempt's first negative result that was not final.
     private const NEGATIVE_SINCE_META = '_supcheckout_provider_negative_since_v1';
     // A non-final negative result can still become CAPTURED until the payment link
-    // expires (30 min by default) and a KNET result settles (about 13 min more).
+    // expires (30 min by default) and a KNET result settles (about 13 min more). This
+    // assumes the default link lifetime, which SUPCheckout never changes; if a link
+    // lifetime is ever set, derive this from it.
     private const NEGATIVE_SETTLE_SECONDS = 2700;
     private const NEGATIVE_RECHECK_REASON = 'provider_negative_nonterminal';
     // The hourly sweep's candidate groups in the order they take its slots, each with the
@@ -1831,7 +1833,9 @@ final class PaymentLifecycle {
      *
      * Only a final cancellation cancels the WooCommerce order. One that can still become
      * CAPTURED fails it: the customer can pay a failed order again, and the hourly sweep
-     * still covers it. What the customer sees stays "cancelled".
+     * still covers it, neither of which holds for a cancelled one. (payment_complete()
+     * accepts both, and WooCommerce's _order_stock_reduced flag protects stock on both, so
+     * those are not the reason.) What the customer sees stays "cancelled".
      *
      * @param object $order           Fresh order, under the order lock.
      * @param string $track_id        The attempt's trusted track.

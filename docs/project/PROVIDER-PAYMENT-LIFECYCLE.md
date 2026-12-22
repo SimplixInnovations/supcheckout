@@ -200,15 +200,18 @@ The documentation does not say what a missing flag means, and the sandbox has be
 What SUPCheckout does with it:
 
 - **Source.** Only `StatusVerifier` reads the flag, from the authenticated Get Payment Status response, and only JSON `true` counts. A missing flag, `1` or `"true"` is not final. The webhook body is never read for it.
-- **A negative result that is not final** fails the order at once, and the customer sees the same page and message as before. It then stays in the bounded re-checks and the hourly sweep. A cancellation fails the WooCommerce order instead of cancelling it, so the customer can pay it again and the sweep still covers it (an order that is already cancelled stays cancelled). A later re-check never moves an order that someone has moved on since.
-- **Leaving the sweep.** The sweep parks such an order at its first answer that is still negative at least 45 minutes after the first one (the 30-minute link plus the KNET settling time, rounded up). An earlier answer does not end the checks, because the payment could still be captured.
-- **A final negative result** fails or cancels the order and ends the checks.
+- **A negative result that is not final** fails the order at once, and the customer sees the same page and message as before. It then stays in the bounded re-checks and the hourly sweep. A cancellation fails the WooCommerce order instead of cancelling it, because a failed order stays payable and stays in the sweep, and a cancelled one does neither (`payment_complete()` accepts both, and WooCommerce's `_order_stock_reduced` flag prevents a second stock reduction on both, so those are not the reason). An order that is already cancelled stays cancelled. A later re-check never moves an order that someone has moved on since.
+- **Leaving the sweep.** The sweep parks such an order at its first answer that is still negative at least 45 minutes after the first one (the 30-minute link plus the KNET settling time, rounded up), and does not look it up before then: the four re-checks cover that time. The 45 minutes assume UPayments' default 30-minute link, which SUPCheckout does not change.
+- **A final negative result** fails or cancels the order, ends the checks and takes the order out of the sweep, whatever its WooCommerce status. A capture that WooCommerce could not record stays in the sweep.
+- **Another final result that SUPCheckout does not apply**, such as `Partially Captured`, leaves the order unpaid. After the four re-checks one note names the result and asks for a review, and the order leaves the sweep.
 - **A final result is never replaced** by a later answer that is not final, and such an answer starts no new checks.
 - **A final refund of an order that was never paid** ends the checks, leaves the order status unchanged and adds one note.
 - **`CAPTURED` needs no flag.** UPayments documents a captured payment as final. If a response ever said `CAPTURED` with the flag false, refusing it would leave real money on an unpaid order, so it is applied like any other authenticated, bound capture.
-- **An earlier attempt's track** (capture-only path) that is negative and not final is retried inside that path's existing caps. A final one is dropped. When a new attempt's callback replaces a cursor, the earlier track moves to that path unless its result was final and not a capture.
+- **An earlier attempt's track** (capture-only path) that is negative and not final is retried inside that path's existing caps. A final one is dropped. When a new attempt's callback replaces a cursor, the earlier track, verified or not, moves to that path unless its result was final and not a capture.
+- **An order now paid with another gateway.** The next scheduled re-check moves the UPayments track to the capture-only path. A late capture is noted for a manual refund; the order's status and payment never change. A gateway change after the four re-checks have run is not noticed, so only a webhook reveals a capture then.
+- **Limits of the capture-only path.** Its four checks cover about 15 minutes, shorter than the 43 minutes in which a payment can still settle. A final refund found there is checked four times like an unfinished payment, and the note then says "not completed".
 
-Stored evidence: `_supcheckout_provider_terminal_v1` (`1` when the stored provider result is final, otherwise absent) and `_supcheckout_provider_negative_since_v1` (Unix time of the current attempt's first negative result that was not final). Both hold no personal data and are removed when a new attempt replaces the cursor.
+Stored evidence: `_supcheckout_provider_terminal_v1` (the track whose stored provider result is final, otherwise absent; a value that is not the current track does not count) and `_supcheckout_provider_negative_since_v1` (Unix time of the current attempt's first negative result that was not final). Both hold no personal data and are removed when a new attempt replaces the cursor.
 
 ### Canonical WooCommerce payment completion
 
@@ -245,9 +248,9 @@ For authenticated unresolved states or retryable status-query failures with a sa
 - every attempt repeats authenticated status verification and full order binding;
 - no lifecycle reconciliation path creates or retries a Charge;
 - a capture, a final failure, cancellation or refund, refund state, verified capture, binding/cursor conflict or exhaustion stops scheduling;
-- exhaustion leaves the order unpaid. While the hourly sweep still covers the order, the merchant note says that checking continues until 48 hours after the order was created (a decline or an unrecorded capture already has its own note); otherwise one sanitized note asks for a manual review.
+- exhaustion leaves the order unpaid. While the hourly sweep still covers the order, the merchant note says that checking continues until 48 hours after the order was created, only while the order is still pending or failed (WooCommerce can cancel an unpaid order earlier). A decline, whatever the order's age, and an unrecorded capture already have their own notes; otherwise one sanitized note asks for a manual review.
 
-The hourly sweep looks up at most 10 orders per run, pending orders before failed ones, each at most once every 6 hours, for 48 hours after the order was created. Its conditions reach the order query on both WooCommerce order storages: as the `meta_query` argument with HPOS, and through `woocommerce_order_data_store_cpt_get_orders_query` on the legacy post storage, which ignores that argument.
+The hourly sweep looks up at most 10 orders per run, each at most once every 6 hours, for 48 hours after the order was created: pending orders first, then failed orders whose callback was never verified, then declines whose payment link has settled. An order whose re-check is still scheduled is left to it and keeps its place. The conditions reach the order query on both WooCommerce order storages (`OrderMetaQuery`): as the `meta_query` argument with HPOS, and through `woocommerce_order_data_store_cpt_get_orders_query` on the legacy post storage, which ignores that argument.
 
 A binding mismatch clears the unverified cursor and does not schedule blind retries.
 
@@ -273,7 +276,7 @@ UPayments documentation reviewed for this gate is contradictory:
 - dedicated Get Payment Status page: **30 requests/minute**;
 - FAQ: status/refund endpoints **800 requests/minute**.
 
-The plugin deliberately uses the stricter **30 requests/minute** credential/mode-scoped atomic rate gate until UPayments resolves the contradiction.
+The plugin deliberately uses the stricter **30 requests/minute** credential/mode-scoped atomic rate gate until UPayments resolves the contradiction. Callbacks can use at most 24 of the 30 slots, and re-checks and sweeps at most 18, so 6 always stay for re-checks and 12 for callbacks.
 
 ## Webhook signature/HMAC unresolved boundary
 

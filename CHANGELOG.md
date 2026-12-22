@@ -75,13 +75,17 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 UPayments documents that a result is final only when Get Payment Status sends `isTerminalStatus` true, that `FAILED`, `CANCELED`, `ERROR` and `NOT CAPTURED` can otherwise still become `CAPTURED` until the payment link expires, and that a webhook is never resent.
 
-- **A decline that is not final is checked again.** The order still fails at once and the customer sees the same message, but it now stays in the four re-checks and the hourly sweep until a sweep at least 45 minutes after the decline still finds it unpaid. Before, a payment that was captured after a decline was missed when its webhook was lost.
+- **A decline that is not final is checked again.** The order still fails at once and the customer sees the same message, but it now gets the four re-checks and, once the payment link has settled (45 minutes after the decline), a check by the hourly sweep. Before, a payment that was captured after a decline was missed when its webhook was lost.
 - **A cancellation that is not final leaves the order failed, not cancelled.** The customer still returns to checkout with the cancellation notice and can pay the order again. WooCommerce treats it as a failed order, so its failed-order emails can now be sent for it. A final cancellation still cancels the order.
 - **A final result is never replaced by an older answer** that is not final, and such an answer starts no new checks.
-- **Earlier payment attempts.** An earlier attempt's decline that is not final stays in the bounded capture-only checks, and starting a new attempt no longer drops the checks of the previous one.
+- **Earlier payment attempts.** An earlier attempt's decline that is not final stays in the bounded capture-only checks, and starting a new attempt no longer drops the checks of the previous one, also when its status could not be read yet.
+- **Orders paid with another gateway.** When an order is paid with another gateway while its UPayments payment is still being checked, those checks continue. A late capture adds an order note and changes neither the order's status nor its payment.
 - **Refunds of payments that were never recorded.** A final `REFUND` or `Partially Refunded` result on an unpaid order ends the checks and adds one order note; the order status is not changed.
-- **The "Manual review is required" note** is added only once SUPCheckout has stopped checking the order.
-- **The hourly sweep works on WooCommerce's legacy order storage.** WooCommerce ignores the `meta_query` argument there, so the sweep read the oldest orders whatever their state. It also checks pending orders before failed ones, so a busy hour of declines cannot delay them.
+- **Order notes.** "Manual review is required" is added only once SUPCheckout has stopped checking the order, and never for an ordinary decline. The note for an order that is still checked says that this ends when the order is no longer pending or failed. A final result that SUPCheckout does not apply, such as `Partially Captured`, is named in its note.
+- **The hourly sweep works on WooCommerce's legacy order storage.** WooCommerce ignores the `meta_query` argument there, so the sweep read the oldest orders whatever their state. It also checks pending orders first, then failed orders whose callback could not be verified, then declines, so a busy hour of declines cannot delay the others.
+- **Order queries after the switch to the SUPCheckout names** no longer join the order meta table once per name, which on legacy order storage could take seconds per order.
+- **The rate gate keeps lookups for customers.** Re-checks and sweeps may use at most 18 of the 30 status lookups a minute, so real callbacks always keep 12.
+- **Legacy order storage: two more filters work.** The My Account subscription filter lists only matching orders (it listed all of the customer's orders), and the token migration's cross-customer check no longer refuses every store with more than one customer. It still refuses when it cannot be exact.
 - `CAPTURED` is applied whatever the flag says, as before.
 
 ### UPayments request signing (HMAC)
