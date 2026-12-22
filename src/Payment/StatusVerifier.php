@@ -298,6 +298,10 @@ final class StatusVerifier {
 
         $result['bound'] = true;
         $result['classification'] = $classification;
+        // UPayments documents a result as final only with a JSON true here. A missing or
+        // differently typed flag is never read as final.
+        $result['terminal'] = array_key_exists('isTerminalStatus', $transaction)
+            && $transaction['isTerminalStatus'] === true;
         $result['transaction'] = $transaction;
         $result['reason'] = strtolower($classification);
         return $result;
@@ -540,6 +544,7 @@ final class StatusVerifier {
             'authenticated' => false,
             'bound' => false,
             'classification' => ProviderResult::INDETERMINATE,
+            'terminal' => false,
             'transaction' => null,
             'reason' => (string) $reason,
         );

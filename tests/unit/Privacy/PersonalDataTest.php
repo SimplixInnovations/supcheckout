@@ -203,6 +203,46 @@ final class PersonalDataTest extends TestCase {
         self::assertSame(array(), $second['messages'], 'reported once, on page one');
     }
 
+    /**
+     * customer_unique_token is not a namespaced key: without other evidence of the UPayments
+     * plugin on the store, SUPCheckout cannot say who saved it.
+     */
+    public function test_the_profile_customer_token_gets_a_neutral_label_without_evidence_of_the_upayments_plugin(): void {
+        $store = self::store();
+        $store->official_evidence = false;
+        $official = Keys::official_only()['user_meta'][0];
+        $store->user_meta[7][$official] = array('official-customer-5566');
+
+        $export = PersonalData::export_with($store, self::EMAIL, 1);
+        $erase = PersonalData::erase_with($store, self::EMAIL, 1);
+
+        $items = self::by_item($export['data']);
+        self::assertSame(array('supcheckout-profile-customer-token'), array_keys($items));
+        $flat = implode("\n", array_merge(array_column($items['supcheckout-profile-customer-token']['data'], 'name'), array_column($items['supcheckout-profile-customer-token']['data'], 'value')));
+        self::assertStringContainsString('****5566', $flat, 'still exported, masked');
+        self::assertStringNotContainsString('official-customer-5566', (string) json_encode($export['data']));
+        self::assertStringNotContainsString('UPayments', $flat, 'no claim about who saved it');
+        self::assertStringContainsString($official, $flat, 'the administrator can find it');
+        self::assertStringNotContainsString('UPayments plugin', $items['supcheckout-profile-customer-token']['group_description']);
+
+        self::assertSame(array('official-customer-5566'), $store->user_meta[7][$official], 'never erased');
+        self::assertFalse($erase['items_removed']);
+        self::assertTrue($erase['items_retained']);
+        self::assertCount(1, $erase['messages']);
+        self::assertStringNotContainsString('UPayments', $erase['messages'][0]);
+        self::assertStringContainsString($official, $erase['messages'][0]);
+        self::assertStringNotContainsString('official-customer-5566', $erase['messages'][0]);
+    }
+
+    public function test_the_official_plugin_evidence_is_read_only_when_the_token_exists(): void {
+        $store = self::store();
+
+        PersonalData::export_with($store, self::EMAIL, 1);
+        PersonalData::erase_with($store, self::EMAIL, 1);
+
+        self::assertSame(0, $store->evidence_reads);
+    }
+
     public function test_erase_fails_closed_when_the_subscription_scan_cannot_finish(): void {
         $store = self::store();
         $key = '_upay_customer_token_v2_b1_' . str_repeat('a', 32);
@@ -290,6 +330,10 @@ final class FakeStore implements PersonalDataStore {
     public $user_meta = array(7 => array());
     /** @var array<int, FakeOrder> */
     public $orders = array();
+    /** @var bool */
+    public $official_evidence = true;
+    /** @var int */
+    public $evidence_reads = 0;
     /** @var list<array{0:int,1:int}> */
     public $page_calls = array();
     /** @var list<int> */
@@ -322,6 +366,11 @@ final class FakeStore implements PersonalDataStore {
 
     public function blog_id() {
         return 1;
+    }
+
+    public function official_plugin_evidence() {
+        $this->evidence_reads++;
+        return $this->official_evidence;
     }
 }
 

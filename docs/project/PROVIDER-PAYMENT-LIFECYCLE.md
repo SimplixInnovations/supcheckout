@@ -161,13 +161,13 @@ Only exact provider values receive state-changing meaning:
 | `PENDING` | `PENDING` | remain unpaid; reconcile |
 | `AUTHORIZED` | `PENDING` | remain unpaid; reconcile |
 | `APPROVED` | `PENDING` | remain unpaid; reconcile |
-| `NOT CAPTURED` | `FAILED` | fail only an unverified/unpaid order |
-| `FAILED` | `FAILED` | fail only an unverified/unpaid order |
-| `ERROR` | `FAILED` | fail only an unverified/unpaid order |
-| `CANCELED` | `CANCELLED` | cancel only an unverified/unpaid order |
+| `NOT CAPTURED` / `FAILED` / `ERROR` | `FAILED` | fail only an unverified/unpaid order; keep checking until the result is final |
+| `CANCELED` | `CANCELLED` | final: cancel only an unverified/unpaid order. Not final: fail it and keep checking |
+| `FAILURE` / `CANCELLED` (undocumented; the official plugin handles them) | `FAILED` / `CANCELLED` | as the two rows above |
 | `NULL` provider result | `INDETERMINATE` | remain unpaid; reconcile |
 | `Processing` / unknown future value | `INDETERMINATE` | remain unpaid; reconcile |
-| `REFUND` / `VOIDED` for unverified initial payment | `INDETERMINATE` | never infer initial capture |
+| `REFUND` / `Partially Refunded` for unverified initial payment | `INDETERMINATE` | never infer initial capture; when final, stop checking and note it once |
+| `VOIDED` for unverified initial payment | `INDETERMINATE` | never infer initial capture |
 
 Unknown future values fail closed. Provider documentation indicating pending/processing/NULL-style outcomes are non-terminal is preserved rather than guessed into failure.
 
@@ -178,10 +178,40 @@ Unknown future values fail closed. Provider documentation indicating pending/pro
 
 Under the table above it stays `INDETERMINATE`:
 - **Provider documentation.** UPayments' "Possible Gateway Responses" reference says a NULL, Pending or Processing result must not be treated as a failure. Its CRON job can still update a KNET transaction to CAPTURED for up to about 13 minutes. The Get Payment Status reference documents only `status: "done"` and does not define `"error"`.
-- **Reconciliation window.** Reconciliation retries at 60, 120, 240 and 480 seconds, about 15 minutes, which is past that window. It then flags the order for manual review.
+- **Reconciliation window.** Reconciliation retries at 60, 120, 240 and 480 seconds, about 15 minutes, which is past that window. The hourly sweep then keeps checking the order until 48 hours after it was created.
 - **Late captures.** A later authenticated `CAPTURED` still completes the order.
 
-The order is never failed on `transaction.status` alone. That changes only if UPayments confirms that `status: "error"` (or a defined `isTerminalStatus: true`) is never followed by a capture. That question is open with the provider.
+The order is never failed on `transaction.status` alone.
+
+### Result finality (`isTerminalStatus`)
+
+UPayments' public documentation, read on 2026-12-22, now answers the question this section used to leave open: a result is final only when `isTerminalStatus` is true.
+
+| Documented fact | Source |
+|---|---|
+| A result is final only when `data.transaction.isTerminalStatus` is true. Get Payment Status sends it as a JSON boolean; the webhook sends it as `0` or `1` | [Get Payment Status](https://developers.upayments.com/reference/checkpaymentstatus), [Webhook](https://developers.upayments.com/reference/webhook.md) |
+| The flag is true for captured and refunded payments (full or partial), for `NOT CAPTURED` once the payment link has expired, and for every whitelabel KNET result | [Payment State Reference](https://developers.upayments.com/reference/payment-states.md) |
+| `FAILED`, `CANCELED`, `ERROR` and `NOT CAPTURED` without the flag can still change to `CAPTURED` until the link expires | [Payment State Reference](https://developers.upayments.com/reference/payment-states.md), [Payment Lifecycle](https://developers.upayments.com/reference/payment-lifecycle.md) |
+| A payment link expires after 30 minutes by default (SUPCheckout does not change it) and a whitelabel KNET link after 7; a KNET result can take up to about 13 minutes to settle | [Payment Lifecycle](https://developers.upayments.com/reference/payment-lifecycle.md) |
+| A webhook is never retried, can arrive twice or out of order, and never carries `PENDING`. A late non-final event must not replace a final result, and a background job must look up the orders still waiting | [Webhook](https://developers.upayments.com/reference/webhook.md), [Payment Lifecycle](https://developers.upayments.com/reference/payment-lifecycle.md) |
+
+The documentation does not say what a missing flag means, and the sandbox has been seen to omit it (above).
+
+What SUPCheckout does with it:
+
+- **Source.** Only `StatusVerifier` reads the flag, from the authenticated Get Payment Status response, and only JSON `true` counts. A missing flag, `1` or `"true"` is not final. The webhook body is never read for it.
+- **A negative result that is not final** fails the order at once, and the customer sees the same page and message as before. It then stays in the bounded re-checks and the hourly sweep. A cancellation fails the WooCommerce order instead of cancelling it, because a failed order stays payable and stays in the sweep, and a cancelled one does neither (`payment_complete()` accepts both, and WooCommerce's `_order_stock_reduced` flag prevents a second stock reduction on both, so those are not the reason). An order that is already cancelled stays cancelled. A later re-check never moves an order that someone has moved on since.
+- **Leaving the sweep.** The sweep parks such an order at its first answer that is still negative at least 45 minutes after the first one (the 30-minute link plus the KNET settling time, rounded up), and does not look it up before then: the four re-checks cover that time. The 45 minutes assume UPayments' default 30-minute link, which SUPCheckout does not change.
+- **A final negative result** fails or cancels the order, ends the checks and takes the order out of the sweep, whatever its WooCommerce status. A capture that WooCommerce could not record stays in the sweep.
+- **Another final result that SUPCheckout does not apply**, such as `Partially Captured`, leaves the order unpaid. After the four re-checks one note names the result and asks for a review, and the order leaves the sweep.
+- **A final result is never replaced** by a later answer that is not final, and such an answer starts no new checks.
+- **A final refund of an order that was never paid** ends the checks, leaves the order status unchanged and adds one note.
+- **`CAPTURED` needs no flag.** UPayments documents a captured payment as final. If a response ever said `CAPTURED` with the flag false, refusing it would leave real money on an unpaid order, so it is applied like any other authenticated, bound capture.
+- **An earlier attempt's track** (capture-only path) that is negative and not final is retried inside that path's existing caps. A final one is dropped. When a new attempt's callback replaces a cursor, the earlier track, verified or not, moves to that path unless its result was final and not a capture.
+- **An order now paid with another gateway.** The next scheduled re-check moves the UPayments track to the capture-only path. A late capture is noted for a manual refund; the order's status and payment never change. A gateway change after the four re-checks have run is not noticed, so only a webhook reveals a capture then.
+- **Limits of the capture-only path.** Its four checks cover about 15 minutes, shorter than the 43 minutes in which a payment can still settle. A final refund found there is checked four times like an unfinished payment, and the note then says "not completed".
+
+Stored evidence: `_supcheckout_provider_terminal_v1` (the track whose stored provider result is final, otherwise absent; a value that is not the current track does not count) and `_supcheckout_provider_negative_since_v1` (Unix time of the current attempt's first negative result that was not final). Both hold no personal data and are removed when a new attempt replaces the cursor.
 
 ### Canonical WooCommerce payment completion
 
@@ -217,8 +247,10 @@ For authenticated unresolved states or retryable status-query failures with a sa
 - maximum four scheduled attempts;
 - every attempt repeats authenticated status verification and full order binding;
 - no lifecycle reconciliation path creates or retries a Charge;
-- terminal capture/failure/cancellation, refund state, verified capture, binding/cursor conflict or exhaustion stops scheduling;
-- exhaustion leaves the order unpaid and creates one sanitized merchant note requiring manual review.
+- a capture, a final failure, cancellation or refund, refund state, verified capture, binding/cursor conflict or exhaustion stops scheduling;
+- exhaustion leaves the order unpaid. While the hourly sweep still covers the order, the merchant note says that checking continues until 48 hours after the order was created, only while the order is still pending or failed (WooCommerce can cancel an unpaid order earlier). A decline, whatever the order's age, and an unrecorded capture already have their own notes; otherwise one sanitized note asks for a manual review.
+
+The hourly sweep looks up at most 10 orders per run, each at most once every 6 hours, for 48 hours after the order was created: pending orders first, then failed orders whose callback was never verified, then declines whose payment link has settled. An order whose re-check is still scheduled is left to it and keeps its place. The conditions reach the order query on both WooCommerce order storages (`OrderMetaQuery`): as the `meta_query` argument with HPOS, and through `woocommerce_order_data_store_cpt_get_orders_query` on the legacy post storage, which ignores that argument.
 
 A binding mismatch clears the unverified cursor and does not schedule blind retries.
 
@@ -244,7 +276,7 @@ UPayments documentation reviewed for this gate is contradictory:
 - dedicated Get Payment Status page: **30 requests/minute**;
 - FAQ: status/refund endpoints **800 requests/minute**.
 
-The plugin deliberately uses the stricter **30 requests/minute** credential/mode-scoped atomic rate gate until UPayments resolves the contradiction.
+The plugin deliberately uses the stricter **30 requests/minute** credential/mode-scoped atomic rate gate until UPayments resolves the contradiction. Callbacks can use at most 24 of the 30 slots, and re-checks and sweeps at most 18, so 6 always stay for re-checks and 12 for callbacks.
 
 ## Webhook signature/HMAC unresolved boundary
 

@@ -2,7 +2,9 @@
 
 namespace Simplixi\SUPCheckout\Privacy;
 
+use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
+use Simplixi\SUPCheckout\Takeover\Preflight;
 
 defined('ABSPATH') || exit;
 
@@ -62,5 +64,9 @@ final class WordPressPersonalDataStore implements PersonalDataStore {
 
     public function blog_id() {
         return function_exists('get_current_blog_id') ? (int) get_current_blog_id() : 1;
+    }
+
+    public function official_plugin_evidence() {
+        return Preflight::official_evidence(Environment::from_wordpress());
     }
 }

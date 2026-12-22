@@ -73,7 +73,7 @@ final class Lines {
             $lines[] = 'reported (never removed): table ' . (string) $table;
         }
         foreach (isset($reported['official_user_meta']) && is_array($reported['official_user_meta']) ? $reported['official_user_meta'] : array() as $key => $users) {
-            $lines[] = 'reported (never removed): user meta ' . (string) $key . ' (written by the official UPayments plugin 3.2+) on ' . (int) $users . ' user(s), counted network-wide on multisite; SUPCheckout never reads or deletes it';
+            $lines[] = 'reported (never removed): user meta ' . (string) $key . ' (written by the official UPayments plugin 3.2+) on ' . (int) $users . ' user(s), counted network-wide on multisite; SUPCheckout reads it only for a shopper\'s personal data export, masked, and never changes or deletes it';
         }
         $official = isset($reported['official_data']) && is_array($reported['official_data']) ? $reported['official_data'] : array();
         $parts = array();

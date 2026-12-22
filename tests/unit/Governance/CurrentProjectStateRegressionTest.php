@@ -42,9 +42,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: long UPayments payment links on top of WordPress.org readiness, built twice, byte-identical. */
-    private const CURRENT_PACKAGE_FILES = 149;
-    private const CURRENT_PACKAGE_SHA256 = '6db6fa7095bc5eaa0ad5f24d913279781756172e0fb75297812f16459e3a8e49';
+    /** The current development package: UPayments results that are not final, on top of the long payment link fix, built twice, byte-identical. */
+    private const CURRENT_PACKAGE_FILES = 150;
+    private const CURRENT_PACKAGE_SHA256 = '44309ab6570efea9658858296f961c5b2ccb29c3466985246277db357f9f6e2b';
+    /** The long payment link package (#251); history once the pending-payment results fix changed distributable bytes. */
+    private const PAYMENT_LINK_PACKAGE_FILES = 149;
+    private const PAYMENT_LINK_PACKAGE_SHA256 = '6db6fa7095bc5eaa0ad5f24d913279781756172e0fb75297812f16459e3a8e49';
+    /** PR #251 squash-merged the long payment link fix to main. */
+    private const PAYMENT_LINK_MERGED_MAIN = '5bb86839aa1cc93fde0d76ab21750488ae1b6822';
+    private const PAYMENT_LINK_MERGED_MAIN_SHORT = '5bb8683';
     /** The WordPress.org readiness package (#250); history once the long payment link fix changed distributable bytes. */
     private const READINESS_PACKAGE_FILES = 149;
     private const READINESS_PACKAGE_SHA256 = '0d4e2b32a06c3a50cde7c5feac5b3b17891311a2bd28b27d2380738cfd77d416';
@@ -68,7 +74,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last change of the current package that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the long payment link fix (payment links returned by UPayments accepted up to 2048 characters, was 250; an accepted Charge without a usable link recorded on the order without replacing an earlier attempt, with a private order note)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the pending-payment results fix (results UPayments has not marked as final are checked again, and a final result is never replaced by an older answer that is not final)';
+    /** The last change of the long payment link package that changed distributable bytes. */
+    private const PAYMENT_LINK_PACKAGE_LAST_BYTE_CHANGE = 'the long payment link fix (payment links returned by UPayments accepted up to 2048 characters, was 250; an accepted Charge without a usable link recorded on the order without replacing an earlier attempt, with a private order note)';
     /** The last change of the readiness package that changed distributable bytes. */
     private const READINESS_PACKAGE_LAST_BYTE_CHANGE = 'the WordPress.org readiness tranche (takeover directory compliance, own names on fresh installs, directory compliance: the `UPayments.php` shim removed, the unwired admin bundle left out of the package, the privacy exporter/eraser, sanitized request input)';
     /** The last change of the HMAC package that changed distributable bytes. */
@@ -1122,9 +1130,14 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** Long UPayments payment links: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** UPayments results that are not final: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringContainsString(
+            'Historical long payment link package (#251, superseded by the pending-payment results package; merged to `main` as `' . self::PAYMENT_LINK_MERGED_MAIN_SHORT . '`): **' . self::PAYMENT_LINK_PACKAGE_FILES . ' files**, SHA-256 `' . self::PAYMENT_LINK_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change of the long payment link package that changed distributable bytes:** ' . self::PAYMENT_LINK_PACKAGE_LAST_BYTE_CHANGE, $release);
         self::assertStringContainsString(
             'Historical WordPress.org readiness package (#250, superseded by the long payment link package; merged to `main` as `' . substr(self::READINESS_MERGED_MAIN, 0, 7) . '`): **' . self::READINESS_PACKAGE_FILES . ' files**, SHA-256 `' . self::READINESS_PACKAGE_SHA256 . '`',
             $release
@@ -1185,6 +1198,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    payment_link_length_merged_main: ' . self::PAYMENT_LINK_MERGED_MAIN, $contract);
+        self::assertStringContainsString('    payment_link_length_package_files: ' . self::PAYMENT_LINK_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    payment_link_length_package_sha256: ' . self::PAYMENT_LINK_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    wporg_readiness_merged_main: ' . self::READINESS_MERGED_MAIN, $contract);
         self::assertStringContainsString('    wporg_readiness_package_files: ' . self::READINESS_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    wporg_readiness_package_sha256: ' . self::READINESS_PACKAGE_SHA256, $contract);

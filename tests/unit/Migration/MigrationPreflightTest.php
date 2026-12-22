@@ -2,6 +2,8 @@
 
 namespace Simplixi\SUPCheckout\Tests\Migration;
 
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use ReflectionMethod;
@@ -45,6 +47,48 @@ final class MigrationPreflightTest extends TestCase {
 
         self::assertSame(MigrationPreflight::BLOCKED, $result['classification']);
         self::assertSame('cross_user_token_conflict', $result['reason']);
+    }
+
+    /** Review finding 6: only HPOS reads a meta_query argument; the scan must be exact on both. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_another_customer_with_another_token_never_blocks_the_scan_on_either_storage(): void {
+        foreach (array(false, true) as $hpos) {
+            \supcheckout_test_reset_migration_core();
+            if ($hpos) {
+                self::use_hpos();
+                $GLOBALS['supcheckout_test_migration_core']['hpos'] = true;
+            }
+            $GLOBALS['supcheckout_test_status_orders'][10] = new \SUPCheckout_Test_Migration_Core_Order(10, 1, '12345678');
+            $GLOBALS['supcheckout_test_status_orders'][11] = new \SUPCheckout_Test_Migration_Core_Order(11, 2, '87654321');
+            $result = MigrationPreflight::inspect(1, 'api-key', false);
+            self::assertSame(MigrationPreflight::MIGRATABLE, $result['classification'], $result['reason']);
+
+            $GLOBALS['supcheckout_test_status_orders'][12] = new \SUPCheckout_Test_Migration_Core_Order(12, 3, '12345678');
+            self::assertSame('cross_user_token_conflict', MigrationPreflight::inspect(1, 'api-key', false)['reason'], 'a shared token is still found');
+        }
+    }
+
+    /** A store that ignores the condition (the filter was removed) is refused, never CLEAN. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_a_scan_that_returns_unrelated_orders_still_fails_closed(): void {
+        self::use_hpos();
+        $GLOBALS['supcheckout_test_migration_core']['hpos'] = false;
+        $GLOBALS['supcheckout_test_filter_calls'] = array();
+        $GLOBALS['supcheckout_test_status_orders'][10] = new \SUPCheckout_Test_Migration_Core_Order(10, 1, '12345678');
+        $GLOBALS['supcheckout_test_status_orders'][11] = new \SUPCheckout_Test_Migration_Core_Order(11, 2, '87654321');
+
+        $result = MigrationPreflight::inspect(1, 'api-key', false);
+
+        self::assertSame(MigrationPreflight::INDETERMINATE, $result['classification']);
+        self::assertSame('cross_user_query_not_exact', $result['reason']);
+    }
+
+    private static function use_hpos(): void {
+        if (!class_exists('Automattic\\WooCommerce\\Utilities\\OrderUtil', false)) {
+            eval('namespace Automattic\WooCommerce\Utilities; final class OrderUtil { public static function custom_orders_table_usage_is_enabled() { return true; } }');
+        }
     }
 
     public function test_terminal_newline_order_identifier_is_rejected_as_indeterminate(): void {

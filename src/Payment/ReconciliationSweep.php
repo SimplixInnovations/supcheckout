@@ -14,10 +14,13 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * lost check can leave a paid order unpaid. Each run re-checks a small, recent batch
  * of UPayments orders that still carry a payment cursor but have no check scheduled,
  * through the normal authenticated reconcile_order() path (rate-gated):
- * - pending orders with any cursor, and failed orders (a retried payment keeps the
- *   order failed) with an unverified cursor or a non-terminal current-attempt one;
- * - orders never swept come first; a swept order waits RECHECK_AFTER_SECONDS, so
- *   orders stuck at a non-terminal result cannot hold the batch every hour.
+ * - pending orders with any cursor, and failed orders with an unverified cursor or a
+ *   result UPayments has not flagged as final (a decline can still become a capture
+ *   until its payment link expires);
+ * - pending orders come first, then failed orders whose callback was never verified, then
+ *   declines whose payment link has settled; within each, never-swept ones first. A
+ *   swept order waits RECHECK_AFTER_SECONDS, so orders stuck at a non-final result
+ *   cannot hold the batch every hour.
  * It also leaves one neutral note on a charged pending order that never got a
  * callback (no provider call).
  */
@@ -25,7 +28,9 @@ final class ReconciliationSweep {
     public const HOOK = 'supcheckout_reconciliation_sweep';
     private const GROUP = 'supcheckout';
     private const BATCH = 10;
-    private const LOOKBACK_SECONDS = 172800;
+    // Rows read per query: orders left to their scheduled check take no place in the batch.
+    private const SCAN = 50;
+    public const LOOKBACK_SECONDS = 172800;
     private const RECHECK_AFTER_SECONDS = 21600;
     private const NO_CALLBACK_AFTER_SECONDS = 1800;
     // Non-autoloaded; read only on admin, WP-Cron and WP-CLI requests.
@@ -132,24 +137,28 @@ final class ReconciliationSweep {
     }
 
     /**
-     * Never-swept orders first, then orders whose last sweep is older than the
-     * recheck window; pending before failed; oldest first within each query.
+     * Group by group (PaymentLifecycle::SWEEP_GROUPS): pending orders, then failed orders
+     * whose callback was never verified, then declines, so a busy hour of declines never
+     * keeps the others from their re-check. Within a group, never-swept orders first, then
+     * orders whose last sweep is older than the recheck window; oldest first within each
+     * query.
+     * An order with a live scheduled check is skipped and keeps its slot.
      *
      * @return list<int>
      */
     private static function candidates() {
         $since = '>' . (time() - self::LOOKBACK_SECONDS);
         $ids = array();
-        foreach (array(null, time() - self::RECHECK_AFTER_SECONDS) as $checked_before) {
-            foreach (array('pending', 'failed') as $status) {
-                $room = self::BATCH - count($ids);
-                if ($room <= 0) {
-                    return $ids;
-                }
-                $meta_query = PaymentLifecycle::sweep_candidate_meta_query($status, $checked_before);
-                foreach (self::query(array($status), $since, $meta_query, $room) as $order_id) {
-                    if (!in_array($order_id, $ids, true)) {
-                        $ids[] = $order_id;
+        foreach (PaymentLifecycle::SWEEP_GROUPS as $group => $status) {
+            foreach (array(null, time() - self::RECHECK_AFTER_SECONDS) as $checked_before) {
+                $meta_query = PaymentLifecycle::sweep_candidate_meta_query($group, $checked_before);
+                foreach (self::query(array($status), $since, $meta_query, self::SCAN) as $order_id) {
+                    if (in_array($order_id, $ids, true) || PaymentLifecycle::has_live_scheduled_check($order_id)) {
+                        continue;
+                    }
+                    $ids[] = $order_id;
+                    if (count($ids) >= self::BATCH) {
+                        return $ids;
                     }
                 }
             }
@@ -173,7 +182,8 @@ final class ReconciliationSweep {
             'orderby' => 'date',
             'order' => 'ASC',
             'return' => 'ids',
-            'meta_query' => $meta_query,
+            'meta_query' => OrderMetaQuery::hpos($meta_query),
+            OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($meta_query),
         ));
         if (!is_array($order_ids)) {
             return array();

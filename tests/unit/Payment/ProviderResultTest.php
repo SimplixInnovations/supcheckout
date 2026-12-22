@@ -6,16 +6,18 @@ use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Payment\ProviderResult;
 
 final class ProviderResultTest extends TestCase {
-    public function test_only_exact_documented_results_receive_terminal_meaning(): void {
+    public function test_only_exact_documented_results_are_classified(): void {
         self::assertSame(ProviderResult::CAPTURED, ProviderResult::classify('CAPTURED'));
         self::assertSame(ProviderResult::PENDING, ProviderResult::classify('AUTHORIZED'));
         self::assertSame(ProviderResult::FAILED, ProviderResult::classify('NOT CAPTURED'));
         self::assertSame(ProviderResult::CANCELLED, ProviderResult::classify('CANCELED'));
     }
 
-    public function test_negative_spellings_used_by_the_official_plugin_are_terminal(): void {
-        // Official UPayments 3.1.1 treats both cancel spellings and FAILURE as final.
-        // They can only fail or cancel an order, never mark it paid.
+    public function test_negative_spellings_used_by_the_official_plugin_are_negative(): void {
+        // UPayments documents neither spelling; its official plugin 3.1.1 handles both.
+        // They can only fail or cancel an order, never mark it paid. Like every other
+        // negative result they are final only when the provider's flag says so (the
+        // lifecycle harness, NT-10).
         self::assertSame(ProviderResult::CANCELLED, ProviderResult::classify('CANCELLED'));
         self::assertSame(ProviderResult::FAILED, ProviderResult::classify('FAILURE'));
     }
@@ -25,6 +27,14 @@ final class ProviderResultTest extends TestCase {
         // that value. Paid state needs evidence, so it stays indeterminate (retried,
         // then surfaced for manual review) until live acceptance proves its meaning.
         self::assertSame(ProviderResult::INDETERMINATE, ProviderResult::classify('SUCCESS'));
+    }
+
+    public function test_only_the_two_documented_refund_results_are_refunds(): void {
+        self::assertTrue(ProviderResult::is_refund('REFUND'));
+        self::assertTrue(ProviderResult::is_refund('Partially Refunded'));
+        foreach (array('REFUND CANCELLED', 'refund', 'REFUNDED', 'VOIDED', '', null, array('REFUND')) as $value) {
+            self::assertFalse(ProviderResult::is_refund($value));
+        }
     }
 
     public function test_unknown_or_malformed_results_remain_indeterminate(): void {

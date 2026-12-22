@@ -237,6 +237,7 @@ namespace {
             'create_provenance_result' => true,
             'user_refresh_result' => true,
             'order_ids_override' => null,
+            'hpos' => false,
             'query_exception' => false,
             'query_total_override' => null,
             'query_max_pages_override' => null,
@@ -300,8 +301,16 @@ namespace {
                 return array_slice($out, $offset, $limit > 0 ? $limit : count($out));
             }
 
+            $hpos = !empty($GLOBALS['supcheckout_test_migration_core']['hpos']);
+            $callbacks = array();
+            foreach ($GLOBALS['supcheckout_test_filter_calls'] as $call) {
+                if ($call[0] === 'woocommerce_order_data_store_cpt_get_orders_query') {
+                    $callbacks[] = $call[1];
+                }
+            }
+            $meta_query = supcheckout_test_effective_meta_query($args, $callbacks, $hpos);
             if ($GLOBALS['supcheckout_test_migration_core']['order_ids_override'] !== null
-                && !isset($args['meta_query'])
+                && isset($args['customer_id'])
             ) {
                 $ids = $GLOBALS['supcheckout_test_migration_core']['order_ids_override'];
             } else {
@@ -310,15 +319,10 @@ namespace {
                     if (!$order instanceof SUPCheckout_Test_Migration_Core_Order) {
                         continue;
                     }
-                    if (isset($args['meta_query'])) {
-                        $token = $args['meta_query'][0]['value'];
-                        $values = isset($order->meta['_upay_customer_unique_token'])
-                            ? $order->meta['_upay_customer_unique_token']
-                            : array();
-                        if (in_array($token, $values, true)) {
-                            $ids[] = $id;
-                        }
-                    } elseif (isset($args['customer_id']) && (int) $order->customer_id === (int) $args['customer_id']) {
+                    if (isset($args['customer_id']) && (int) $order->customer_id !== (int) $args['customer_id']) {
+                        continue;
+                    }
+                    if ($meta_query === array() || supcheckout_test_meta_matches($order->meta, $meta_query)) {
                         $ids[] = $id;
                     }
                 }

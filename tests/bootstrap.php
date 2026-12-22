@@ -11,6 +11,7 @@ require __DIR__ . '/support/wordpress-gateway-settings.php';
 require __DIR__ . '/support/wordpress-public-order-status.php';
 require __DIR__ . '/support/wordpress-migration-bootstrap.php';
 require __DIR__ . '/support/wordpress-migration-admin.php';
+require __DIR__ . '/support/order-meta-query.php';
 require __DIR__ . '/support/wordpress-migration-core.php';
 require __DIR__ . '/support/wordpress-subscription-presentation.php';
 require __DIR__ . '/support/wordpress-plugin-registry.php';

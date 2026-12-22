@@ -1,6 +1,7 @@
 <?php
 namespace Simplixi\SUPCheckout\Migration;
 
+use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Token\CustomerTokenIdentity;
 
@@ -366,6 +367,11 @@ final class MigrationPreflight {
         $page = 1;
         $expected_total = null;
         $expected_pages = null;
+        $has_token = array(Keys::meta_clause_any(array(
+            'key' => '_upay_customer_unique_token',
+            'value' => $token,
+            'compare' => '=',
+        )));
 
         while (count($seen) < self::MAX_ORDERS) {
             try {
@@ -378,11 +384,8 @@ final class MigrationPreflight {
                     'order' => 'DESC',
                     'return' => 'ids',
                     'paginate' => true,
-                    'meta_query' => array(Keys::meta_clause_any(array(
-                        'key' => '_upay_customer_unique_token',
-                        'value' => $token,
-                        'compare' => '=',
-                    ))),
+                    'meta_query' => OrderMetaQuery::hpos($has_token),
+                    OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($has_token),
                 ));
             } catch (\Throwable $e) {
                 return array('status' => self::INDETERMINATE, 'reason' => 'cross_user_order_query_exception');

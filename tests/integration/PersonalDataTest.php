@@ -27,7 +27,8 @@ $user_id = wp_insert_user(array('user_login' => 'privacy_shopper', 'user_pass' =
 supcheckout_cert_assert(is_int($user_id), 'privacy shopper created');
 $record_key = Keys::write_key('_upay_customer_token_v2_b' . get_current_blog_id() . '_' . str_repeat('a', 32));
 update_user_meta($user_id, $record_key, array('version' => 3, 'kind' => 'canonical', 'token' => '45871236', 'established_at_gmt' => 1767323045));
-// The UPayments plugin's own copy of the customer token (its data, never ours to erase).
+// Another plugin's customer token (its data, never ours to erase). The key is not
+// namespaced, so it is called the UPayments plugin's only with other evidence of that plugin.
 $official_key = Keys::official_only()['user_meta'][0];
 update_user_meta($user_id, $official_key, 'official-customer-5566');
 $card_key = Keys::write_key('_upay_credit_card_token');
@@ -48,6 +49,18 @@ $make_order = static function (array $meta) use ($user_id, $email) {
 // The one-time order carries the card token under both names (a store mid-takeover).
 $one_time = $make_order(array($card_legacy => 'card-token-one-1111', $card_new => 'card-token-one-1111', $customer_key => '45871236', Keys::write_key('UPayments_order_id') => 'provider-one'));
 $subscription = $make_order(array($card_key => 'card-token-sub-2222', $customer_key => '45871236', Keys::write_key('_upay_subscription_plan') => 'monthly', Keys::write_key('_upay_subscription_interval') => '1'));
+
+$evidence_option = 'upayments_maat';
+$evidence_before = get_option($evidence_option, null);
+$evidenced = static function () {
+    return \Simplixi\SUPCheckout\Takeover\Preflight::official_evidence(\Simplixi\SUPCheckout\Takeover\Environment::from_wordpress());
+};
+if (!$evidenced()) {
+    $neutral = wp_json_encode(PersonalData::export($email, 1)['data']);
+    supcheckout_cert_assert(strpos($neutral, '****5566') !== false && strpos($neutral, 'supcheckout-profile-customer-token') !== false && strpos($neutral, 'UPayments plugin') === false, 'without evidence of the UPayments plugin its customer token is exported under a neutral label');
+    update_option($evidence_option, 'yes', false);
+}
+supcheckout_cert_assert($evidenced(), 'the store shows evidence of the UPayments plugin');
 
 $export = PersonalData::export($email, 1);
 $flat = wp_json_encode($export['data']);
@@ -81,6 +94,9 @@ supcheckout_cert_assert(array() === get_user_meta($user_id, $record_key, false),
 supcheckout_cert_assert($again['items_removed'] === true, 'the second erase reports removals');
 supcheckout_cert_assert($again['items_retained'] === true && 'official-customer-5566' === get_user_meta($user_id, $official_key, true), 'the UPayments plugin\'s customer token is still kept and reported');
 
+if ($evidence_before === null) {
+    delete_option($evidence_option);
+}
 if (!function_exists('wp_delete_user')) {
     require_once ABSPATH . 'wp-admin/includes/user.php';
 }

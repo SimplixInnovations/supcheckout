@@ -246,8 +246,9 @@ final class Keys {
      *
      * The user meta is customer data, not plumbing: official 3.2 stores a KFAST customer
      * token derived from the billing phone in `customer_unique_token`. SUPCheckout never
-     * reads, copies or deletes it: Finalize keeps it (like the tables), because removing it
-     * would destroy the only copy of data the merchant may still need. The key is not
+     * copies, changes or deletes it, and reads it only for a shopper's personal data export
+     * (masked): Finalize keeps it (like the tables), because removing it would destroy the
+     * only copy of data the merchant may still need. The key is not
      * namespaced, so Preflight and Finalize report the number of users holding it (never a
      * value) only when other evidence of the official plugin exists.
      *
@@ -787,9 +788,10 @@ final class Keys {
      *
      * Before cutover the clause is returned unchanged (the legacy name is authoritative).
      * After cutover it matches the new name, or the legacy name on rows that have no new
-     * name: array('relation' => 'OR', [new …], array('relation' => 'AND', [legacy …],
-     * [new NOT EXISTS])). The NOT EXISTS guard keeps a stale legacy copy (a subscription
-     * cancelled after cutover still holds `active` under the legacy name) from matching.
+     * name. The first clause covers both names in one join and narrows the rows to matching
+     * metas; the second, [new …] OR [new NOT EXISTS], keeps a stale legacy copy (a
+     * subscription cancelled after cutover still holds `active` under the legacy name) from
+     * matching. For existence alone use meta_exists_any().
      *
      * @param array<string,mixed> $clause A meta_query clause whose 'key' is the legacy name.
      * @return array<string|int,mixed>
@@ -799,15 +801,35 @@ final class Keys {
         if (!TakeoverState::is_cut_over()) {
             return $clause;
         }
-        $new_clause = $clause;
-        $new_clause['key'] = $new_key;
-        $legacy_clause = $clause;
-        $legacy_clause['key'] = $legacy;
         return array(
-            'relation' => 'OR',
-            $new_clause,
-            array('relation' => 'AND', $legacy_clause, array('key' => $new_key, 'compare' => 'NOT EXISTS')),
+            'relation' => 'AND',
+            array_merge($clause, array('key' => array($new_key, $legacy), 'compare_key' => 'IN')),
+            array(
+                'relation' => 'OR',
+                array_merge($clause, array('key' => $new_key)),
+                array('key' => $new_key, 'compare' => 'NOT EXISTS'),
+            ),
         );
+    }
+
+    /**
+     * One meta_query clause: the order carries any of these keys, under any current name.
+     *
+     * Order meta queries join on the order ID alone, so each separate EXISTS clause
+     * multiplies the rows by the number of metas an order has. All names therefore share
+     * one clause. Not for absence: NOT EXISTS takes one key per clause.
+     *
+     * @param list<string> $legacy_keys Legacy names.
+     * @return array<string,mixed>
+     */
+    public static function meta_exists_any(array $legacy_keys) {
+        $names = array();
+        foreach ($legacy_keys as $legacy) {
+            $names = array_merge($names, TakeoverState::is_cut_over() ? self::meta_names($legacy) : array($legacy));
+        }
+        return count($names) === 1
+            ? array('key' => $names[0], 'compare' => 'EXISTS')
+            : array('key' => $names, 'compare_key' => 'IN', 'compare' => 'EXISTS');
     }
 
     /**

@@ -7,6 +7,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Gateway\OrderPresentation;
 use Simplixi\SUPCheckout\Payment\OrderLock;
+use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Subscription\Presentation;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
@@ -373,7 +374,7 @@ final class DualReadTest extends TestCase {
         self::state('cut_over');
 
         $_GET = array('subscription_filter' => 'paused');
-        $query = Presentation::filter_account_orders_query(array());
+        $query = array('meta_query' => Presentation::filter_account_orders_query(array())[OrderMetaQuery::POSTS_ARG]);
         $sweep = PaymentLifecycle::sweep_cursor_meta_query();
 
         $legacy_only = array('_upay_subscription_status' => 'paused', '_simplixpay_upayments_unverified_track_v1' => 't-1');
@@ -388,6 +389,24 @@ final class DualReadTest extends TestCase {
         self::assertTrue(self::meta_query_matches(array($sweep), $legacy_only));
         self::assertTrue(self::meta_query_matches(array($sweep), $new_only));
         self::assertFalse(self::meta_query_matches(array($sweep), $neither));
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_after_cutover_a_value_clause_starts_with_one_join_over_both_names(): void {
+        self::state('cut_over');
+
+        // The first clause alone narrows the rows to matching metas, so the second join
+        // cannot multiply every order by all of its metas (review finding 1).
+        self::assertSame(array(
+            'relation' => 'AND',
+            array('key' => array('_supcheckout_subscription_status', '_upay_subscription_status'), 'value' => 'paused', 'compare_key' => 'IN'),
+            array(
+                'relation' => 'OR',
+                array('key' => '_supcheckout_subscription_status', 'value' => 'paused'),
+                array('key' => '_supcheckout_subscription_status', 'compare' => 'NOT EXISTS'),
+            ),
+        ), Keys::meta_clause_any(array('key' => '_upay_subscription_status', 'value' => 'paused')));
     }
 
     #[RunInSeparateProcess]
@@ -639,7 +658,12 @@ final class DualReadTest extends TestCase {
             if ($index === 'relation') {
                 continue;
             }
-            if (isset($clause['key'])) {
+            if (isset($clause['key']) && is_array($clause['key'])) {
+                // compare_key IN: one meta row under any of the names satisfies the clause.
+                $results[] = in_array(true, array_map(static function ($name) use ($clause, $meta) {
+                    return self::meta_query_matches(array(array('key' => $name) + $clause), $meta);
+                }, $clause['key']), true);
+            } elseif (isset($clause['key'])) {
                 $compare = isset($clause['compare']) ? $clause['compare'] : '=';
                 $exists = array_key_exists($clause['key'], $meta);
                 if ($compare === 'EXISTS') {

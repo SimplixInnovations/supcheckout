@@ -19,15 +19,20 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * visitor who knows an order's routing identifiers, so they may use only the
  * first CALLBACK_SLOTS_PER_MINUTE slots. The remainder stays reserved for
  * bounded reconciliation, which recovers callbacks refused here.
+ *
+ * Reconciliation (scheduled re-checks and the hourly sweep) may use only the last
+ * RECONCILE_SLOTS_PER_MINUTE slots, so a burst of declines waiting for a re-check never
+ * keeps a real callback from its lookup. A re-check refused here is scheduled again.
  */
 final class StatusRateGate {
     private const LIMIT_PER_MINUTE = 30;
     private const CALLBACK_SLOTS_PER_MINUTE = 24;
+    private const RECONCILE_SLOTS_PER_MINUTE = 18;
     private const PREFIX = 'simplixpay_upay_status_v1_';
 
     /**
      * @param mixed $gateway Defensive active-gateway boundary value.
-     * @param string $source 'reconcile' may use every slot; any other source is callback-triggered.
+     * @param string $source 'reconcile' for a re-check or sweep; any other source is callback-triggered.
      * @return bool True when one provider-query slot was acquired.
      */
     public static function acquire($gateway, $source = 'reconcile') {
@@ -51,7 +56,10 @@ final class StatusRateGate {
 
         $scope = substr(hash_hmac('sha256', $mode . '|' . $gateway->apiKey, $salt), 0, 16);
         $bucket = gmdate('YmdHi');
-        $usable = $source === 'reconcile' ? self::LIMIT_PER_MINUTE : self::CALLBACK_SLOTS_PER_MINUTE;
+        // Each source starts at its own reserved end; the slots in the middle are shared.
+        $slots = $source === 'reconcile'
+            ? range(self::LIMIT_PER_MINUTE - 1, self::LIMIT_PER_MINUTE - self::RECONCILE_SLOTS_PER_MINUTE)
+            : range(0, self::CALLBACK_SLOTS_PER_MINUTE - 1);
 
         // One slot under every gate prefix (Keys::ephemeral_names(): only the legacy
         // prefix until the takeover starts copying, both during the switch window, only
@@ -59,7 +67,7 @@ final class StatusRateGate {
         // provider budget. A slot claimed under the first prefix is never returned:
         // over-counting only slows status queries, it never exceeds the provider limit.
         foreach (Keys::ephemeral_names(self::PREFIX) as $prefix) {
-            if (!self::acquire_slot($prefix, $scope, $bucket, $usable)) {
+            if (!self::acquire_slot($prefix, $scope, $bucket, $slots)) {
                 return false;
             }
         }
@@ -67,7 +75,7 @@ final class StatusRateGate {
         return true;
     }
 
-    private static function acquire_slot($prefix, $scope, $bucket, $usable) {
+    private static function acquire_slot($prefix, $scope, $bucket, array $slots) {
         $marker_name = $prefix . $scope . '_bucket';
         $previous_bucket = get_option($marker_name, '');
 
@@ -82,7 +90,7 @@ final class StatusRateGate {
             update_option($marker_name, $bucket, false);
         }
 
-        for ($slot = 0; $slot < $usable; $slot++) {
+        foreach ($slots as $slot) {
             $option_name = self::slot_name($prefix, $scope, $bucket, $slot);
             if (OrderLock::insert_if_absent($option_name, (string) time())) {
                 return true;

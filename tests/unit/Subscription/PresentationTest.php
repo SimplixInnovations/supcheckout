@@ -309,6 +309,34 @@ final class PresentationTest extends TestCase {
             self::assertSame($original, Presentation::filter_account_orders_query($original));
         }
 
+    }
+
+    /**
+     * Review finding 7: only HPOS reads a meta_query argument. On the legacy post storage
+     * the filter showed all of the customer's orders.
+     */
+    public function test_account_query_filters_on_the_legacy_post_storage(): void {
+        $_GET = array('subscription_filter' => 'paused');
+        $page = array('customer' => 7, 'page' => 2, 'paginate' => true);
+        $args = Presentation::filter_account_orders_query($page);
+
+        self::assertArrayNotHasKey('meta_query', $args, 'WooCommerce warns about it on this storage');
+        self::assertSame($page, array_intersect_key($args, $page), 'customer and pagination are unchanged');
+
+        $hooks = array_values(array_filter($GLOBALS['supcheckout_test_filter_calls'], static function ($call) {
+            return $call[0] === 'woocommerce_order_data_store_cpt_get_orders_query';
+        }));
+        self::assertCount(1, $hooks);
+        $customer = array('key' => '_customer_user', 'value' => 7);
+        $wp_query = call_user_func($hooks[0][1], array('paged' => 2, 'meta_query' => array($customer)), $args);
+        self::assertSame(2, $wp_query['paged']);
+        foreach (array(array(7, 'paused', true), array(7, 'active', false), array(8, 'paused', false)) as list($owner, $status, $listed)) {
+            self::assertSame($listed, \supcheckout_test_meta_matches(array('_customer_user' => array($owner), '_upay_subscription_status' => array($status)), $wp_query['meta_query']), "customer $owner, $status");
+        }
+    }
+
+    public function test_account_query_filters_with_hpos(): void {
+        eval('namespace Automattic\WooCommerce\Utilities; final class OrderUtil { public static function custom_orders_table_usage_is_enabled() { return true; } }');
         $_GET = array('subscription_filter' => 'paused');
         self::assertSame(array(
             'limit' => 10,
@@ -316,7 +344,7 @@ final class PresentationTest extends TestCase {
                 'key' => '_upay_subscription_status',
                 'value' => 'paused',
             )),
-        ), Presentation::filter_account_orders_query($original));
+        ), Presentation::filter_account_orders_query(array('limit' => 10)));
     }
 
     public function test_account_filter_preserves_only_supplied_page_identity_and_ignores_malformed_status(): void {

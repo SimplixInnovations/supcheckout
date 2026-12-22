@@ -882,7 +882,8 @@ final class Preflight {
 
     /**
      * Customer data the official plugin stored in user profiles: reported by user count,
-     * never read, copied or removed (Keys::official_only()). The key is not namespaced, so
+     * never copied, changed or removed (Keys::official_only()); only the personal data
+     * export reads a value, masked. The key is not namespaced, so
      * it is counted only when other evidence of the official plugin exists. The users
      * table is shared by every site of a network, so on multisite the count is network-wide.
      *
@@ -899,7 +900,7 @@ final class Preflight {
             return null;
         }
         return self::finding(self::FACT, self::OFFICIAL_ONLY_USER_META,
-            __('User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept; SUPCheckout never reads or deletes it. The count covers every user of this WordPress installation (the whole network on multisite).', 'supcheckout'),
+            __('User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept. SUPCheckout reads it only to include it, masked, in a shopper\'s personal data export, and never changes or deletes it. The count covers every user of this WordPress installation (the whole network on multisite).', 'supcheckout'),
             array('user_meta' => $counts));
     }
 

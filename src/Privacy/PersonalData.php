@@ -13,10 +13,11 @@ defined('ABSPATH') || exit;
  * - the UPayments customer token record in the user's profile (H12 provenance, one per
  *   site and credential scope), under its legacy and SUPCheckout names;
  * - the UPayments card token and customer token kept on each order;
- * - read-only: the customer token the UPayments plugin itself saved in the user profile
- *   (Keys::official_only()['user_meta']). It is exported, labelled as that plugin's data,
- *   and never erased: it belongs to the other plugin, so the eraser reports it as kept
- *   and the administrator or that plugin removes it.
+ * - read-only: the customer token another plugin saved in the user profile
+ *   (Keys::official_only()['user_meta']; the UPayments plugin writes it). The key is not
+ *   namespaced, so the token is labelled as the UPayments plugin's data only when the store
+ *   shows other evidence of that plugin, and neutrally otherwise. It is exported and never
+ *   erased: the eraser reports it as kept.
  *
  * Tokens are exported masked. The eraser keeps what an active (or paused) subscription
  * still needs to renew, and the order's UPayments payment references (the payment record
@@ -128,10 +129,15 @@ final class PersonalData {
             }
             $official = self::official_customer_token($store, $user_id);
             if ($official !== '') {
-                $data[] = self::item('supcheckout-upayments-plugin-customer-token', array(
-                    __('UPayments customer token', 'supcheckout') => self::mask($official),
-                    __('Saved by', 'supcheckout') => __('The UPayments plugin. SUPCheckout only reads it; an administrator or the UPayments plugin removes it.', 'supcheckout'),
-                ));
+                $data[] = $store->official_plugin_evidence()
+                    ? self::item('supcheckout-upayments-plugin-customer-token', array(
+                        __('UPayments customer token', 'supcheckout') => self::mask($official),
+                        __('Saved by', 'supcheckout') => __('The UPayments plugin. SUPCheckout only reads it; an administrator or the UPayments plugin removes it.', 'supcheckout'),
+                    ))
+                    : self::item('supcheckout-profile-customer-token', array(
+                        __('Customer token', 'supcheckout') => self::mask($official),
+                        __('Saved by', 'supcheckout') => __('Not SUPCheckout (user profile field customer_unique_token). SUPCheckout only reads it; an administrator or the plugin that saved it removes it.', 'supcheckout'),
+                    ));
             }
         }
         $ids = $store->order_ids((string) $email, $user_id, $page, self::PAGE_SIZE);
@@ -173,7 +179,9 @@ final class PersonalData {
         }
         if ($page === 1 && $user_id !== null && self::official_customer_token($store, $user_id) !== '') {
             $result['items_retained'] = true;
-            $result['messages'][] = __('Kept the UPayments customer token the UPayments plugin saved in the user profile: it is that plugin\'s data, so SUPCheckout does not erase it. An administrator or the UPayments plugin removes it.', 'supcheckout');
+            $result['messages'][] = $store->official_plugin_evidence()
+                ? __('Kept the UPayments customer token the UPayments plugin saved in the user profile: it is that plugin\'s data, so SUPCheckout does not erase it. An administrator or the UPayments plugin removes it.', 'supcheckout')
+                : __('Kept the customer token in the user profile field customer_unique_token: SUPCheckout did not save it, so it does not erase it. An administrator or the plugin that saved it removes it.', 'supcheckout');
         }
 
         $ids = $store->order_ids((string) $email, $user_id, $page, self::PAGE_SIZE);
@@ -345,7 +353,7 @@ final class PersonalData {
     }
 
     /**
-     * The customer token the UPayments plugin saved in the user profile (its own user
+     * The customer token another plugin saved in the user profile (not SUPCheckout's user
      * meta, Keys::official_only()['user_meta']), or ''. Read only.
      *
      * @param PersonalDataStore $store   Store.
@@ -425,7 +433,7 @@ final class PersonalData {
         return array(
             'group_id' => self::GROUP_ID,
             'group_label' => __('UPayments (SUPCheckout)', 'supcheckout'),
-            'group_description' => __('UPayments customer and card tokens for saved cards and subscriptions, on the shopper\'s orders and profile, whether SUPCheckout or the UPayments plugin saved them. Shown masked.', 'supcheckout'),
+            'group_description' => __('UPayments customer and card tokens for saved cards and subscriptions, on the shopper\'s orders and profile, whether or not SUPCheckout saved them. Shown masked.', 'supcheckout'),
             'item_id' => $item_id,
             'data' => $data,
         );
