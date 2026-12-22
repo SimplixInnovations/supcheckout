@@ -293,6 +293,7 @@ namespace Simplixi\SUPCheckout\Payment {
         }
         public function get_id() { return $this->id; }
         public function get_status() { return $this->status; }
+        public function get_date_created() { return $this->created === null ? null : new \DateTime('@' . (int) $this->created); }
         public function get_payment_method() { return $this->payment_method; }
         public function get_currency() { return $this->currency; }
         public function get_total() { return $this->total; }
@@ -2096,6 +2097,7 @@ namespace {
     $f3->meta['_simplixpay_upayments_status_track_v1'] = 'track-f3';
     $f3->meta['_simplixpay_upayments_status_requested_v1'] = 'merchant-order-822';
     $f3->meta['_simplixpay_upayments_provider_result_v1'] = 'NOT CAPTURED';
+    $f3->meta['_supcheckout_provider_terminal_v1'] = 1;
     $f4 = $u2_order(823, 'failed');
     $f4->meta['_simplixpay_upayments_status_track_v1'] = 'track-f4';
     $f4->meta['_simplixpay_upayments_status_requested_v1'] = 'merchant-order-823-old';
@@ -2544,7 +2546,8 @@ namespace {
     // NT-0 (P1): every documented value on a fresh pending order. Columns: outcome state,
     // outcome reason, Woo status, re-check scheduled, stored result, public status, number
     // of order notes, and whether the hourly sweep re-checks the order once no check is
-    // scheduled any more.
+    // scheduled any more. The rows are for a missing or false flag; $nt_final lists what a
+    // true flag changes (C2).
     $nt_matrix = array(
         array('CAPTURED', 'captured', 'captured', 'processing', false, 'CAPTURED', 'completed', 0, false),
         array('AUTHORIZED', 'pending', 'pending', 'pending', true, 'AUTHORIZED', '', 0, true),
@@ -2553,21 +2556,25 @@ namespace {
         array('AUTHENTICATION_INITIATED', 'pending', 'indeterminate', 'pending', true, 'AUTHENTICATION_INITIATED', '', 0, true),
         array(null, 'pending', 'indeterminate', 'pending', true, 'NULL', '', 0, true),
         array('Processing', 'pending', 'indeterminate', 'pending', true, 'Processing', '', 0, true),
-        array('NOT CAPTURED', 'failed', 'provider_failed', 'failed', false, 'NOT CAPTURED', 'failed', 1, false),
-        array('FAILED', 'failed', 'provider_failed', 'failed', false, 'FAILED', 'failed', 1, false),
-        array('ERROR', 'failed', 'provider_failed', 'failed', false, 'ERROR', 'failed', 1, false),
-        array('CANCELED', 'cancelled', 'provider_cancelled', 'cancelled', false, 'CANCELED', 'cancelled', 1, false),
+        array('NOT CAPTURED', 'failed', 'provider_failed', 'failed', true, 'NOT CAPTURED', 'failed', 1, true),
+        array('FAILED', 'failed', 'provider_failed', 'failed', true, 'FAILED', 'failed', 1, true),
+        array('ERROR', 'failed', 'provider_failed', 'failed', true, 'ERROR', 'failed', 1, true),
+        array('CANCELED', 'cancelled', 'provider_cancelled', 'cancelled', true, 'CANCELED', 'cancelled', 1, false),
         array('VOIDED', 'pending', 'indeterminate', 'pending', true, 'VOIDED', '', 0, true),
         array('Partially Captured', 'pending', 'indeterminate', 'pending', true, 'Partially Captured', '', 0, true),
         array('REFUND', 'pending', 'indeterminate', 'pending', true, 'REFUND', '', 0, true),
         array('Partially Refunded', 'pending', 'indeterminate', 'pending', true, 'Partially Refunded', '', 0, true),
         array('REFUND CANCELLED', 'pending', 'indeterminate', 'pending', true, 'REFUND CANCELLED', '', 0, true),
         // Not in the UPayments docs (the official plugin's spellings, and unknown values).
-        array('FAILURE', 'failed', 'provider_failed', 'failed', false, 'FAILURE', 'failed', 1, false),
-        array('CANCELLED', 'cancelled', 'provider_cancelled', 'cancelled', false, 'CANCELLED', 'cancelled', 1, false),
+        array('FAILURE', 'failed', 'provider_failed', 'failed', true, 'FAILURE', 'failed', 1, true),
+        array('CANCELLED', 'cancelled', 'provider_cancelled', 'cancelled', true, 'CANCELLED', 'cancelled', 1, false),
         array('SUCCESS', 'pending', 'indeterminate', 'pending', true, 'SUCCESS', '', 0, true),
         array('captured', 'pending', 'indeterminate', 'pending', true, 'captured', '', 0, true),
     );
+    $nt_final = array();
+    foreach (array('NOT CAPTURED', 'FAILED', 'ERROR', 'CANCELED', 'FAILURE', 'CANCELLED') as $nt_result) {
+        $nt_final[$nt_result] = array(4 => false, 8 => false);
+    }
     $nt_run_row = function ($id, $result, $flag) use ($nt_state, $nt_tx, $nt_webhook, $nt_scheduled, $nt_result_meta) {
         list($gateway, $order) = reset_fixture($id);
         $order->created = time() - 600;
@@ -2584,8 +2591,11 @@ namespace {
     $nt_id = 900;
     foreach ($nt_matrix as $nt_expected) {
         foreach (array('absent', false, true) as $nt_flag) {
-            same($nt_run_row(++$nt_id, $nt_expected[0], $nt_flag), $nt_expected,
-                'NT-0 ' . var_export($nt_expected[0], true) . ' with isTerminalStatus ' . var_export($nt_flag, true) . ' (the flag is ignored)');
+            $nt_row = $nt_flag === true && isset($nt_final[(string) $nt_expected[0]])
+                ? array_replace($nt_expected, $nt_final[(string) $nt_expected[0]])
+                : $nt_expected;
+            same($nt_run_row(++$nt_id, $nt_expected[0], $nt_flag), $nt_row,
+                'NT-0 ' . var_export($nt_expected[0], true) . ' with isTerminalStatus ' . var_export($nt_flag, true));
         }
     }
 
@@ -2628,6 +2638,132 @@ namespace {
         same(array($out['reason'], $order->get_meta('_simplixpay_upayments_secondary_pending_v1'), $c_secondary_scheduled($nt_id)),
             array('secondary_not_captured', '', false), "NT-4 an earlier attempt's {$nt_result} is dropped at once");
     }
+
+    // NT-5 (C2): a negative result without the flag fails the order as before, but stays
+    // inside the bounded re-checks and the hourly sweep until the payment link has settled.
+    $nt_final_meta = '_supcheckout_provider_terminal_v1';
+    $nt_since_meta = '_supcheckout_provider_negative_since_v1';
+    $nt_parked_meta = '_supcheckout_sweep_parked_v1';
+    $nt_checked_meta = '_supcheckout_sweep_checked_at_v1';
+    $nt_recheck = function ($id, array $tx) {
+        \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($id);
+        set_provider_transaction($tx);
+        PaymentLifecycle::reconcile_order($id);
+    };
+    $nt_sweep = function (array $tx) use ($nt_state) {
+        set_provider_transaction($tx);
+        $calls = $nt_state()['remote_get_calls'];
+        \Simplixi\SUPCheckout\Payment\ReconciliationSweep::run();
+        return $nt_state()['remote_get_calls'] - $calls;
+    };
+    // 1 and 2: re-checked, and a later CAPTURED pays the failed order.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_webhook($gateway, $order, $nt_tx($order, 'NOT CAPTURED'));
+    same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_attempt_meta), $order->get_meta('_simplixpay_upayments_reconcile_reason_v1'), $order->get_meta($nt_final_meta)),
+        array('failed', true, 1, 'provider_negative_nonterminal', ''), 'NT-5.1 a non-final NOT CAPTURED fails the order and schedules a re-check');
+    ok(abs((int) $order->get_meta($nt_since_meta) - time()) <= 2, 'NT-5.1 the time of the first non-final negative result is stored');
+    ok(strpos($order->notes[0], 'not final') !== false && strpos($order->notes[0], 'terminal failure') === false, 'NT-5.1 the order note does not call the result final');
+    $nt_recheck($nt_id, $nt_tx($order, 'NOT CAPTURED', false));
+    same(array($order->get_meta($nt_attempt_meta), $order->update_status_calls, count($order->notes)), array(2, 1, 1), 'NT-5.1 a repeated negative uses the next re-check and adds no transition or note');
+    $nt_recheck($nt_id, $nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late'));
+    same(array($order->get_status(), $order->get_transaction_id(), $order->payment_complete_calls, (string) $order->get_meta('_upay_verified_capture'), $nt_scheduled($nt_id)),
+        array('processing', 'pay-late', 1, '1', false), 'NT-5.2 a re-check that finds CAPTURED pays the failed order once');
+    // 3: final, as before C2.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->created = time() - 7200;
+    $nt_webhook($gateway, $order, $nt_tx($order, 'NOT CAPTURED', false));
+    $nt_recheck($nt_id, $nt_tx($order, 'NOT CAPTURED', true));
+    same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_attempt_meta), $order->get_meta($nt_final_meta), $order->get_meta($nt_parked_meta)),
+        array('failed', false, '', 1, ''), 'NT-5.3 a final NOT CAPTURED ends the re-checks');
+    same($nt_sweep($nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late')), 0, 'NT-5.3 a final negative result is not swept');
+    // 4 and 5: swept once the link has settled, then parked. Before that the order stays.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->created = time() - 1200;
+    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED'));
+    $order->meta[$nt_attempt_meta] = 4;
+    \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($nt_id);
+    same(array($nt_sweep($nt_tx($order, 'FAILED')), $order->get_meta($nt_parked_meta)), array(1, ''), 'NT-5.4 a sweep while the link can still be paid re-checks the order and does not park it');
+    same(count($order->notes), 1, 'NT-5.4 an ordinary decline gets no exhaustion note while the sweep still checks it');
+    $order->meta[$nt_since_meta] = time() - 2701;
+    $order->meta[$nt_checked_meta] = time() - 7 * 3600;
+    same(array($nt_sweep($nt_tx($order, 'FAILED')), $order->get_meta($nt_parked_meta)), array(1, 'track-nt'), 'NT-5.5 a sweep after the link settled that still finds a negative result parks the order');
+    $order->meta[$nt_checked_meta] = time() - 7 * 3600;
+    same($nt_sweep($nt_tx($order, 'FAILED')), 0, 'NT-5.5 a parked order is not swept again');
+    same(array($order->get_status(), $order->payment_complete_calls, count($order->notes)), array('failed', 0, 1), 'NT-5.5 parking changes no payment state and adds no note');
+    // A sweep that got no answer does not park the order.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->created = time() - 7200;
+    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED'));
+    $order->meta[$nt_attempt_meta] = 4;
+    $order->meta[$nt_since_meta] = time() - 7200;
+    \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($nt_id);
+    $nt_state()['remote_response'] = array('code' => 500, 'body' => '');
+    \Simplixi\SUPCheckout\Payment\ReconciliationSweep::run();
+    same(array($order->get_meta($nt_parked_meta), (int) $order->get_meta($nt_checked_meta) > 0), array('', true), 'NT-5.5 a sweep without an answer does not park the order');
+    // 6: the whole life of one decline, with every check run and a sweep every 6 hours.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->created = time() - 1200;
+    $nt_webhook($gateway, $order, $nt_tx($order, 'ERROR'));
+    $nt_checks = 0;
+    while ($nt_scheduled($nt_id) && $nt_checks < 20) {
+        $nt_checks++;
+        $nt_recheck($nt_id, $nt_tx($order, 'ERROR'));
+    }
+    same($nt_checks, 4, 'NT-5.6 a decline uses at most four scheduled re-checks');
+    $nt_sweeps = 0;
+    for ($i = 0; $i < 8; $i++) {
+        unset($order->meta[$nt_checked_meta]);
+        $nt_sweeps += $nt_sweep($nt_tx($order, 'ERROR'));
+        $order->meta[$nt_since_meta] = (int) $order->get_meta($nt_since_meta) - 6 * 3600;
+    }
+    same(array($nt_sweeps, $nt_scheduled($nt_id)), array(2, false), 'NT-5.6 a decline is swept at most twice (before and after its link settled)');
+    // 7: a refunded or paid order is never touched by a non-final negative result.
+    foreach (array('refunded', 'processing', 'completed') as $nt_status) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        $order->status = $nt_status;
+        $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED'));
+        same(array($order->get_status(), $order->update_status_calls, $nt_scheduled($nt_id), count($order->notes)), array($nt_status, 0, false, 0), "NT-5.7 a {$nt_status} order is not touched or re-checked");
+    }
+    // 8: once the decline has been applied, a re-check never moves an order that someone
+    // moved on since: cancelled, put on hold, or set back to pending for a new payment.
+    foreach (array('cancelled', 'on-hold', 'pending') as $nt_status) {
+        foreach (array(false, true) as $nt_flag) {
+            list($gateway, $order) = reset_fixture(++$nt_id);
+            $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED'));
+            $order->status = $nt_status;
+            $nt_recheck($nt_id, $nt_tx($order, 'FAILED', $nt_flag));
+            same(array($order->get_status(), $order->update_status_calls, $nt_scheduled($nt_id)), array($nt_status, 1, !$nt_flag), "NT-5.8 a re-check leaves an order that is {$nt_status} since the decline alone, flag " . var_export($nt_flag, true));
+        }
+        $nt_recheck($nt_id, $nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late'));
+        same(array($order->get_status(), $order->payment_complete_calls), array('processing', 1), "NT-5.8 a late capture is still applied to an order that is {$nt_status} since the decline");
+    }
+    // 9: an order that failed before this version has no marker: its finality is unknown,
+    // so it is swept, and parked like any other once it has been seen negative long enough.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->status = 'failed';
+    $order->created = time() - 7200;
+    $order->meta['_simplixpay_upayments_status_track_v1'] = 'track-nt';
+    $order->meta['_simplixpay_upayments_status_requested_v1'] = $order->get_meta('UPayments_order_id');
+    $order->meta[$nt_result_meta] = 'FAILED';
+    same(array($nt_sweep($nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-old')), $order->get_status()), array(1, 'processing'), 'NT-5.9 a capture missed before the update is found by the sweep');
+
+    // 10: a busy hour of declines never keeps a pending order that is due from its re-check.
+    $gateway = $u2_reset();
+    $nt_txs = array();
+    foreach (range(1000, 1011) as $id) {
+        $order = $u2_order($id, 'failed');
+        $order->meta['_simplixpay_upayments_status_track_v1'] = 'track-' . $id;
+        $order->meta['_simplixpay_upayments_status_requested_v1'] = 'merchant-order-' . $id;
+        $order->meta[$nt_result_meta] = 'FAILED';
+        $nt_txs['track-' . $id] = transaction_for($order, 'FAILED', 'track-' . $id, null);
+    }
+    $order = $u2_order(1012);
+    $u2_unverified($order, 'track-due');
+    $order->meta[$nt_checked_meta] = time() - 7 * 3600;
+    $nt_txs['track-due'] = transaction_for($order, 'CAPTURED', 'track-due', 'pay-due');
+    $u2_provider($nt_txs);
+    $nt_lookups = $u2_sweep();
+    same(array(count($nt_lookups), in_array('track-due', $nt_lookups, true), $order->get_status()), array(10, true, 'processing'), 'NT-5.10 a pending order that is due is swept before failed orders, inside the batch of 10');
 
     \Simplixi\SUPCheckout\Payment\reset_state();
 

@@ -14,10 +14,12 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * lost check can leave a paid order unpaid. Each run re-checks a small, recent batch
  * of UPayments orders that still carry a payment cursor but have no check scheduled,
  * through the normal authenticated reconcile_order() path (rate-gated):
- * - pending orders with any cursor, and failed orders (a retried payment keeps the
- *   order failed) with an unverified cursor or a non-terminal current-attempt one;
- * - orders never swept come first; a swept order waits RECHECK_AFTER_SECONDS, so
- *   orders stuck at a non-terminal result cannot hold the batch every hour.
+ * - pending orders with any cursor, and failed orders with an unverified cursor or a
+ *   result UPayments has not flagged as final (a decline can still become a capture
+ *   until its payment link expires);
+ * - pending orders come first, then never-swept ones; a swept order waits
+ *   RECHECK_AFTER_SECONDS, so orders stuck at a non-final result cannot hold the batch
+ *   every hour.
  * It also leaves one neutral note on a charged pending order that never got a
  * callback (no provider call).
  */
@@ -25,7 +27,7 @@ final class ReconciliationSweep {
     public const HOOK = 'supcheckout_reconciliation_sweep';
     private const GROUP = 'supcheckout';
     private const BATCH = 10;
-    private const LOOKBACK_SECONDS = 172800;
+    public const LOOKBACK_SECONDS = 172800;
     private const RECHECK_AFTER_SECONDS = 21600;
     private const NO_CALLBACK_AFTER_SECONDS = 1800;
     // Non-autoloaded; read only on admin, WP-Cron and WP-CLI requests.
@@ -132,16 +134,17 @@ final class ReconciliationSweep {
     }
 
     /**
-     * Never-swept orders first, then orders whose last sweep is older than the
-     * recheck window; pending before failed; oldest first within each query.
+     * Pending before failed, so a busy hour of declines never keeps a pending order from
+     * its re-check. Within a status, never-swept orders first, then orders whose last
+     * sweep is older than the recheck window; oldest first within each query.
      *
      * @return list<int>
      */
     private static function candidates() {
         $since = '>' . (time() - self::LOOKBACK_SECONDS);
         $ids = array();
-        foreach (array(null, time() - self::RECHECK_AFTER_SECONDS) as $checked_before) {
-            foreach (array('pending', 'failed') as $status) {
+        foreach (array('pending', 'failed') as $status) {
+            foreach (array(null, time() - self::RECHECK_AFTER_SECONDS) as $checked_before) {
                 $room = self::BATCH - count($ids);
                 if ($room <= 0) {
                     return $ids;

@@ -67,11 +67,16 @@ final class PaymentLifecycle {
     private const NO_CALLBACK_NOTED_META = '_supcheckout_no_callback_noted_v1';
     // A reconcile event overdue by more than this is treated as lost by the sweep.
     private const SWEEP_LOST_EVENT_SECONDS = 3600;
-    // Stored provider results that ProviderResult::classify() treats as terminal
-    // (CAPTURED, FAILED, CANCELLED); ReconciliationSweepTest pins the two together.
-    private const TERMINAL_PROVIDER_RESULTS = array(
-        'CAPTURED', 'NOT CAPTURED', 'FAILED', 'FAILURE', 'ERROR', 'CANCELED', 'CANCELLED',
-    );
+    // Present only while the stored result is final: a verified CAPTURED, or a result
+    // UPayments flagged as terminal. Missing means "not known to be final", so an order
+    // stored before this marker existed is still re-checked.
+    private const PROVIDER_TERMINAL_META = '_supcheckout_provider_terminal_v1';
+    // Unix time of the attempt's first negative result that was not final.
+    private const NEGATIVE_SINCE_META = '_supcheckout_provider_negative_since_v1';
+    // A non-final negative result can still become CAPTURED until the payment link
+    // expires (30 min by default) and a KNET result settles (about 13 min more).
+    private const NEGATIVE_SETTLE_SECONDS = 2700;
+    private const NEGATIVE_RECHECK_REASON = 'provider_negative_nonterminal';
 
     /** @var bool */
     private static $bootstrapped = false;
@@ -112,10 +117,10 @@ final class PaymentLifecycle {
      * Hourly-sweep candidates of one status (ReconciliationSweep).
      *
      * A pending order qualifies with any cursor. A failed order qualifies only with an
-     * unverified cursor or a trusted cursor whose stored result is not terminal: a
-     * declined payment keeps its trusted cursor and must not be re-swept. Orders whose
-     * trusted transaction cannot bind are parked. $checked_before null selects orders
-     * never swept; otherwise orders last swept before that time.
+     * unverified cursor or a trusted cursor whose stored result is not known to be final.
+     * Orders whose trusted transaction cannot bind, and declines whose payment link has
+     * settled, are parked. $checked_before null selects orders never swept; otherwise
+     * orders last swept before that time.
      *
      * @param string   $status         'pending' or 'failed'.
      * @param int|null $checked_before Unix time, or null.
@@ -130,7 +135,7 @@ final class PaymentLifecycle {
                 array(
                     'relation' => 'AND',
                     Keys::meta_clause_any(array('key' => self::TRUSTED_TRACK_META, 'compare' => 'EXISTS')),
-                    Keys::meta_clause_any(array('key' => self::PROVIDER_RESULT_META, 'value' => self::TERMINAL_PROVIDER_RESULTS, 'compare' => 'NOT IN')),
+                    array('key' => self::PROVIDER_TERMINAL_META, 'compare' => 'NOT EXISTS'),
                 ),
             );
         }
@@ -211,9 +216,33 @@ final class PaymentLifecycle {
                 // order's normal bounded scheduling resumes from its stored attempt count.
                 self::unschedule_lost_reconciliation($order_id);
             }
-            self::reconcile_order($order_id);
+            self::park_settled_negative($order_id, self::run_reconciliation($order_id));
         } catch (\Throwable $e) {
             self::log('sweep_order_exception', 'warning');
+        }
+    }
+
+    /**
+     * A decline the sweep still finds negative after its payment link has expired and
+     * settled leaves the sweep: UPayments no longer turns it into a capture. An earlier
+     * sweep, or one without an answer, keeps the order in the sweep.
+     *
+     * @param int        $order_id WooCommerce order ID.
+     * @param array|null $outcome  Outcome of the re-check this sweep made.
+     * @return void
+     */
+    private static function park_settled_negative($order_id, $outcome) {
+        $reason = is_array($outcome) && isset($outcome['reason']) ? $outcome['reason'] : '';
+        if (!in_array($reason, array('provider_failed', 'provider_cancelled', 'terminal_transition_blocked'), true)) {
+            return;
+        }
+        $order = wc_get_order($order_id);
+        if (!is_object($order) || !method_exists($order, 'get_meta') || self::stored_result_is_final($order)) {
+            return;
+        }
+        $since = (int) $order->get_meta(self::NEGATIVE_SINCE_META);
+        if ($since > 0 && $since <= time() - self::NEGATIVE_SETTLE_SECONDS) {
+            self::park_from_sweep($order, Keys::read_order_meta($order, self::TRUSTED_TRACK_META));
         }
     }
 
@@ -241,7 +270,7 @@ final class PaymentLifecycle {
 
     /**
      * A failed order is re-checked only for an unverified cursor or for a trusted
-     * cursor with a non-terminal result (verify-P, A1-06(b)). A trusted cursor of an
+     * cursor whose result is not known to be final (verify-P, A1-06(b)). A trusted cursor of an
      * earlier attempt then takes reconcile_order()'s stale-attempt path: the track is
      * queued once on the bounded capture-only check and the cursor is reset.
      */
@@ -249,10 +278,11 @@ final class PaymentLifecycle {
         if (self::parse_track_id(Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META)) !== null) {
             return true;
         }
-        $result = Keys::read_order_meta($order, self::PROVIDER_RESULT_META);
-        return self::trusted_cursor_present($order)
-            && is_string($result) && $result !== ''
-            && !in_array($result, self::TERMINAL_PROVIDER_RESULTS, true);
+        return self::trusted_cursor_present($order) && !self::stored_result_is_final($order);
+    }
+
+    private static function stored_result_is_final($order) {
+        return (string) $order->get_meta(self::PROVIDER_TERMINAL_META) === '1';
     }
 
     /**
@@ -504,25 +534,33 @@ final class PaymentLifecycle {
      * the cursor is read from order meta and never grants payment authority itself.
      */
     public static function reconcile_order($order_id) {
+        self::run_reconciliation($order_id);
+    }
+
+    /**
+     * @param mixed $order_id WooCommerce order ID.
+     * @return array|null The provider check's outcome, or null when none was made.
+     */
+    private static function run_reconciliation($order_id) {
         $order_id = self::parse_order_id($order_id);
         if ($order_id === null) {
-            return;
+            return null;
         }
 
         $order = wc_get_order($order_id);
         $gateway = self::gateway();
         if (!self::basic_order_preflight($order, $gateway)) {
-            return;
+            return null;
         }
 
         if (self::is_verified_capture($order) || self::is_refunded($order)) {
             self::clear_reconciliation($order);
-            return;
+            return null;
         }
 
         $current_requested = self::parse_generic_identifier(Keys::read_order_meta($order, 'UPayments_order_id'), 255);
         if ($current_requested === null) {
-            return;
+            return null;
         }
 
         $track_id = self::parse_track_id(Keys::read_order_meta($order, self::TRUSTED_TRACK_META));
@@ -535,7 +573,7 @@ final class PaymentLifecycle {
                 }
                 self::reset_attempt_cursor_state($order);
                 self::log('reconcile_stale_trusted_attempt', 'warning');
-                return;
+                return null;
             }
         } else {
             $track_id = self::parse_track_id(Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META));
@@ -552,11 +590,11 @@ final class PaymentLifecycle {
                     self::reset_attempt_cursor_state($order);
                 }
                 self::log('reconcile_missing_cursor', 'warning');
-                return;
+                return null;
             }
         }
 
-        self::process_order_status($gateway, $order, $track_id, 'reconcile');
+        return self::process_order_status($gateway, $order, $track_id, 'reconcile');
     }
 
     /**
@@ -706,6 +744,9 @@ final class PaymentLifecycle {
 
             $transaction = $rebound['transaction'];
             $classification = (string) $rebound['classification'];
+            // UPayments documents a captured payment as final, so CAPTURED needs no flag:
+            // an unexpected false must not leave real money on an unpaid order.
+            $is_final = $classification === ProviderResult::CAPTURED || !empty($rebound['terminal']);
 
             // Promotion to trusted occurs only after authenticated status response
             // + exact fresh-order rebound. Pair the track with provider order identity
@@ -717,6 +758,11 @@ final class PaymentLifecycle {
             Keys::update_order_meta($fresh_order, self::PROVIDER_RESULT_META,
                 $transaction['result'] === null ? 'NULL' : (string) $transaction['result']
             );
+            if ($is_final) {
+                $fresh_order->update_meta_data(self::PROVIDER_TERMINAL_META, 1);
+            } else {
+                $fresh_order->delete_meta_data(self::PROVIDER_TERMINAL_META);
+            }
 
             if ($classification === ProviderResult::CAPTURED) {
                 $capture_attempted = true;
@@ -730,16 +776,8 @@ final class PaymentLifecycle {
                 return self::outcome('unchanged', 'payment_complete_failed');
             }
 
-            if ($classification === ProviderResult::FAILED) {
-                $state = self::apply_terminal($fresh_order, 'failed', (string) $transaction['result']);
-                self::clear_reconciliation($fresh_order);
-                return self::outcome($state ? 'failed' : 'unchanged', $state ? 'provider_failed' : 'terminal_transition_blocked');
-            }
-
-            if ($classification === ProviderResult::CANCELLED) {
-                $state = self::apply_terminal($fresh_order, 'cancelled', (string) $transaction['result']);
-                self::clear_reconciliation($fresh_order);
-                return self::outcome($state ? 'cancelled' : 'unchanged', $state ? 'provider_cancelled' : 'terminal_transition_blocked');
+            if ($classification === ProviderResult::FAILED || $classification === ProviderResult::CANCELLED) {
+                return self::settle_negative($fresh_order, $track_id, $classification, (string) $transaction['result'], $is_final);
             }
 
             // PENDING and INDETERMINATE remain unpaid.
@@ -1702,7 +1740,42 @@ final class PaymentLifecycle {
         return true;
     }
 
-    private static function apply_terminal($order, $target_status, $provider_result) {
+    /**
+     * A bound negative result. The order is failed or cancelled at once, so the customer
+     * can pay again. Only a final result ends the re-checks: any other one can still
+     * become CAPTURED, and UPayments does not resend a webhook that was lost.
+     *
+     * @param object $order           Fresh order, under the order lock.
+     * @param string $track_id        The attempt's trusted track.
+     * @param string $classification  ProviderResult::FAILED or ProviderResult::CANCELLED.
+     * @param string $provider_result Exact provider result.
+     * @param bool   $is_final        Whether UPayments flagged the result as final.
+     * @return array Lifecycle outcome.
+     */
+    private static function settle_negative($order, $track_id, $classification, $provider_result, $is_final) {
+        $target = $classification === ProviderResult::CANCELLED ? 'cancelled' : 'failed';
+        $seen_before = (string) $order->get_meta(self::NEGATIVE_SINCE_META) !== '';
+        if (!$is_final && !$seen_before) {
+            $order->update_meta_data(self::NEGATIVE_SINCE_META, time());
+        }
+        if ($seen_before && (string) $order->get_status() !== 'failed') {
+            // The decline was already applied and the order has been moved on since
+            // (cancelled, on hold, or pending for a new payment): leave its status alone.
+            $applied = false;
+            $order->save();
+        } else {
+            $applied = self::apply_terminal($order, $target, $provider_result, $is_final);
+        }
+
+        if ($is_final || (method_exists($order, 'is_paid') && $order->is_paid())) {
+            self::clear_reconciliation($order);
+        } else {
+            self::schedule_reconciliation($order, self::NEGATIVE_RECHECK_REASON, $track_id);
+        }
+        return self::outcome($applied ? $target : 'unchanged', $applied ? 'provider_' . $target : 'terminal_transition_blocked');
+    }
+
+    private static function apply_terminal($order, $target_status, $provider_result, $is_final) {
         if (self::is_verified_capture($order) || self::is_refunded($order)) {
             return false;
         }
@@ -1717,9 +1790,13 @@ final class PaymentLifecycle {
         Keys::update_order_meta($order, 'UPayments_Result', (string) $provider_result);
         Keys::update_order_meta($order, self::PUBLIC_STATUS_META, $target_status);
         if ((string) $order->get_status() !== $target_status) {
-            $note = $target_status === 'failed'
-                ? __('UPayments authenticated payment result is terminal failure.', 'supcheckout')
-                : __('UPayments authenticated payment result is cancelled.', 'supcheckout');
+            if (!$is_final) {
+                $note = __('UPayments reports this payment as not completed. The result is not final, so SUPCheckout checks it again for a limited time.', 'supcheckout');
+            } elseif ($target_status === 'failed') {
+                $note = __('UPayments authenticated payment result is terminal failure.', 'supcheckout');
+            } else {
+                $note = __('UPayments authenticated payment result is cancelled.', 'supcheckout');
+            }
             $order->update_status($target_status, $note);
         } else {
             $order->save();
@@ -1804,12 +1881,31 @@ final class PaymentLifecycle {
         }
         Keys::update_order_meta($order, self::RECONCILE_EXHAUSTED_META, 1);
         Keys::update_order_meta($order, self::RECONCILE_REASON_META, self::safe_code($reason));
-        if (method_exists($order, 'add_order_note')) {
+        // The decline's own note already says that SUPCheckout checks it again.
+        $already_noted = $reason === self::NEGATIVE_RECHECK_REASON && self::sweep_still_checks($order);
+        if (!$already_noted && method_exists($order, 'add_order_note')) {
             $order->add_order_note(
                 __('SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required.', 'supcheckout')
             );
         }
         $order->save();
+    }
+
+    /**
+     * Whether the hourly sweep will look this order up again: the same rules as its query
+     * (ReconciliationSweep, sweep_candidate_meta_query()).
+     */
+    private static function sweep_still_checks($order) {
+        $status = (string) $order->get_status();
+        if (($status !== 'pending' && $status !== 'failed')
+            || (string) $order->get_meta(self::SWEEP_PARKED_META) !== ''
+            || ($status === 'failed' && !self::failed_order_sweepable($order))
+        ) {
+            return false;
+        }
+        $created = method_exists($order, 'get_date_created') ? $order->get_date_created() : null;
+        return $created instanceof \DateTimeInterface
+            && $created->getTimestamp() > time() - ReconciliationSweep::LOOKBACK_SECONDS;
     }
 
     private static function clear_reconciliation($order) {
@@ -1845,6 +1941,8 @@ final class PaymentLifecycle {
         Keys::delete_order_meta($order, self::RECONCILE_REASON_META);
         Keys::delete_order_meta($order, self::RECONCILE_EXHAUSTED_META);
         $order->delete_meta_data(self::SWEEP_PARKED_META);
+        $order->delete_meta_data(self::PROVIDER_TERMINAL_META);
+        $order->delete_meta_data(self::NEGATIVE_SINCE_META);
         // Every caller resets a cursor that a callback created. Without the flag the
         // order would look like "no callback received" to the sweep's missing-callback
         // query, possibly in the same run that just queued that callback's track.

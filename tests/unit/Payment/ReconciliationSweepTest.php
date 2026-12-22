@@ -6,7 +6,6 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
-use Simplixi\SUPCheckout\Payment\ProviderResult;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 
 /**
@@ -18,6 +17,7 @@ use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 #[PreserveGlobalState(false)]
 final class ReconciliationSweepTest extends TestCase {
     private const MARKER = 'supcheckout_sweep_ensured_at';
+    private const FINAL_MARKER = '_supcheckout_provider_terminal_v1';
 
     protected function setUp(): void {
         require_once dirname(__DIR__, 2) . '/support/reconciliation-sweep-stubs.php';
@@ -137,38 +137,33 @@ final class ReconciliationSweepTest extends TestCase {
         self::assertArrayNotHasKey(self::MARKER, $GLOBALS['supcheckout_test_options']);
     }
 
-    public function test_failed_orders_are_selected_only_for_non_terminal_trusted_results(): void {
-        $excluded = self::not_in_values(PaymentLifecycle::sweep_candidate_meta_query('failed'));
-        self::assertNotNull($excluded, 'the failed-order query excludes terminal trusted results');
+    public function test_failed_orders_are_selected_by_the_finality_marker_never_by_a_result_list(): void {
+        $clauses = self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed'));
 
-        $terminal = array(ProviderResult::CAPTURED, ProviderResult::FAILED, ProviderResult::CANCELLED);
-        foreach (array('CAPTURED', 'NOT CAPTURED', 'FAILED', 'FAILURE', 'ERROR', 'CANCELED', 'CANCELLED',
-            'PENDING', 'AUTHORIZED', 'APPROVED', 'REFUND', 'VOIDED', 'NULL', 'Processing', 'FUTURE_STATUS') as $result) {
-            $is_terminal = in_array(ProviderResult::classify($result), $terminal, true);
-            self::assertSame($is_terminal, in_array($result, $excluded, true), $result);
-        }
+        self::assertContains(array('_simplixpay_upayments_status_track_v1', 'EXISTS'), $clauses);
+        self::assertContains(array('_simplixpay_upayments_unverified_track_v1', 'EXISTS'), $clauses);
+        self::assertContains(array(self::FINAL_MARKER, 'NOT EXISTS'), $clauses, 'a final result leaves the sweep; a missing marker is never read as final');
+        self::assertNotContains('_simplixpay_upayments_provider_result_v1', array_column($clauses, 0), 'the result string alone says nothing about finality');
     }
 
     public function test_pending_orders_keep_every_cursor_including_an_unapplied_capture(): void {
-        self::assertNull(self::not_in_values(PaymentLifecycle::sweep_candidate_meta_query('pending')));
+        self::assertNotContains(self::FINAL_MARKER, array_column(self::flatten(PaymentLifecycle::sweep_candidate_meta_query('pending')), 0));
     }
 
     /**
      * @param array<mixed> $clause
-     * @return list<string>|null
+     * @return list<array{0: string, 1: string}> Every [key, compare] in the meta query.
      */
-    private static function not_in_values(array $clause) {
-        if (isset($clause['compare']) && $clause['compare'] === 'NOT IN') {
-            return array_values((array) $clause['value']);
+    private static function flatten(array $clause) {
+        if (isset($clause['key'])) {
+            return array(array((string) $clause['key'], (string) ($clause['compare'] ?? '=')));
         }
+        $found = array();
         foreach ($clause as $child) {
             if (is_array($child)) {
-                $found = self::not_in_values($child);
-                if ($found !== null) {
-                    return $found;
-                }
+                $found = array_merge($found, self::flatten($child));
             }
         }
-        return null;
+        return $found;
     }
 }
