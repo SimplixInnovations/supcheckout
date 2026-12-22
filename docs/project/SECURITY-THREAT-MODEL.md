@@ -214,7 +214,7 @@ UPayments now documents the signature of its notifications (read 2026-12-23): `X
 - **The address is the store's own.** The signed URL is rebuilt from the configured addresses (home, site and WC-API URL, and the WPML language domains) and the requested path. `Host` and `X-Forwarded-*` are never trusted. The order ID in the signed address must be the order that is processed.
 - **Replay.** The 60-second window, in both directions, is the only replay limit. A replay inside it can earn a status check of that order and nothing else.
 - **Input handling.** The raw body is read once, at most 64 KB, only when a signature is present and a Secret Key (HMAC) applies, and never logged. The comparison is constant-time. An error during the check never stops the notification.
-- **What the merchant sees** comes from one option without personal data or secrets. A person who knows the routing data of an own order can cause its warning by sending wrong signatures, as long as the store has never received a valid one; the warning has no effect on payments.
+- **What the merchant sees** comes from one option without personal data or secrets. A person who knows the routing data of an own order can cause its warning by sending wrong signatures, as long as no valid one arrives in between (three failures, at least ten minutes apart); the warning has no effect on payments.
 
 Not observed yet: a signed notification from UPayments on a real store. The check is verified against the published example and with locally signed requests.
 
