@@ -513,6 +513,64 @@ final class RenewalSettlementTest extends TestCase {
         self::assertSame(array(), \supcheckout_test_status_requests());
     }
 
+    /** The answer to the charge was lost, and the notification of UPayments has the track. */
+    public function test_a_charge_without_a_track_is_settled_by_the_track_of_its_webhook(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        self::webhook();
+        \supcheckout_test_change_claim(array('track_id' => null, 'next_verify_gmt' => null, 'dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 700)));
+
+        \supcheckout_test_settle();
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('resolved', 'pay-1', 'track-1'), array($claim['state'], $claim['payment_id'], $claim['track_id']));
+        self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
+    }
+
+    /** The request timed out and the cycle was held at once; the notification comes later. */
+    public function test_a_webhook_after_the_hold_settles_the_cycle(): void {
+        $GLOBALS['supcheckout_test_auto_deduct_answer'] = new \SUPCheckout_Test_WP_Error();
+        \supcheckout_test_renew_gate_open(self::PARENT);
+        self::assertSame(array('held', null), array(self::state(), \supcheckout_test_claim()['track_id']));
+        self::assertSame(array(), \supcheckout_test_settlement_jobs());
+        \supcheckout_test_change_claim(array('track_id' => 'track-1'));
+        \supcheckout_test_status('CAPTURED', true);
+        \supcheckout_test_change_claim(array('track_id' => null));
+        self::webhook();
+        self::assertSame('processing', self::order_status());
+
+        RenewalSettlement::after_payment(self::RENEWAL);
+        self::assertCount(1, \supcheckout_test_settlement_jobs());
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', 'pay-1'), array(self::state(), \supcheckout_test_claim()['payment_id']));
+        self::assertSame('2026-02-01 00:00:00', \WC_Order::meta(self::PARENT, '_upay_last_billed_at'));
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+    }
+
+    public function test_the_payment_of_any_other_order_queues_nothing(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        self::webhook();
+        $jobs = count($GLOBALS['supcheckout_as_calls']['scheduled']);
+
+        RenewalSettlement::after_payment(self::PARENT);
+        RenewalSettlement::after_payment(self::RENEWAL);
+        RenewalSettlement::after_payment(null);
+
+        self::assertCount($jobs, $GLOBALS['supcheckout_as_calls']['scheduled'], 'a cycle that is not held has its own job');
+    }
+
+    public function test_a_held_cycle_without_a_payment_is_not_asked_about(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        \supcheckout_test_change_claim(array('state' => 'held', 'hold_reason' => 'result_unknown'));
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('held', array()), array(self::state(), \supcheckout_test_status_requests()));
+    }
+
     public function test_lost_jobs_are_queued_again(): void {
         self::charge();
         \supcheckout_test_change_claim(array('next_verify_gmt' => gmdate('Y-m-d H:i:s', time() - 3600)));

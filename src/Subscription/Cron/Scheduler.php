@@ -29,6 +29,7 @@ require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductResultVerifier.p
 require_once dirname(__DIR__, 3) . '/src/Subscription/BillingStateDivergence.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalOrder.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalSettlement.php';
+require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalReviewBox.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/ActionSchedulerBridge.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/HistoricalEnrollment.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/DueParentWorker.php';
@@ -44,6 +45,7 @@ use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\RenewalCardAuthority;
 use Simplixi\SUPCheckout\Subscription\RenewalOrder;
+use Simplixi\SUPCheckout\Subscription\RenewalReviewBox;
 use Simplixi\SUPCheckout\Subscription\RenewalSettlement;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker;
@@ -116,6 +118,7 @@ class Scheduler
         LifecycleScheduler::register();
         RenewalOrder::register();
         RenewalSettlement::register();
+        RenewalReviewBox::register();
     }
 
     /**

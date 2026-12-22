@@ -318,8 +318,8 @@ a4_assert(strpos($composition, 'register_presentation_hooks') !== false && strpo
 // schema version 3 (renewal order, track and verification columns, one readiness query).
 // Verified renewals, second half (gate still closed): both re-pinned for the settlement of a
 // charge by its status, and for orders that a rollback could not finish.
-a4_same('f7b7778bb67417a071323c436e3aa629c70a1c9f', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
-a4_same('5f26146c98e9afb614ab07256fc84e6d1922e824', a4_git_blob_sha($root . '/src/Subscription/Cron/CycleClaim.php'), 'protected CycleClaim blob remains exact');
+a4_same('74108cb2f68457b7ada61dbba77e5a222420ee86', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
+a4_same('3816b4f7d5747b28621e08378529d0cd0d5ccef6', a4_git_blob_sha($root . '/src/Subscription/Cron/CycleClaim.php'), 'protected CycleClaim blob remains exact');
 
 echo "\nArchitecture Subscription Presentation: {$pass} PASS / {$fail} FAIL\n";
 echo 'HARNESS-COMPLETE: ' . basename(__FILE__) . "\n";

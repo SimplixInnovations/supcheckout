@@ -9,6 +9,7 @@ use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ProviderResult;
 use Simplixi\SUPCheckout\Payment\StatusVerifier;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
+use Simplixi\SUPCheckout\Subscription\Cron\CycleHistory;
 use Simplixi\SUPCheckout\Subscription\Cron\OpenCycles;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
 use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
@@ -44,14 +45,44 @@ final class RenewalSettlement {
     /** A check that is this late lost its job. */
     private const OVERDUE_SECONDS = 900;
     private const LOST_JOBS_PER_RUN = 25;
+    /** After this long all five checks are over. */
+    private const ALL_CHECKS_SECONDS = 90000;
 
     /** What one look at a charge found; a hold reason of OpenCycles otherwise. */
-    private const ENDED = 'ended';
-    private const NOT_FINAL = 'not_final';
+    public const ENDED = 'ended';
+    public const NOT_FINAL = 'not_final';
 
     /** @return void */
     public static function register(): void {
         add_action(self::JOB, array(self::class, 'run'), 10, 1);
+        // While charges are blocked there is no renewal order, so nothing to look for.
+        if (AutoDeductResultVerifier::can_verify_success()) {
+            add_action('woocommerce_payment_complete', array(self::class, 'after_payment'), 20, 1);
+        }
+    }
+
+    /**
+     * A webhook paid a renewal order whose cycle is already held, because the answer to the
+     * charge never came: settle the cycle too. A cycle that is not held has its own job.
+     *
+     * @param mixed $order_id Order ID.
+     * @return void
+     */
+    public static function after_payment($order_id = 0): void {
+        try {
+            $order = is_scalar($order_id) ? self::order((int) $order_id) : null;
+            if ($order === null || !RenewalOrder::is_renewal($order)) {
+                return;
+            }
+            foreach (CycleHistory::of((int) Keys::read_order_meta($order, 'UPayments_ParentOrderID'))->open as $claim) {
+                if ((string) $claim['state'] === CycleClaim::STATE_HELD && (int) $claim['renewal_order_id'] === (int) $order->get_id()) {
+                    self::queue((string) $claim['cycle_key'], self::SHORT_DELAY);
+                }
+            }
+        } catch (\Throwable $e) {
+            // The payment itself is saved. The merchant can still check the held cycle.
+            wc_get_logger()->warning('Renewal settlement: held_cycle_not_queued', array('source' => 'upayments-cron'));
+        }
     }
 
     /**
@@ -108,8 +139,13 @@ final class RenewalSettlement {
                 return;
             }
             $claim = CycleClaim::get($cycle_key);
-            if ($claim !== null && (string) $claim['state'] === CycleClaim::STATE_DISPATCHING) {
+            if ($claim === null) {
+                return;
+            }
+            if ((string) $claim['state'] === CycleClaim::STATE_DISPATCHING) {
                 self::check($claim);
+            } elseif ((string) $claim['state'] === CycleClaim::STATE_HELD && self::is_order_paid($claim)) {
+                self::check_now($claim);
             }
         } catch (\Throwable $e) {
             // The next check was queued before this one began.
@@ -123,6 +159,12 @@ final class RenewalSettlement {
      */
     private static function check(array $claim): void {
         $cycle_key = (string) $claim['cycle_key'];
+        $webhook_track = empty($claim['track_id']) ? self::track($claim) : '';
+        if ($webhook_track !== ''
+            && CycleClaim::record_track($cycle_key, (string) $claim['owner_token'], $webhook_track, gmdate('Y-m-d H:i:s'))
+        ) {
+            $claim = array('track_id' => $webhook_track, 'next_verify_gmt' => gmdate('Y-m-d H:i:s')) + $claim;
+        }
         if (empty($claim['track_id'])) {
             if (self::seconds_since((string) $claim['dispatched_gmt']) < self::ANSWER_LOST_SECONDS) {
                 self::queue($cycle_key, self::ANSWER_LOST_SECONDS);
@@ -152,6 +194,28 @@ final class RenewalSettlement {
             return;
         }
         self::hold($claim, $found === self::NOT_FINAL ? OpenCycles::RESULT_UNKNOWN : $found);
+    }
+
+    /**
+     * A check a person asked for, besides the five. A charge that is still open although its
+     * checks are over (Action Scheduler does not run, for example) is held here, so it stops
+     * blocking a takeover.
+     *
+     * @param array<string, mixed> $claim A `dispatching` or `held` claim.
+     * @return string ENDED, NOT_FINAL, or why it cannot be settled.
+     */
+    public static function check_now(array $claim): string {
+        $claim['track_id'] = self::track($claim);
+        $has_track = $claim['track_id'] !== '';
+        $found = $has_track ? self::look($claim) : self::NOT_FINAL;
+        if ($found === self::ENDED || (string) $claim['state'] !== CycleClaim::STATE_DISPATCHING) {
+            return $found;
+        }
+        $is_over = self::seconds_since((string) $claim['dispatched_gmt']) > ($has_track ? self::ALL_CHECKS_SECONDS : self::ANSWER_LOST_SECONDS);
+        if ($is_over) {
+            self::hold($claim, $found === self::NOT_FINAL ? OpenCycles::RESULT_UNKNOWN : $found);
+        }
+        return $found;
     }
 
     /**
@@ -394,6 +458,28 @@ final class RenewalSettlement {
         } catch (\Throwable $e) {
             self::log('note_not_written', (string) $claim['cycle_key']);
         }
+    }
+
+    /**
+     * The track of a charge. When the answer to it was lost, a webhook may have left the track
+     * on the renewal order; UPayments is asked about it as about any other.
+     *
+     * @param array<string, mixed> $claim Claim.
+     * @return string Empty when there is none.
+     */
+    private static function track(array $claim): string {
+        if (!empty($claim['track_id'])) {
+            return (string) $claim['track_id'];
+        }
+        $order = self::order((int) $claim['renewal_order_id']);
+        $track_id = $order === null ? '' : Keys::read_order_meta($order, 'UPayments_TrackID');
+        return is_string($track_id) && preg_match(StatusVerifier::TRACK_ID_PATTERN, $track_id) === 1 ? $track_id : '';
+    }
+
+    /** @param array<string, mixed> $claim Claim. */
+    private static function is_order_paid(array $claim): bool {
+        $order = self::order((int) $claim['renewal_order_id']);
+        return $order !== null && $order->get_date_paid() !== null;
     }
 
     /** @param string $gmt MySQL datetime, GMT. An unreadable one counts as long ago. */

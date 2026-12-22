@@ -153,7 +153,7 @@ final class OpenCycles {
      * @param array<string, mixed> $row Claim row.
      * @return bool True only when this cycle certainly sent no request.
      */
-    private static function was_never_sent(array $row): bool {
+    public static function was_never_sent(array $row): bool {
         return (string) $row['state'] === CycleClaim::STATE_HELD
             && empty($row['dispatched_gmt'])
             && empty($row['track_id'])
@@ -237,7 +237,7 @@ final class OpenCycles {
      * @param array<string, mixed> $row   Held claim.
      * @return string
      */
-    private static function note($order, array $row): string {
+    public static function note($order, array $row): string {
         $reason = (string) $row['hold_reason'];
         $is_sent = !self::was_never_sent($row);
         if ($is_sent && !in_array($reason, array(self::OTHER_PAYMENT, self::NOT_SAVED), true)) {

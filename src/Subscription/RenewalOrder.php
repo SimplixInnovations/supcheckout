@@ -97,9 +97,9 @@ final class RenewalOrder {
     /**
      * @param mixed $order Order.
      * @return bool
-     * @phpstan-assert-if-true \WC_Order $order
+     * @phpstan-assert-if-true =\WC_Order $order
      */
-    private static function is_renewal($order) {
+    public static function is_renewal($order) {
         return $order instanceof \WC_Order && $order->get_created_via() === self::CREATED_VIA;
     }
 

@@ -967,11 +967,10 @@ class CycleClaim
      * Acceptable from:
      *   - `dispatching` — NORMAL automatic resolution after the renewal is
      *                     saved AND parent `_upay_last_billed_at` is saved.
-     *                     This is the ONLY transition the current Scheduler
-     *                     performs into `resolved`.
-     *   - `held`        — Reserved for FUTURE manual reconciliation tooling
-     *                     (Phase 8C or later). The current Scheduler never
-     *                     performs this transition.
+     *                     Only RenewalSettlement does this, with the
+     *                     authenticated final status of the charge.
+     *   - `held`        — The same proof, found when a merchant asks for
+     *                     another check (RenewalReview).
      *
      * `claimed` is NOT in the source-state set. A normal automatic resolution
      * MUST originate from `dispatching`; resolution from `claimed` would
@@ -1047,6 +1046,47 @@ class CycleClaim
             self::unpin($cycle_key, $owner_token);
         }
         return $ended;
+    }
+
+    /**
+     * A person closes a held cycle: its period then ends at the first due date to come, so
+     * nothing before that date is charged. Call it before mark_not_charged().
+     *
+     * @param string $period_end_gmt MySQL datetime, GMT.
+     */
+    public static function extend_held_period(string $cycle_key, string $owner_token, string $period_end_gmt): bool
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded write to the plugin-owned billing-attempt journal.
+        return $wpdb->query($wpdb->prepare(
+            "UPDATE %i
+                    SET period_end_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s",
+            self::table_for($cycle_key), $period_end_gmt, $cycle_key, $owner_token, self::STATE_HELD
+        )) !== false;
+    }
+
+    /**
+     * A person settled a history in which the period of an old charge cannot be read: such a
+     * charge counts as paid until this date.
+     *
+     * @param string $period_end_gmt MySQL datetime, GMT.
+     * @return bool False when the table could not be written.
+     */
+    public static function end_unreadable_periods(int $parent_id, string $period_end_gmt): bool
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a write to the plugin-owned billing-attempt journal.
+        return $wpdb->query($wpdb->prepare(
+            "UPDATE %i
+                    SET period_end_gmt = %s
+                    WHERE parent_order_id = %d
+                      AND state = %s
+                      AND period_end_gmt IS NULL",
+            self::table_name(), $period_end_gmt, $parent_id, self::STATE_RESOLVED
+        )) !== false;
     }
 
     /**

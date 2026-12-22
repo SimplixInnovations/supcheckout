@@ -114,3 +114,8 @@ if (!function_exists('wp_unschedule_event')) {
         return true;
     }
 }
+if (!function_exists('wp_date')) {
+    function wp_date($format, $timestamp = null) {
+        return (new DateTime('@' . $timestamp))->setTimezone(wp_timezone())->format($format);
+    }
+}
