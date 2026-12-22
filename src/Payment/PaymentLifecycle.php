@@ -1823,7 +1823,8 @@ final class PaymentLifecycle {
         if ($seen_before && (string) $order->get_status() !== 'failed') {
             // The decline was already applied and the order has been moved on since
             // (cancelled, on hold, or pending for a new payment): leave its status alone.
-            $applied = false;
+            // A repeated callback still shows the customer the state the order already has.
+            $applied = (string) $order->get_status() === $target;
             $order->save();
         } else {
             $applied = self::apply_terminal($order, $target, $provider_result, $is_final, $shown);

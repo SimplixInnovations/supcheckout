@@ -3008,6 +3008,21 @@ namespace {
     $out = $nt_webhook($gateway, $order, $nt_tx($order, 'CANCELED', false));
     same(array($out['state'], $order->get_status(), $order->update_status_calls, $nt_scheduled($nt_id)), array('cancelled', 'cancelled', 0, true), 'NT-6 a cancellation that is not final leaves an already cancelled order cancelled');
 
+    // Review finding 9: declined, then cancelled in WooCommerce: a repeated cancel callback
+    // still shows the customer the cancelled notice, and changes nothing.
+    foreach (array(false, true) as $nt_flag) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        $nt_webhook($gateway, $order, $nt_tx($order, 'CANCELED'));
+        $order->status = 'cancelled';
+        $out = $nt_webhook($gateway, $order, $nt_tx($order, 'CANCELED', $nt_flag));
+        same(array($out, $order->get_status(), $order->update_status_calls), array(array('state' => 'cancelled', 'reason' => 'provider_cancelled'), 'cancelled', 1), 'NT-6 a repeated cancel callback on a cancelled order reports the shown state, final ' . var_export($nt_flag, true));
+    }
+    // On an order that shows another state it still reports no change.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_webhook($gateway, $order, $nt_tx($order, 'CANCELED'));
+    $order->status = 'on-hold';
+    same($nt_webhook($gateway, $order, $nt_tx($order, 'CANCELED'))['state'], 'unchanged', 'NT-6 a repeated cancel callback on an on-hold order reports no change');
+
     // NT-7: the sweep's order selection holds on both WooCommerce order storages.
     foreach (array(false, true) as $nt_hpos) {
         $gateway = $u2_reset();
