@@ -529,6 +529,14 @@
     },
     {
         "kind": "filter",
+        "hook": "user_has_cap",
+        "priority": 20,
+        "accepted_args": 3,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "filter",
         "hook": "wc_get_template",
         "priority": 5,
         "accepted_args": 5,
@@ -541,6 +549,14 @@
         "priority": 10,
         "accepted_args": 3,
         "registered_in": "gateway_constructor",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "filter",
+        "hook": "woocommerce_analytics_is_test_order",
+        "priority": 10,
+        "accepted_args": 2,
+        "registered_in": "woocommerce_init",
         "contexts": "admin cli frontend"
     },
     {
@@ -661,6 +677,14 @@
         "priority": 10,
         "accepted_args": 1,
         "registered_in": "gateway_constructor",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "filter",
+        "hook": "woocommerce_valid_order_statuses_for_cancel",
+        "priority": 10,
+        "accepted_args": 2,
+        "registered_in": "woocommerce_init",
         "contexts": "admin cli frontend"
     },
     {
@@ -1390,6 +1414,14 @@
     {
         "kind": "hook_reference",
         "type": "filter",
+        "hook": "user_has_cap",
+        "priority": 20,
+        "accepted_args": 3,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
         "hook": "wc_get_template",
         "priority": 5,
         "accepted_args": 5,
@@ -1401,6 +1433,14 @@
         "hook": "woocommerce_add_to_cart_validation",
         "priority": 10,
         "accepted_args": 3,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
+        "hook": "woocommerce_analytics_is_test_order",
+        "priority": 10,
+        "accepted_args": 2,
         "contexts": "static"
     },
     {
@@ -1527,6 +1567,14 @@
         "kind": "hook_reference",
         "type": "filter",
         "hook": "woocommerce_rest_prepare_payment_gateway",
+        "priority": 10,
+        "accepted_args": 2,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
+        "hook": "woocommerce_valid_order_statuses_for_cancel",
         "priority": 10,
         "accepted_args": 2,
         "contexts": "static"

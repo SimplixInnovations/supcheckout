@@ -102,6 +102,7 @@ class WC_Order {
     public function get_id() { return $this->state['id']; }
     public function get_status() { return $this->state['status']; }
     public function has_status($status) { return in_array($this->state['status'], (array) $status, true); }
+    public function is_paid() { return in_array($this->state['status'], array('processing', 'completed'), true); }
     public function get_payment_method() { return $this->state['method']; }
     public function get_total() { return $this->state['total']; }
     public function get_currency() { return $this->state['currency']; }

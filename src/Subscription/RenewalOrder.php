@@ -14,12 +14,15 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  *
  * It is stored as on-hold without a status change: WooCommerce then sends no email and
  * reduces no stock for a payment that has not happened. payment_complete() does both later.
- * The customer can never pay it, because the saved card is charged for the same cycle.
+ * The customer can never pay, cancel or re-order it before it is paid, because the saved card
+ * is charged for the same cycle.
  */
 final class RenewalOrder {
     /** created_via of these orders. */
     public const CREATED_VIA = 'supcheckout_renewal';
     private const STATUS = 'on-hold';
+    /** Capabilities WooCommerce checks with an order ID. */
+    private const CUSTOMER_ACTIONS = array('cancel_order', 'pay_for_order', 'order_again');
     private const LINE_TYPES = array('line_item', 'shipping', 'fee', 'tax');
     /** Statuses in which an order that was never sent may be removed. */
     private const UNSENT_STATUSES = array('on-hold', 'pending');
@@ -27,6 +30,10 @@ final class RenewalOrder {
     /** @return void */
     public static function register() {
         add_filter('woocommerce_order_needs_payment', array(self::class, 'needs_payment'), 10, 2);
+        add_filter('woocommerce_valid_order_statuses_for_cancel', array(self::class, 'cancel_statuses'), 10, 2);
+        // After WooCommerce, which gives the customer these capabilities at 10.
+        add_filter('user_has_cap', array(self::class, 'customer_capabilities'), 20, 3);
+        add_filter('woocommerce_analytics_is_test_order', array(self::class, 'is_no_sale'), 10, 2);
     }
 
     /**
@@ -38,7 +45,61 @@ final class RenewalOrder {
      * @return mixed
      */
     public static function needs_payment($needs_payment, $order) {
-        return $order instanceof \WC_Order && $order->get_created_via() === self::CREATED_VIA ? false : $needs_payment;
+        return self::is_renewal($order) ? false : $needs_payment;
+    }
+
+    /**
+     * No Cancel button and no cancel link: the charge may be on its way.
+     *
+     * @param mixed $statuses Statuses in which the customer may cancel.
+     * @param mixed $order    Order; WooCommerce passes it wherever it asks for one order.
+     * @return mixed
+     */
+    public static function cancel_statuses($statuses, $order = null) {
+        return self::is_renewal($order) ? array() : $statuses;
+    }
+
+    /**
+     * WooCommerce asks for a capability before it cancels, shows the payment page of, or
+     * re-orders one order. Re-ordering a paid renewal stays as WooCommerce decides.
+     *
+     * @param mixed $all_caps The user's capabilities.
+     * @param mixed $caps     Required primitive capabilities.
+     * @param mixed $args     Capability asked for, user ID, order ID.
+     * @return mixed
+     */
+    public static function customer_capabilities($all_caps, $caps, $args) {
+        if (!is_array($all_caps) || !is_array($args) || !isset($args[0], $args[2])
+            || !in_array($args[0], self::CUSTOMER_ACTIONS, true) || !is_scalar($args[2])
+        ) {
+            return $all_caps;
+        }
+        $order = wc_get_order((int) $args[2]);
+        if (!self::is_renewal($order) || ($args[0] === 'order_again' && $order->is_paid())) {
+            return $all_caps;
+        }
+        return array_diff_key($all_caps, array($args[0] => true));
+    }
+
+    /**
+     * Keeps a renewal order out of the WooCommerce Analytics figures until it is paid:
+     * on-hold counts as a sale there. WooCommerce asks again when the order is paid.
+     *
+     * @param mixed $is_test_order WooCommerce's answer.
+     * @param mixed $order         Order.
+     * @return mixed
+     */
+    public static function is_no_sale($is_test_order, $order = null) {
+        return self::is_renewal($order) && !$order->is_paid() ? true : $is_test_order;
+    }
+
+    /**
+     * @param mixed $order Order.
+     * @return bool
+     * @phpstan-assert-if-true \WC_Order $order
+     */
+    private static function is_renewal($order) {
+        return $order instanceof \WC_Order && $order->get_created_via() === self::CREATED_VIA;
     }
 
     /** @return string A new provider order ID, unique to one charge. */

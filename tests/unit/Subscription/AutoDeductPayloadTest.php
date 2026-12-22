@@ -389,6 +389,30 @@ final class AutoDeductPayloadTest extends TestCase {
         self::assertTrue(RenewalOrder::needs_payment(true, null));
     }
 
+    public function test_the_customer_has_no_way_to_act_on_an_unpaid_renewal_order(): void {
+        self::parent();
+        \supcheckout_test_renew_gate_open(self::PARENT);
+        $caps = array('read' => true, 'cancel_order' => true, 'pay_for_order' => true, 'order_again' => true);
+        foreach (array('on-hold', 'pending', 'failed') as $status) {
+            \WC_Order::$saved[501]['status'] = $status;
+            self::assertSame(array(), RenewalOrder::cancel_statuses(array('pending', 'failed'), wc_get_order(501)));
+            foreach (array('cancel_order', 'pay_for_order', 'order_again') as $cap) {
+                self::assertSame(array_diff_key($caps, array($cap => true)), RenewalOrder::customer_capabilities($caps, array($cap), array($cap, 7, 501)), $cap . ' ' . $status);
+                self::assertSame($caps, RenewalOrder::customer_capabilities($caps, array($cap), array($cap, 7, self::PARENT)), 'any other order');
+            }
+            self::assertTrue(RenewalOrder::is_no_sale(false, wc_get_order(501)));
+        }
+        self::assertSame(array('pending'), RenewalOrder::cancel_statuses(array('pending'), wc_get_order(self::PARENT)));
+        self::assertSame(array('pending'), RenewalOrder::cancel_statuses(array('pending')));
+        self::assertSame($caps, RenewalOrder::customer_capabilities($caps, array('read'), array('read', 7)));
+        self::assertFalse(RenewalOrder::is_no_sale(false, wc_get_order(self::PARENT)));
+
+        \WC_Order::$saved[501]['status'] = 'processing';
+        self::assertFalse(RenewalOrder::is_no_sale(false, wc_get_order(501)), 'paid: a sale');
+        self::assertSame($caps, RenewalOrder::customer_capabilities($caps, array('order_again'), array('order_again', 7, 501)));
+        self::assertArrayNotHasKey('cancel_order', RenewalOrder::customer_capabilities($caps, array('cancel_order'), array('cancel_order', 7, 501)));
+    }
+
     // -----------------------------------------------------------------
 
     private function crash(bool $attached): void {
