@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-22T08:56:02+00:00\n"
+"POT-Creation-Date: 2026-12-22T10:07:29+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -1106,6 +1106,70 @@ msgstr ""
 msgid "Invalid billing interval selected for the chosen plan."
 msgstr ""
 
+#: src/Subscription/Cron/OpenCycles.php:237
+msgid "This automatic renewal is on hold and no charge was sent. The billing dates or the status saved by SUPCheckout and by the official UPayments plugin differ, so the customer may already have paid. Check the UPayments dashboard. When both are the same again, SUPCheckout continues by itself."
+msgstr ""
+
+#. translators: %s: list of the missing details, for example "name, phone number".
+#: src/Subscription/Cron/OpenCycles.php:242
+#, php-format
+msgid "This automatic renewal is on hold and no charge was sent, because UPayments needs customer details that this order does not have: %s. Add them to the billing details of this order. SUPCheckout then continues by itself."
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:248
+msgid "The result of an automatic renewal charge is not known, and SUPCheckout does not send it again. Before you collect this renewal, check the UPayments dashboard for the payment, so the customer is not charged twice."
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:250
+msgid "This automatic renewal is on hold and no charge was sent. Collect it manually or send the customer a payment link."
+msgstr ""
+
+#. translators: %s: order ID.
+#: src/Subscription/Cron/OpenCycles.php:255
+#, php-format
+msgid "Renewal order: #%s."
+msgstr ""
+
+#. translators: %s: track ID given by UPayments.
+#: src/Subscription/Cron/OpenCycles.php:259
+#, php-format
+msgid "UPayments track ID: %s."
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:268
+msgid "The period that the last automatic charge paid for cannot be read."
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:270
+msgid "The total or the currency of this order changed while the renewal was being prepared."
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:272
+msgid "The renewal order could not be saved as it should be. Another plugin may have changed it."
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:274
+msgid "The saved data of this renewal is not complete."
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:281
+msgid "name"
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:282
+msgid "email address"
+msgstr ""
+
+#: src/Subscription/Cron/OpenCycles.php:283
+msgid "phone number"
+msgstr ""
+
+#. translators: Between the items of a list.
+#: src/Subscription/Cron/OpenCycles.php:287
+msgctxt "list separator"
+msgid ", "
+msgstr ""
+
 #: src/Subscription/Presentation.php:36
 msgid "Subscription Product"
 msgstr ""
@@ -1323,12 +1387,16 @@ msgstr ""
 msgid "Card needed: %s"
 msgstr ""
 
-#: src/Subscription/Scheduling/LifecycleScheduler.php:140
+#: src/Subscription/Scheduling/LifecycleScheduler.php:133
 msgid "Automatic renewal charges are paused: SUPCheckout cannot yet confirm an automatic UPayments charge. An earlier automatic charge for this subscription could not be confirmed. Check the UPayments dashboard for that payment before you collect this renewal manually or send a payment link, so the customer is not charged twice."
 msgstr ""
 
-#: src/Subscription/Scheduling/LifecycleScheduler.php:141
+#: src/Subscription/Scheduling/LifecycleScheduler.php:134
 msgid "Automatic renewal charges are paused: SUPCheckout cannot yet confirm an automatic UPayments charge. Collect this renewal manually or send the customer a payment link."
+msgstr ""
+
+#: src/Subscription/Scheduling/LifecycleScheduler.php:147
+msgid "SUPCheckout cannot read the billing data of this subscription, so it sends no automatic charge for it. Check the plan, the interval and the date of the last renewal. Another plugin that changes this order can also be the cause. Until then, collect the renewals manually or send the customer a payment link."
 msgstr ""
 
 #: src/Takeover/Onboarding/Checks.php:109

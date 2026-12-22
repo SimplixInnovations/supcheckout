@@ -34,21 +34,52 @@ final class AutoDeductResultVerifier
      * renewals manually or by payment link.
      *
      * It stays a literal: no filter, option, constant or setting may open it. Change it to true
-     * only by an owner decision, and only when all of these hold:
+     * only by an owner decision, and only when all of these hold.
      *
-     * 1. Settlement exists: a job takes each `dispatching` claim that has a track and asks
-     *    Get Payment Status. Success needs CAPTURED, isTerminalStatus strictly true, a payment
-     *    ID, and the track, provider order ID, reference, amount and currency of that one
-     *    renewal order. The answer to the auto-deduct POST is never proof of payment.
-     * 2. The merchant can settle a held cycle, without ever sending the charge again.
-     * 3. The renewal card is trustworthy (RenewalCardCapture).
-     * 4. The owner's test in docs/project/RECURRING-LIVE-CERTIFICATION-PLAN.md has passed:
+     * Still to be built:
+     *
+     * 1. Settlement. A job takes each `dispatching` claim that has a track and asks Get Payment
+     *    Status. Success needs CAPTURED, isTerminalStatus strictly true, a payment ID that no
+     *    other order has, and the track, provider order ID, reference, amount and currency of
+     *    that one renewal order. The answer to the auto-deduct POST is never proof of payment.
+     *    The job stops while a takeover is running (Quiesce), and reads the claim and its owner
+     *    token from the table in use on every run, because a claim can change tables.
+     * 2. The end of a cycle. Settlement marks the claim resolved and writes the billing dates of
+     *    the parent with one fixed meaning (GMT), never earlier than the claim's
+     *    `period_end_gmt`, and then schedules the next cycle. Until then nothing sets
+     *    OUTCOME_RESOLVED, so DueParentWorker never schedules one.
+     * 3. A `dispatching` claim without a track, left by a process that ended: it becomes held,
+     *    and the merchant is told.
+     * 4. A renewal order that was failed, cancelled or deleted before its capture arrives: the
+     *    payment is recorded and the merchant is told. It is never charged again.
+     * 5. A way for the merchant to settle a held cycle by hand, with what the UPayments dashboard
+     *    says. It never sends the charge again.
+     * 6. What the store sees: whether a paid renewal sends the "New order" email, and the old
+     *    WooCommerce reports (WooCommerce > Reports), which count an unpaid renewal order as a
+     *    sale because they have no filter for one order. WooCommerce Analytics leaves it out.
+     *
+     * To be proven:
+     *
+     * 7. The renewal card is trustworthy (RenewalCardCapture), seen with real UPayments answers.
+     * 8. The claim's SQL on MySQL and MariaDB with parallel workers
+     *    (tests/integration/cycleclaim-concurrency.sh), and the takeover matrix.
+     * 9. The owner's test in docs/project/RECURRING-LIVE-CERTIFICATION-PLAN.md has passed:
      *    UPayments enabled auto-deduct for the account, and a real charge returned a track
      *    whose status shows the reference, the amount and isTerminalStatus.
      *
-     * Already in place: a cycle whose takeover copies of the billing dates or status differ is
-     * held without a charge (A5-01, BillingStateDivergence), and the search for subscription
-     * parents is bounded (A3-04, HistoricalEnrollment).
+     * Already in place, and to be kept:
+     *
+     * - One open cycle per parent, in the INSERT itself, under a key that no date, timezone or
+     *   interval changes, and no charge before the period that the last one paid for has ended
+     *   (CycleClaim, CycleHistory).
+     * - A renewal order that equals its parent before the charge and that the customer can never
+     *   pay, cancel or re-order before it is paid (RenewalOrder).
+     * - A held cycle has one merchant note, and is released by itself only when it certainly sent
+     *   nothing (OpenCycles). Differing takeover copies (A5-01) and missing customer details hold.
+     * - One subscription that cannot be read never stops the others, and the search for them is
+     *   bounded (A3-04, HistoricalEnrollment).
+     * - A takeover waits for a charge that has a track, and an answer that comes later is written
+     *   to the table in use too.
      */
     public static function can_verify_success(): bool
     {
