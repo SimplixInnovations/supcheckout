@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-22T02:49:19+00:00\n"
+"POT-Creation-Date: 2026-12-22T03:39:11+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -793,115 +793,121 @@ msgstr ""
 msgid "Create payment response received."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:329
+#: src/Payment/PaymentLifecycle.php:334
 msgid "SUPCheckout has not received a UPayments callback for this order. This is usual for an abandoned payment; if the customer reports paying, check the UPayments merchant dashboard before fulfilling the order."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1119
+#: src/Payment/PaymentLifecycle.php:1155
 msgid "SUPCheckout dropped some queued UPayments payment checks for this order; review the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1158
+#: src/Payment/PaymentLifecycle.php:1194
 #, php-format
 msgid "SUPCheckout for UPayments could not verify a callback for another payment attempt on this order (track %s). Check the UPayments merchant dashboard for a captured payment."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1167
+#: src/Payment/PaymentLifecycle.php:1203
 #, php-format
 msgid "UPayments still reports another payment attempt on this order (track %s) as not completed. SUPCheckout stopped checking it automatically; if the UPayments dashboard later shows it captured, review this order."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1484
+#: src/Payment/PaymentLifecycle.php:1520
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not apply it. Review the order against the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1487
+#: src/Payment/PaymentLifecycle.php:1523
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s) whose amount or currency no longer matches the order. SUPCheckout did not apply it. Review it in the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1501
+#: src/Payment/PaymentLifecycle.php:1537
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not mark the order paid. Review the order against the UPayments merchant dashboard before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1504
+#: src/Payment/PaymentLifecycle.php:1540
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose currency does not match the order currency. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1507
+#: src/Payment/PaymentLifecycle.php:1543
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose amount does not match the order total. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1593
+#: src/Payment/PaymentLifecycle.php:1629
 msgid "UPayments confirmed a captured payment for this order, but WooCommerce could not record it. SUPCheckout for UPayments will retry; if the order stays unpaid, review it manually."
 msgstr ""
 
 #. translators: %s: UPayments payment ID.
-#: src/Payment/PaymentLifecycle.php:1648
+#: src/Payment/PaymentLifecycle.php:1684
 #, php-format
 msgid "UPayments captured a payment (payment ID %s) for this order after its payment method was changed. SUPCheckout did not mark the order paid. Check whether the customer also paid another way, and refund in the UPayments merchant dashboard if so."
 msgstr ""
 
 #. translators: %s: UPayments payment ID of the extra capture.
-#: src/Payment/PaymentLifecycle.php:1651
+#: src/Payment/PaymentLifecycle.php:1687
 #, php-format
 msgid "UPayments captured an additional payment (payment ID %s) for this already-paid order. The customer may have been charged twice. Refund it in the UPayments merchant dashboard; SUPCheckout does not refund automatically."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1847
+#: src/Payment/PaymentLifecycle.php:1890
 #, php-format
 msgid "UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1873
+#: src/Payment/PaymentLifecycle.php:1916
 msgid "UPayments reports this payment as cancelled. The result is not final, so the order is marked as failed and SUPCheckout checks it again for a limited time."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1875
+#: src/Payment/PaymentLifecycle.php:1918
 msgid "UPayments reports this payment as not completed. The result is not final, so SUPCheckout checks it again for a limited time."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1877
+#: src/Payment/PaymentLifecycle.php:1920
 msgid "UPayments authenticated payment result is terminal failure."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1879
+#: src/Payment/PaymentLifecycle.php:1922
 msgid "UPayments authenticated payment result is cancelled."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1953
+#: src/Payment/PaymentLifecycle.php:1996
 msgid "SUPCheckout could not schedule the automatic UPayments payment check for this order. Verify the payment in the UPayments merchant dashboard before fulfilling it."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1971
-msgid "UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created. If the order is still unpaid after that, review it in the UPayments merchant dashboard."
+#. translators: %s: UPayments payment result, for example Partially Captured.
+#: src/Payment/PaymentLifecycle.php:2023
+#, php-format
+msgid "UPayments reports a final result for this payment (%s) that SUPCheckout does not apply automatically. The order was not marked as paid. Review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1972
+#: src/Payment/PaymentLifecycle.php:2027
+msgid "UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created, but only while the order is still pending or failed. If the order is not paid by then, or its status changes first, review it in the UPayments merchant dashboard."
+msgstr ""
+
+#: src/Payment/PaymentLifecycle.php:2029
 msgid "SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2237
+#: src/Payment/PaymentLifecycle.php:2297
 msgid "Your payment was cancelled. You can try again when you are ready."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2246
+#: src/Payment/PaymentLifecycle.php:2306
 msgid "We are confirming your payment with UPayments. You will receive your order confirmation once it is verified."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2261
+#: src/Payment/PaymentLifecycle.php:2321
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr ""
 
@@ -1071,156 +1077,156 @@ msgstr ""
 msgid "Subscription renewal payment completed via UPayments Auto Deduction. PaymentID: %s"
 msgstr ""
 
-#: src/Subscription/Presentation.php:35
+#: src/Subscription/Presentation.php:36
 msgid "Subscription Product"
 msgstr ""
 
-#: src/Subscription/Presentation.php:80
+#: src/Subscription/Presentation.php:81
 msgid "Custom Settings"
 msgstr ""
 
-#: src/Subscription/Presentation.php:98
+#: src/Subscription/Presentation.php:99
 msgid "Custom Field"
 msgstr ""
 
-#: src/Subscription/Presentation.php:99
+#: src/Subscription/Presentation.php:100
 msgid "Enter value here"
 msgstr ""
 
-#: src/Subscription/Presentation.php:101
+#: src/Subscription/Presentation.php:102
 msgid "This is a description of the field."
 msgstr ""
 
-#: src/Subscription/Presentation.php:209
-#: src/Subscription/Presentation.php:232
+#: src/Subscription/Presentation.php:210
+#: src/Subscription/Presentation.php:233
 msgid "Special Feature"
 msgstr ""
 
 #. translators: %d: subscription billing interval multiplier.
-#: src/Subscription/Presentation.php:297
+#: src/Subscription/Presentation.php:298
 #, php-format
 msgid "Every %d billing period(s)"
 msgstr ""
 
-#: src/Subscription/Presentation.php:302
-#: src/Subscription/Presentation.php:430
+#: src/Subscription/Presentation.php:303
+#: src/Subscription/Presentation.php:431
 msgid "Subscription Details"
 msgstr ""
 
-#: src/Subscription/Presentation.php:304
+#: src/Subscription/Presentation.php:305
 msgid "Subscription Status"
-msgstr ""
-
-#: src/Subscription/Presentation.php:306
-#: src/Subscription/Presentation.php:433
-msgid "Plan"
 msgstr ""
 
 #: src/Subscription/Presentation.php:307
 #: src/Subscription/Presentation.php:434
+msgid "Plan"
+msgstr ""
+
+#: src/Subscription/Presentation.php:308
+#: src/Subscription/Presentation.php:435
 msgid "Interval"
 msgstr ""
 
-#: src/Subscription/Presentation.php:309
+#: src/Subscription/Presentation.php:310
 msgid "Auto Deduction Order"
 msgstr ""
 
-#: src/Subscription/Presentation.php:309
+#: src/Subscription/Presentation.php:310
 msgid "Yes"
 msgstr ""
 
-#: src/Subscription/Presentation.php:315
-#: src/Subscription/Presentation.php:439
+#: src/Subscription/Presentation.php:316
+#: src/Subscription/Presentation.php:440
 msgid "Automatic Renewal"
 msgstr ""
 
-#: src/Subscription/Presentation.php:317
+#: src/Subscription/Presentation.php:318
 msgid "Paused. An earlier automatic charge could not be confirmed: check the UPayments dashboard before you collect this renewal manually or send a payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:318
+#: src/Subscription/Presentation.php:319
 msgid "Paused. Collect this renewal manually or send the customer a payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:321
-#: src/Subscription/Presentation.php:441
+#: src/Subscription/Presentation.php:322
+#: src/Subscription/Presentation.php:442
 msgid "Next Billing Date"
 msgstr ""
 
-#: src/Subscription/Presentation.php:324
+#: src/Subscription/Presentation.php:325
 msgid "Last Billed at"
 msgstr ""
 
-#: src/Subscription/Presentation.php:348
+#: src/Subscription/Presentation.php:349
 msgid "Automatic subscription renewals are paused."
 msgstr ""
 
-#: src/Subscription/Presentation.php:361
+#: src/Subscription/Presentation.php:362
 msgid "SUPCheckout does not send automatic renewal charges until a verified UPayments capture contract is approved. Collect renewals manually or by payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:377
+#: src/Subscription/Presentation.php:378
 msgid "You can only add subscription products to the cart when a subscription item is present."
 msgstr ""
 
-#: src/Subscription/Presentation.php:381
+#: src/Subscription/Presentation.php:382
 msgid "Subscription products cannot be added together with normal products. Please complete your current purchase first."
 msgstr ""
 
-#: src/Subscription/Presentation.php:393
+#: src/Subscription/Presentation.php:394
 msgid "Subscription"
 msgstr ""
 
-#: src/Subscription/Presentation.php:435
+#: src/Subscription/Presentation.php:436
 msgid "Started On"
 msgstr ""
 
-#: src/Subscription/Presentation.php:437
+#: src/Subscription/Presentation.php:438
 msgid "Last Billed On"
 msgstr ""
 
-#: src/Subscription/Presentation.php:439
+#: src/Subscription/Presentation.php:440
 msgid "Paused. Renewals are not charged to your card automatically."
 msgstr ""
 
-#: src/Subscription/Presentation.php:454
+#: src/Subscription/Presentation.php:455
 msgid "Resume Subscription"
 msgstr ""
 
-#: src/Subscription/Presentation.php:455
+#: src/Subscription/Presentation.php:456
 msgid "Pause Subscription"
 msgstr ""
 
-#: src/Subscription/Presentation.php:460
+#: src/Subscription/Presentation.php:461
 msgid "Unsubscribe"
 msgstr ""
 
-#: src/Subscription/Presentation.php:461
-#: src/Subscription/Presentation.php:467
+#: src/Subscription/Presentation.php:462
+#: src/Subscription/Presentation.php:468
 msgid "Confirm unsubscribe"
 msgstr ""
 
-#: src/Subscription/Presentation.php:462
+#: src/Subscription/Presentation.php:463
 msgid "Are you sure you want to unsubscribe? This stops future scheduled renewals for this subscription."
 msgstr ""
 
-#: src/Subscription/Presentation.php:492
+#: src/Subscription/Presentation.php:493
 msgid "Select Order Type:"
 msgstr ""
 
-#: src/Subscription/Presentation.php:494
+#: src/Subscription/Presentation.php:495
 msgid "All orders"
 msgstr ""
 
-#: src/Subscription/Presentation.php:495
+#: src/Subscription/Presentation.php:496
 msgid "Active subscriptions"
 msgstr ""
 
-#: src/Subscription/Presentation.php:496
+#: src/Subscription/Presentation.php:497
 msgid "Paused subscriptions"
 msgstr ""
 
-#: src/Subscription/Presentation.php:497
+#: src/Subscription/Presentation.php:498
 msgid "Cancelled subscriptions"
 msgstr ""
 
