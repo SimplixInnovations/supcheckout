@@ -15,6 +15,7 @@ require_once __DIR__ . '/ProviderResult.php';
 require_once __DIR__ . '/StatusRateGate.php';
 require_once __DIR__ . '/OrderLock.php';
 require_once __DIR__ . '/StatusVerifier.php';
+require_once __DIR__ . '/ChargeLookup.php';
 require_once __DIR__ . '/ReconciliationSweep.php';
 
 /**
@@ -62,9 +63,10 @@ final class PaymentLifecycle {
     // track whose transaction cannot bind (noted once, never re-swept), and the
     // once-per-order missing-callback note. NO_CALLBACK_NOTED_META is also set as soon
     // as a callback stores or resets a cursor: such an order never gets that note.
+    // ChargeLookup::NOTE_PENDING there means the note waits for the order's lookups.
     private const SWEEP_CHECKED_META = '_supcheckout_sweep_checked_at_v1';
     private const SWEEP_PARKED_META = '_supcheckout_sweep_parked_v1';
-    private const NO_CALLBACK_NOTED_META = '_supcheckout_no_callback_noted_v1';
+    private const NO_CALLBACK_NOTED_META = ChargeLookup::NOTE_FLAG_META;
     // A reconcile event overdue by more than this is treated as lost by the sweep.
     private const SWEEP_LOST_EVENT_SECONDS = 3600;
     // The track whose stored result is final: a verified CAPTURED, or a result UPayments
@@ -330,14 +332,232 @@ final class PaymentLifecycle {
                 && !self::trusted_cursor_present($order)
                 && self::parse_track_id(Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META)) === null
             ) {
-                $order->add_order_note(
-                    __('SUPCheckout has not received a UPayments callback for this order. This is usual for an abandoned payment; if the customer reports paying, check the UPayments merchant dashboard before fulfilling the order.', 'supcheckout')
-                );
+                self::add_missing_callback_note($order);
             }
             $order->save();
         } catch (\Throwable $e) {
             self::log('missing_callback_note_exception', 'warning');
         }
+    }
+
+    private static function add_missing_callback_note($order) {
+        $order->add_order_note(
+            __('SUPCheckout has not received a UPayments callback for this order. This is usual for an abandoned payment; if the customer reports paying, check the UPayments merchant dashboard before fulfilling the order.', 'supcheckout')
+        );
+    }
+
+    /**
+     * Looks up one accepted Charge of this order whose notification and browser return
+     * never arrived (ChargeLookup), and hands the track it finds to the ordinary
+     * authenticated check. At most one session lookup and one track check per call.
+     *
+     * The lookup itself never decides anything: an order is paid, failed or noted as paid
+     * twice only by the same bound StatusVerifier::verify() answer a callback needs.
+     *
+     * @param int $order_id WooCommerce order ID.
+     * @return bool False when no further lookup can work in this run: the local rate gate
+     *              is full, UPayments cannot be reached, or the gateway is not loaded.
+     */
+    public static function recover_lost_callback($order_id) {
+        $order_id = self::parse_order_id($order_id);
+        if ($order_id === null) {
+            return true;
+        }
+        try {
+            $gateway = self::gateway();
+            if (!is_object($gateway)) {
+                return false;
+            }
+            $entry = self::claim_lookup($order_id);
+            return $entry === null || self::run_lookup($gateway, $order_id, $entry);
+        } catch (\Throwable $e) {
+            // The run was counted when the entry was claimed, so a repeat stays bounded.
+            self::log('lost_callback_exception', 'warning');
+            return true;
+        }
+    }
+
+    /**
+     * Closes the attempts that need no lookup and claims the next due one, on a fresh read
+     * under the order lock.
+     *
+     * @param int $order_id WooCommerce order ID.
+     * @return array<string,mixed>|null The claimed entry as it was before the claim.
+     */
+    private static function claim_lookup($order_id) {
+        $lock_token = OrderLock::acquire($order_id);
+        if ($lock_token === null) {
+            return null;
+        }
+        try {
+            $order = wc_get_order($order_id);
+            if (!is_object($order) || !method_exists($order, 'update_meta_data') || !method_exists($order, 'save')) {
+                return null;
+            }
+            $now = time();
+            $needed = array();
+            foreach (ChargeLookup::entries($order) as $entry) {
+                if (ChargeLookup::is_open($entry, $now)
+                    && !self::is_refunded($order)
+                    && self::is_known_attempt($order, $entry['requested'])
+                    && !self::attempt_has_track($order, $entry['requested'])
+                ) {
+                    $needed[] = $entry;
+                }
+            }
+            list($entries, $claimed) = ChargeLookup::claim($needed, $now);
+            self::save_lookups($order, $entries);
+            return $claimed;
+        } finally {
+            OrderLock::release($order_id, $lock_token);
+        }
+    }
+
+    /** A callback already named this attempt's track; the checks that exist own it. */
+    private static function attempt_has_track($order, $requested_order_id) {
+        $owned = array(
+            Keys::read_order_meta($order, self::TRUSTED_REQUESTED_META),
+            Keys::read_order_meta($order, self::UNVERIFIED_REQUESTED_META),
+        );
+        return in_array($requested_order_id, array_merge($owned, array_column(self::secondary_pending($order), 'requested')), true);
+    }
+
+    /**
+     * @param object              $gateway  Gateway.
+     * @param int                 $order_id WooCommerce order ID.
+     * @param array<string,mixed> $entry    Claimed entry.
+     * @return bool See recover_lost_callback().
+     */
+    private static function run_lookup($gateway, $order_id, array $entry) {
+        $track_id = $entry['track'];
+        if ($track_id === null) {
+            $answer = StatusVerifier::discover_track($gateway, wc_get_order($order_id), $entry['session'], $entry['requested']);
+            if ($answer['state'] !== 'found') {
+                self::log('lost_callback_' . $answer['reason']);
+                self::settle_lookup($order_id, $entry, $answer['state'], $answer['reason']);
+                return $answer['reason'] !== 'status_rate_limited' && $answer['reason'] !== 'network_error';
+            }
+            $track_id = $answer['track'];
+        }
+        $outcome = self::route_recovered_track($gateway, $order_id, $track_id, $entry['requested']);
+        self::log('lost_callback_track_' . $outcome['reason']);
+        self::settle_lookup($order_id, $entry, self::recovered_track_state($outcome), $outcome['reason']);
+        return true;
+    }
+
+    /**
+     * The same routes a callback takes. Only a pending or failed order lets this track own
+     * its cursor; in every other status (WooCommerce cancels unpaid orders by itself) the
+     * capture-only path may complete or note the order and a decline changes nothing.
+     */
+    private static function route_recovered_track($gateway, $order_id, $track_id, $requested_order_id) {
+        $order = wc_get_order($order_id);
+        $outcome = is_object($order) && in_array((string) $order->get_status(), array('pending', 'failed'), true)
+            ? self::route_callback_unguarded($gateway, $order, $track_id, $requested_order_id, 'reconcile')
+            : self::process_secondary_capture($gateway, $order, $track_id, $requested_order_id, 'reconcile');
+        $order = wc_get_order($order_id);
+        // The capture-only path queues its own retries only for callbacks.
+        if (self::is_secondary_retryable($outcome) && is_object($order) && !self::retry_cursor_matches($order, $track_id)) {
+            self::enqueue_secondary($order, $track_id, $requested_order_id, self::secondary_kind($outcome));
+        }
+        return $outcome;
+    }
+
+    /**
+     * 'found' when the track was checked or the bounded re-checks own it, 'mismatch' when
+     * it is another payment's, 'unavailable' when it still has no owner and no answer.
+     */
+    private static function recovered_track_state(array $outcome) {
+        $reason = $outcome['reason'];
+        if (self::is_secondary_retryable($outcome)) {
+            return 'found';
+        }
+        if (in_array($reason, array('binding_track_id', 'binding_merchant_requested_order_id', 'binding_reference'), true)) {
+            return 'mismatch';
+        }
+        $unanswered = array('callback_cursor_conflict', 'credentials_missing', 'signature_rejected', 'signing_secret_missing', 'signing_unsignable');
+        return in_array($reason, $unanswered, true) || strpos($reason, 'unexpected_http_') === 0 ? 'unavailable' : 'found';
+    }
+
+    /**
+     * Records what a lookup learned about its entry, on a fresh read under the order lock.
+     * A busy lock keeps the claimed entry; its run is already counted.
+     *
+     * @param int                 $order_id WooCommerce order ID.
+     * @param array<string,mixed> $claimed  Entry as it was before the claim.
+     * @param string              $state    StatusVerifier::discover_track() state.
+     * @param string              $reason   Its reason.
+     * @return void
+     */
+    private static function settle_lookup($order_id, array $claimed, $state, $reason) {
+        $lock_token = OrderLock::acquire($order_id);
+        if ($lock_token === null) {
+            return;
+        }
+        try {
+            $order = wc_get_order($order_id);
+            if (!is_object($order)) {
+                return;
+            }
+            $now = time();
+            $entries = array();
+            $present = false;
+            foreach (ChargeLookup::entries($order) as $entry) {
+                if ($entry['requested'] === $claimed['requested']) {
+                    $present = true;
+                    if ($state === 'found' || $state === 'mismatch') {
+                        continue;
+                    }
+                    if ($reason === 'status_rate_limited') {
+                        // Nothing was sent, so nothing is used up.
+                        $entry = $claimed;
+                    } elseif ($state === 'awaiting') {
+                        $entry = ChargeLookup::answered_empty($entry, $now);
+                    }
+                    if (!ChargeLookup::is_open($entry, $now)) {
+                        continue;
+                    }
+                }
+                $entries[] = $entry;
+            }
+            if (!$present) {
+                return;
+            }
+            if ($state === 'found' || $state === 'mismatch') {
+                $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
+            }
+            if ($state === 'mismatch') {
+                $order->add_order_note(sprintf(
+                    /* translators: %s: UPayments order ID of the payment request. */
+                    __('SUPCheckout received no UPayments callback for a payment request on this order (order ID %s), and the automatic lookup returned a different payment. SUPCheckout did not use it and left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order.', 'supcheckout'),
+                    esc_html($claimed['requested'])
+                ));
+            }
+            self::save_lookups($order, $entries);
+        } finally {
+            OrderLock::release($order_id, $lock_token);
+        }
+    }
+
+    /**
+     * Stores the open lookups. When the last one ends without a track, the merchant gets
+     * the missing-callback note the Charge postponed. Caller holds the order lock.
+     */
+    private static function save_lookups($order, array $entries) {
+        ChargeLookup::store($order, $entries);
+        if ($entries === array() && (string) $order->get_meta(self::NO_CALLBACK_NOTED_META) === ChargeLookup::NOTE_PENDING) {
+            $order->update_meta_data(self::NO_CALLBACK_NOTED_META, 1);
+            if (Keys::is_our_gateway((string) $order->get_payment_method())
+                && !$order->is_paid()
+                && !self::is_refunded($order)
+                && !self::trusted_cursor_present($order)
+                && self::parse_track_id(Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META)) === null
+                && self::secondary_pending($order) === array()
+            ) {
+                self::add_missing_callback_note($order);
+            }
+        }
+        $order->save();
     }
 
     /**
@@ -791,6 +1011,7 @@ final class PaymentLifecycle {
             Keys::update_order_meta($fresh_order, self::TRUSTED_REQUESTED_META, $current_requested);
             Keys::delete_order_meta($fresh_order, self::UNVERIFIED_TRACK_META);
             Keys::delete_order_meta($fresh_order, self::UNVERIFIED_REQUESTED_META);
+            ChargeLookup::resolve($fresh_order, $current_requested);
             Keys::update_order_meta($fresh_order, self::PROVIDER_RESULT_META,
                 $transaction['result'] === null ? 'NULL' : (string) $transaction['result']
             );
@@ -1285,6 +1506,8 @@ final class PaymentLifecycle {
             $transaction = $rebound['transaction'];
             $payment_id = (string) $transaction['payment_id'];
             $existing_payment_id = (string) $fresh_order->get_transaction_id();
+            // Saved together with the capture that is recorded below.
+            ChargeLookup::resolve($fresh_order, $requested_order_id);
 
             if ($gateway_switched) {
                 self::record_unapplied_capture($fresh_order, $payment_id, 'gateway_changed');
