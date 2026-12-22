@@ -568,8 +568,7 @@ final class PaymentLifecycle {
             $trusted_requested = self::parse_generic_identifier(Keys::read_order_meta($order, self::TRUSTED_REQUESTED_META), 255);
             if ($trusted_requested === null || !hash_equals($current_requested, $trusted_requested)) {
                 if ($trusted_requested !== null) {
-                    // The customer started a new attempt; the earlier one may still capture.
-                    self::enqueue_secondary($order, $track_id, $trusted_requested);
+                    self::enqueue_replaced_attempt($order, $track_id, $trusted_requested);
                 }
                 self::reset_attempt_cursor_state($order);
                 self::log('reconcile_stale_trusted_attempt', 'warning');
@@ -906,6 +905,7 @@ final class PaymentLifecycle {
 
             // A new successful Charge attempt rewrote UPayments_order_id. The old
             // trusted cursor was authoritative only for that prior unpaid attempt.
+            self::enqueue_replaced_attempt($order, $trusted, $trusted_requested);
             self::reset_attempt_cursor_state($order);
         } else {
             $unverified_requested = Keys::read_order_meta($order, self::UNVERIFIED_REQUESTED_META);
@@ -1193,9 +1193,13 @@ final class PaymentLifecycle {
             return self::outcome('unchanged', $reason);
         }
         $classification = (string) $verification['classification'];
-        if ($classification === ProviderResult::PENDING || $classification === ProviderResult::INDETERMINATE) {
-            // The provider can still flip a NULL/pending result to CAPTURED (KNET
-            // cron, ~13 min); keep it for the bounded secondary retry.
+        $is_negative = $classification === ProviderResult::FAILED || $classification === ProviderResult::CANCELLED;
+        if ($classification === ProviderResult::PENDING || $classification === ProviderResult::INDETERMINATE
+            || ($is_negative && empty($verification['terminal']))
+        ) {
+            // The provider can still flip a NULL/pending result (KNET cron, ~13 min), or a
+            // decline or cancellation that is not final, to CAPTURED; keep it for the
+            // bounded secondary retry.
             self::log('secondary_pending');
             return self::outcome('unchanged', 'secondary_pending');
         }
@@ -1277,7 +1281,7 @@ final class PaymentLifecycle {
         $reason = is_array($outcome) && isset($outcome['reason']) ? (string) $outcome['reason'] : '';
         // A verified capture that WooCommerce could not record (a failing or throwing
         // payment_complete hook) is retried like a transient lookup failure.
-        // A bound PENDING/NULL result is retried too; reconcile_secondary() caps each
+        // A bound result that is not final is retried too; reconcile_secondary() caps each
         // queued track at MAX_RECONCILE_ATTEMPTS runs (and a cycle at
         // MAX_SECONDARY_CYCLE_RUNS), then notes the merchant once per track.
         return $reason === 'order_lock_contention'
@@ -1309,6 +1313,19 @@ final class PaymentLifecycle {
             }
         }
         return $pending;
+    }
+
+    /**
+     * A new Charge attempt is about to replace this trusted cursor. The earlier attempt
+     * may still capture, so its track moves to the bounded capture-only queue, unless
+     * UPayments has already given it a final result that is not a capture.
+     */
+    private static function enqueue_replaced_attempt($order, $track_id, $requested_order_id) {
+        $captured = Keys::read_order_meta($order, self::PROVIDER_RESULT_META) === 'CAPTURED';
+        if (!$captured && self::stored_result_is_final($order)) {
+            return;
+        }
+        self::enqueue_secondary($order, $track_id, $requested_order_id, $captured ? 'retry' : 'pending');
     }
 
     private static function enqueue_secondary($order, $track_id, $requested_order_id, $kind = 'retry') {

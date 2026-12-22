@@ -908,7 +908,7 @@ namespace {
     // H1: a non-captured result for a superseded attempt never changes the order.
     list($gateway, $order) = reset_fixture(582);
     $rotate($order, 'merchant-order-582-b');
-    set_provider_transaction($prior_tx($order, 'merchant-order-582', 'NOT CAPTURED', 'track-f', null));
+    set_provider_transaction(array('isTerminalStatus' => true) + $prior_tx($order, 'merchant-order-582', 'NOT CAPTURED', 'track-f', null));
     $out = PaymentLifecycle::process_secondary_capture($gateway, $order, 'track-f', 'merchant-order-582', 'webhook');
     same($out['reason'], 'secondary_not_captured', 'H1 superseded failure is ignored');
     same($order->get_status(), 'pending', 'H1 superseded failure leaves order pending');
@@ -1595,12 +1595,12 @@ namespace {
     same($order->notes, array('SUPCheckout dropped some queued UPayments payment checks for this order; review the UPayments merchant dashboard.'), 'U2 N-1 C1k the eviction after a concurrent enqueue leaves one generic per-order note (named track-a before U2)');
     ok($c_logged('secondary_evicted_track-a'), 'U2 N-1 C1k the evicted oldest track is logged');
 
-    // C1e (U1 A1-05 control): a bound FAILED or CANCELLED secondary result is
-    // terminal for that track and is still dropped without a retry.
+    // C1e (U1 A1-05 control): a bound FAILED or CANCELLED secondary result that UPayments
+    // flags as final is still dropped without a retry.
     foreach (array('NOT CAPTURED', 'CANCELLED') as $terminal_result) {
         list($gateway, $order) = reset_fixture(724);
         $rotate($order, 'merchant-order-724-b');
-        set_provider_transaction($prior_tx($order, 'merchant-order-724', $terminal_result, 'track-f', null));
+        set_provider_transaction(array('isTerminalStatus' => true) + $prior_tx($order, 'merchant-order-724', $terminal_result, 'track-f', null));
         $out = PaymentLifecycle::process_secondary_capture($gateway, $order, 'track-f', 'merchant-order-724', 'webhook');
         same($out, array('state' => 'unchanged', 'reason' => 'secondary_not_captured'), "U1 A1-05 C1e a {$terminal_result} secondary track reports secondary_not_captured");
         same($order->get_meta('_simplixpay_upayments_secondary_pending_v1'), '', "U1 A1-05 C1e a {$terminal_result} secondary track is not queued");
@@ -2650,18 +2650,80 @@ namespace {
     same(array($out['state'], $out['reason'], $order->get_status(), $nt_scheduled($nt_id)),
         array('unchanged', 'unexpected_http_404', 'pending', true), 'NT-3 an unknown transaction leaves the order pending and schedules a re-check');
 
-    // NT-4: an earlier attempt's negative result is dropped from the capture-only path at once.
+    // NT-4 (C4): an earlier attempt's negative result stays on the capture-only path's
+    // bounded window until UPayments flags it as final.
+    $nt_secondary_meta = '_simplixpay_upayments_secondary_pending_v1';
+    $nt_prior = function ($id, $result, $flag, $payment_id = null) use ($nt_tx) {
+        $order = \Simplixi\SUPCheckout\Payment\state()['orders'][$id];
+        $tx = $nt_tx($order, $result, $flag, 'track-nt', $payment_id);
+        $tx['merchant_requested_order_id'] = 'merchant-order-' . $id;
+        return $tx;
+    };
     foreach (array('NOT CAPTURED', 'FAILED', 'ERROR', 'CANCELED', 'FAILURE', 'CANCELLED') as $nt_result) {
-        list($gateway, $order) = reset_fixture(++$nt_id);
-        $nt_requested = $order->get_meta('UPayments_order_id');
-        $rotate($order, $nt_requested . '-b');
-        $tx = $nt_tx($order, $nt_result, false);
-        $tx['merchant_requested_order_id'] = $nt_requested;
-        set_provider_transaction($tx);
-        $out = PaymentLifecycle::route_callback($gateway, $order, 'track-nt', $nt_requested, 'webhook');
-        same(array($out['reason'], $order->get_meta('_simplixpay_upayments_secondary_pending_v1'), $c_secondary_scheduled($nt_id)),
-            array('secondary_not_captured', '', false), "NT-4 an earlier attempt's {$nt_result} is dropped at once");
+        foreach (array('absent', false, true) as $nt_flag) {
+            list($gateway, $order) = reset_fixture(++$nt_id);
+            $rotate($order, 'merchant-order-' . $nt_id . '-b');
+            set_provider_transaction($nt_prior($nt_id, $nt_result, $nt_flag));
+            $out = PaymentLifecycle::route_callback($gateway, $order, 'track-nt', 'merchant-order-' . $nt_id, 'webhook');
+            same(array($out['reason'], is_array($order->get_meta($nt_secondary_meta)), $c_secondary_scheduled($nt_id), $order->get_status(), $order->update_status_calls),
+                $nt_flag === true ? array('secondary_not_captured', false, false, 'pending', 0) : array('secondary_pending', true, true, 'pending', 0),
+                "NT-4 an earlier attempt's {$nt_result} with the flag " . var_export($nt_flag, true));
+        }
     }
+    // The window is the existing one: four runs, then one note; a capture inside it pays.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $rotate($order, 'merchant-order-' . $nt_id . '-b');
+    set_provider_transaction($nt_prior($nt_id, 'FAILED', false));
+    PaymentLifecycle::route_callback($gateway, $order, 'track-nt', 'merchant-order-' . $nt_id, 'webhook');
+    $nt_runs = 0;
+    while (is_array($order->get_meta($nt_secondary_meta)) && $nt_runs < 20) {
+        $nt_runs++;
+        $c_run_secondary($nt_id);
+    }
+    same(array($nt_runs, count($order->notes), $order->get_status()), array(4, 1, 'pending'), 'NT-4 a queued negative track gets four runs and one note');
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $rotate($order, 'merchant-order-' . $nt_id . '-b');
+    set_provider_transaction($nt_prior($nt_id, 'FAILED', false));
+    PaymentLifecycle::route_callback($gateway, $order, 'track-nt', 'merchant-order-' . $nt_id, 'webhook');
+    set_provider_transaction($nt_prior($nt_id, 'CAPTURED', true, 'pay-late'));
+    $c_run_secondary($nt_id);
+    same(array($order->get_status(), $order->get_transaction_id(), $order->payment_complete_calls), array('processing', 'pay-late', 1), 'NT-4 an earlier attempt that captures inside the window pays the order');
+    // Already paid by another attempt: the late capture is recorded for a manual refund.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $rotate($order, 'merchant-order-' . $nt_id . '-b');
+    set_provider_transaction($nt_prior($nt_id, 'FAILED', false));
+    PaymentLifecycle::route_callback($gateway, $order, 'track-nt', 'merchant-order-' . $nt_id, 'webhook');
+    $order->status = 'processing';
+    $order->transaction_id = 'pay-second';
+    $order->meta['_upay_verified_capture'] = 1;
+    set_provider_transaction($nt_prior($nt_id, 'CAPTURED', true, 'pay-late'));
+    $c_run_secondary($nt_id);
+    same(array($order->get_transaction_id(), $order->payment_complete_calls, $order->get_meta('_simplixpay_upayments_unapplied_captures_v1')), array('pay-second', 0, array('pay-late')), 'NT-4 a late capture on an order paid by another attempt is recorded, never applied');
+
+    // NT-4b: the customer pays again while the declined attempt is still being re-checked.
+    // The new attempt's callback replaces the cursor; the old track moves to the
+    // capture-only window unless its result was final.
+    foreach (array('FAILED', 'PENDING') as $nt_result) {
+        foreach (array(false, true) as $nt_flag) {
+            list($gateway, $order) = reset_fixture(++$nt_id);
+            $nt_webhook($gateway, $order, $nt_tx($order, $nt_result, $nt_flag, 'track-first'));
+            $rotate($order, 'merchant-order-' . $nt_id . '-b');
+            $nt_webhook($gateway, $order, $nt_tx($order, 'CAPTURED', true, 'track-second', 'pay-second'));
+            same(array($order->get_transaction_id(), $c_queue_pairs($order)),
+                array('pay-second', $nt_flag ? '' : array(array('track' => 'track-first', 'requested' => 'merchant-order-' . $nt_id))),
+                "NT-4b the first attempt's {$nt_result} track after a second attempt, final " . var_export($nt_flag, true));
+        }
+    }
+
+    // A capture WooCommerce could not record yet is final, but its money is not applied:
+    // it moves to the window too.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $c_trust($order, 'track-first', 'merchant-order-' . $nt_id);
+    $order->meta[$nt_result_meta] = 'CAPTURED';
+    $order->meta['_supcheckout_provider_terminal_v1'] = 1;
+    $rotate($order, 'merchant-order-' . $nt_id . '-b');
+    $nt_webhook($gateway, $order, $nt_tx($order, 'PENDING', false, 'track-second'));
+    same($c_queue_pairs($order), array(array('track' => 'track-first', 'requested' => 'merchant-order-' . $nt_id)), 'NT-4b an unapplied capture of the first attempt is not lost when a second attempt starts');
 
     // NT-5 (C2): a negative result without the flag fails the order as before, but stays
     // inside the bounded re-checks and the hourly sweep until the payment link has settled.
