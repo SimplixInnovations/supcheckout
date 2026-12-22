@@ -4,12 +4,14 @@ namespace Simplixi\SUPCheckout\Subscription;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Payment\OrderLock;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ProviderResult;
 use Simplixi\SUPCheckout\Payment\StatusVerifier;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 use Simplixi\SUPCheckout\Subscription\Cron\OpenCycles;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
+use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Quiesce;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -227,9 +229,13 @@ final class RenewalSettlement {
                 return OpenCycles::NOT_SAVED;
             }
         }
-        if (!CycleClaim::mark_resolved((string) $claim['cycle_key'], (string) $claim['owner_token'], $order_id, $payment_id)) {
+        // The parent first: a claim that is resolved is never looked at again.
+        if (!self::bill_parent($claim)
+            || !CycleClaim::mark_resolved((string) $claim['cycle_key'], (string) $claim['owner_token'], $order_id, $payment_id)
+        ) {
             return OpenCycles::NOT_SAVED;
         }
+        self::schedule_next($claim);
         if (!$has_order) {
             self::tell_parent($claim, sprintf(
                 /* translators: 1: amount, 2: currency code, 3: UPayments payment ID, 4: UPayments track ID, 5: order ID. */
@@ -265,6 +271,7 @@ final class RenewalSettlement {
         if (!CycleClaim::mark_not_charged((string) $claim['cycle_key'], (string) $claim['owner_token'])) {
             return self::NOT_FINAL;
         }
+        self::schedule_next($claim);
         if ($order !== null && $order->is_paid()) {
             return self::ENDED; // The merchant collected it another way and said so on the order.
         }
@@ -274,6 +281,53 @@ final class RenewalSettlement {
             esc_html((string) $claim['track_id'])
         ));
         return self::ENDED;
+    }
+
+    /**
+     * Moves the last billing date of the subscription to the start of the period that was paid.
+     * The next one is due one interval later, exactly where this period ends.
+     *
+     * @param array<string, mixed> $claim Claim.
+     * @return bool False when it could not be saved now.
+     */
+    private static function bill_parent(array $claim): bool {
+        $parent_id = (int) $claim['parent_order_id'];
+        $from_gmt = (string) $claim['cycle_due_gmt'];
+        $lock = OrderLock::acquire($parent_id);
+        if ($lock === null) {
+            return false;
+        }
+        try {
+            $parent = self::order($parent_id);
+            if ($parent === null) {
+                return true; // Deleted: there is nothing to renew any more.
+            }
+            if (BillingDates::set_billed_from($parent, $from_gmt)) {
+                $parent->save();
+                $parent = self::order($parent_id);
+            }
+            return $parent === null || BillingDates::is_billed_from($parent, $from_gmt);
+        } catch (\Throwable $e) {
+            self::log('parent_not_saved', (string) $claim['cycle_key']);
+            return false;
+        } finally {
+            OrderLock::release($parent_id, $lock);
+        }
+    }
+
+    /**
+     * Queues the next charge at its due date. The hourly enrollment does it too, so a failure
+     * only delays it.
+     *
+     * @param array<string, mixed> $claim Claim that has ended.
+     * @return void
+     */
+    private static function schedule_next(array $claim): void {
+        // While charges are blocked nothing is queued; the gate is asked again before a charge.
+        $parent = AutoDeductResultVerifier::can_verify_success() ? self::order((int) $claim['parent_order_id']) : null;
+        if ($parent !== null) {
+            LifecycleScheduler::schedule_resume($parent);
+        }
     }
 
     /**

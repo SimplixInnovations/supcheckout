@@ -234,6 +234,25 @@ final class Presentation {
         }
     }
 
+    /**
+     * The date the engine would charge next. A subscription it cannot read shows one interval
+     * after the start, as before; the engine sends no charge for it.
+     *
+     * @param \WC_Order $order      Subscription parent.
+     * @param \DateTime $started_at Start of the subscription.
+     * @param string    $plan       Plan.
+     * @param int       $interval   Interval.
+     * @return \DateTime|null
+     */
+    private static function next_billing_date($order, $started_at, $plan, $interval) {
+        try {
+            $due = BillingDates::next_due($order, $plan, $interval);
+        } catch (\Throwable $e) {
+            $due = null;
+        }
+        return $due ?? Scheduler::getNextBillingDate($started_at, $plan, $interval);
+    }
+
     /** @return void */
     public static function render_admin_order_summary($order) {
         if (!$order instanceof \WC_Order) {
@@ -275,7 +294,7 @@ final class Presentation {
         if (!empty($last_billed) && !$last_billed_dt) {
             return;
         }
-        $next_billing_dt = Scheduler::getNextBillingDate($started_at, $plan, $interval);
+        $next_billing_dt = self::next_billing_date($order, $started_at, $plan, $interval);
         if (!$next_billing_dt) {
             return;
         }
@@ -426,7 +445,7 @@ final class Presentation {
         if (!empty($last_billed) && !$last_billed_dt) {
             return;
         }
-        $next_billing_dt = Scheduler::getNextBillingDate($started_at, $plan, $interval);
+        $next_billing_dt = self::next_billing_date($order, $started_at, $plan, $interval);
         if (!$next_billing_dt) {
             return;
         }

@@ -7,10 +7,17 @@ defined('ABSPATH') || exit;
 use Simplixi\SUPCheckout\Subscription\Cron\Scheduler;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
-/** When a subscription parent is due next, by its own dates. */
+/**
+ * When a subscription parent is due next, by its own dates.
+ *
+ * All of it is in the time zone of the store. "One month later" depends on the zone at the end
+ * of a month (22:00 on 31 January in UTC is 1 February in Kuwait), and the saved date of the
+ * last billing is in the store's time, as the official UPayments plugin writes it.
+ */
 final class BillingDates {
     /** Earlier years are placeholders ("0000-00-00") or damaged data. */
     private const EARLIEST_YEAR = 2000;
+    private const LAST_BILLED = '_upay_last_billed_at';
 
     /**
      * @param \WC_Order $order    Subscription parent.
@@ -21,17 +28,14 @@ final class BillingDates {
      *                                   guess could charge the customer early or twice.
      */
     public static function next_due($order, string $plan, int $interval): ?\DateTime {
-        $start = Keys::read_order_meta($order, '_upay_last_billed_at')
+        $start = Keys::read_order_meta($order, self::LAST_BILLED)
             ?: $order->get_date_paid()
             ?: $order->get_date_completed()
             ?: $order->get_date_created();
         if (!$start) {
             return null;
         }
-        $start = $start instanceof \DateTimeInterface
-            ? new \DateTime($start->format('Y-m-d H:i:s'), $start->getTimezone())
-            : self::parse($start);
-        $due = self::after($start, $plan, $interval);
+        $due = self::after($start instanceof \DateTimeInterface ? $start : self::parse($start), $plan, $interval);
         if ($due === null) {
             throw new \UnexpectedValueException('unreadable_plan');
         }
@@ -39,14 +43,51 @@ final class BillingDates {
     }
 
     /**
-     * @param \DateTime $start    Start of a period.
-     * @param string    $plan     Plan.
-     * @param int       $interval Interval.
+     * @param \DateTimeInterface $start    Start of a period.
+     * @param string             $plan     Plan.
+     * @param int                $interval Interval.
      * @return \DateTime|null Its end; null for a plan or interval that gives no later date.
      */
-    public static function after(\DateTime $start, string $plan, int $interval): ?\DateTime {
+    public static function after(\DateTimeInterface $start, string $plan, int $interval): ?\DateTime {
+        $start = self::local($start->getTimestamp());
         $end = $interval > 0 ? Scheduler::getNextBillingDate($start, $plan, $interval) : null;
         return $end !== null && $end > $start ? $end : null;
+    }
+
+    /**
+     * Records that a subscription is billed from a date on. Its next due date is then one
+     * interval later. An earlier date never replaces a later one.
+     *
+     * @param \WC_Order $order  Subscription parent, under its lock. The caller saves it.
+     * @param string    $from_gmt MySQL datetime, GMT.
+     * @return bool Whether the order changed.
+     */
+    public static function set_billed_from($order, string $from_gmt): bool {
+        if (self::is_billed_from($order, $from_gmt)) {
+            return false;
+        }
+        Keys::update_order_meta($order, self::LAST_BILLED, self::local((int) strtotime($from_gmt . ' UTC'))->format('Y-m-d H:i:s'));
+        return true;
+    }
+
+    /**
+     * @param \WC_Order $order    Subscription parent.
+     * @param string    $from_gmt MySQL datetime, GMT.
+     * @return bool Whether the saved billing date is that one or a later one.
+     */
+    public static function is_billed_from($order, string $from_gmt): bool {
+        try {
+            $billed = self::parse(Keys::read_order_meta($order, self::LAST_BILLED))->getTimestamp();
+        } catch (\UnexpectedValueException $e) {
+            return false;
+        }
+        // The hour that a clock change repeats has one text and two times.
+        $from = self::local((int) strtotime($from_gmt . ' UTC'))->format('Y-m-d H:i:s');
+        return $billed >= self::parse($from)->getTimestamp();
+    }
+
+    private static function local(int $timestamp): \DateTime {
+        return (new \DateTime('@' . $timestamp))->setTimezone(wp_timezone());
     }
 
     /**
@@ -59,7 +100,7 @@ final class BillingDates {
         if ($parts === null || $parts['error_count'] > 0 || $parts['warning_count'] > 0 || $parts['year'] < self::EARLIEST_YEAR) {
             throw new \UnexpectedValueException('unreadable_billing_date');
         }
-        return new \DateTime($date);
+        return new \DateTime($date, wp_timezone());
     }
 
     private function __construct() {}
