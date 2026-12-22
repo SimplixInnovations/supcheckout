@@ -2244,10 +2244,14 @@ namespace {
     PaymentLifecycle::note_missing_callback(839);
     same(array(count($foreign->notes), $foreign->get_meta('_supcheckout_no_callback_noted_v1')), array(0, 1), 'batch 4 N-2 S5d an order paid by another gateway is a permanent rejection: flagged, no note');
 
-    // S5c (U2 review M-3): an order whose reconcile event is not overdue is marked
-    // swept without a lookup, so it does not hold a never-swept slot; an event overdue
-    // by more than an hour is treated as lost and the order is swept.
+    // S5c (U2 review M-3): an order whose reconcile event is not overdue takes no place in
+    // the batch, and since review finding 17 it keeps its own six-hour slot too; an event
+    // overdue by more than an hour is treated as lost and the order is swept.
     $gateway = $u2_reset();
+    foreach (range(1060, 1071) as $id) {
+        $u2_unverified($u2_order($id), 'track-' . $id);
+        \Simplixi\SUPCheckout\Payment\state()['scheduled']['simplixpay_upayments_reconcile_order|[' . $id . ']'] = time() + 60;
+    }
     $due = $u2_order(838);
     $u2_unverified($due, 'track-due');
     \Simplixi\SUPCheckout\Payment\state()['scheduled']['simplixpay_upayments_reconcile_order|[838]'] = time() + 60;
@@ -2256,7 +2260,7 @@ namespace {
     \Simplixi\SUPCheckout\Payment\state()['scheduled']['simplixpay_upayments_reconcile_order|[839]'] = time() - 2 * 3600;
     $u2_provider(array('track-lost-event' => transaction_for($lost_event, 'CAPTURED', 'track-lost-event', 'pay-lost-event')));
     same($u2_sweep(), array('track-lost-event'), 'U2 review M-3 S5c only the order whose event is overdue by more than an hour is looked up');
-    ok((int) $due->get_meta($u2_checked) > 0, 'U2 review M-3 S5c an order with a pending event is still marked swept (it was not at cf2a31b)');
+    same($due->get_meta($u2_checked), '', 'review finding 17 S5c an order with a pending event is not marked swept, and 13 of them do not hold the batch');
     same(array($due->get_status(), $due->payment_complete_calls), array('pending', 0), 'U2 review M-3 S5c the order with a pending event is left to that event');
     same(array($lost_event->get_status(), $lost_event->payment_complete_calls), array('processing', 1), 'U2 review M-3 S5c the order whose event was lost is completed once by the sweep (skipped at cf2a31b)');
 
@@ -2967,6 +2971,15 @@ namespace {
         $order->meta[$nt_final_meta] = $nt_marker;
         same(array($nt_sweep($nt_tx($order, 'PENDING', false)), $order->get_meta($nt_result_meta), $order->get_meta($nt_final_meta)), array(1, 'PENDING', ''), 'NT-5.13 a marker that does not name the current track is not final: ' . var_export($nt_marker, true));
     }
+
+    // 14 (review finding 17): a sweep that leaves the order to its scheduled re-check does
+    // not use up the order's six-hour slot.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $u2_unverified($order, 'track-nt');
+    \Simplixi\SUPCheckout\Payment\wp_schedule_single_event(time() + 60, 'simplixpay_upayments_reconcile_order', array($nt_id));
+    same(array($nt_sweep($nt_tx($order, 'PENDING')), $order->get_meta($nt_checked_meta)), array(0, ''), 'NT-5.14 a sweep that finds a scheduled re-check records no sweep time');
+    \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($nt_id);
+    same($nt_sweep($nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late')), 1, 'NT-5.14 the next sweep checks the order when that re-check was lost');
 
     // NT-6 (C3): a cancellation that is not final fails the order instead of cancelling it,
     // so it stays payable and inside the sweep. The customer still lands on checkout with

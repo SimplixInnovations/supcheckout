@@ -28,6 +28,8 @@ final class ReconciliationSweep {
     public const HOOK = 'supcheckout_reconciliation_sweep';
     private const GROUP = 'supcheckout';
     private const BATCH = 10;
+    // Rows read per query: orders left to their scheduled check take no place in the batch.
+    private const SCAN = 50;
     public const LOOKBACK_SECONDS = 172800;
     private const RECHECK_AFTER_SECONDS = 21600;
     private const NO_CALLBACK_AFTER_SECONDS = 1800;
@@ -139,6 +141,7 @@ final class ReconciliationSweep {
      * whose callback was never verified, then declines, so a busy hour of declines never
      * keeps the others from their re-check. Within a group, never-swept orders first, then orders whose last
      * sweep is older than the recheck window; oldest first within each query.
+     * An order with a live scheduled check is skipped and keeps its slot.
      *
      * @return list<int>
      */
@@ -147,14 +150,14 @@ final class ReconciliationSweep {
         $ids = array();
         foreach (PaymentLifecycle::SWEEP_GROUPS as $group => $status) {
             foreach (array(null, time() - self::RECHECK_AFTER_SECONDS) as $checked_before) {
-                $room = self::BATCH - count($ids);
-                if ($room <= 0) {
-                    return $ids;
-                }
                 $meta_query = PaymentLifecycle::sweep_candidate_meta_query($group, $checked_before);
-                foreach (self::query(array($status), $since, $meta_query, $room) as $order_id) {
-                    if (!in_array($order_id, $ids, true)) {
-                        $ids[] = $order_id;
+                foreach (self::query(array($status), $since, $meta_query, self::SCAN) as $order_id) {
+                    if (in_array($order_id, $ids, true) || PaymentLifecycle::has_live_scheduled_check($order_id)) {
+                        continue;
+                    }
+                    $ids[] = $order_id;
+                    if (count($ids) >= self::BATCH) {
+                        return $ids;
                     }
                 }
             }

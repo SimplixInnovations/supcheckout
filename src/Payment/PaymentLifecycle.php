@@ -188,9 +188,10 @@ final class PaymentLifecycle {
     }
 
     /**
-     * One hourly-sweep candidate. The sweep time is recorded first, so a candidate
-     * that keeps failing still rotates out of the batch, and any failure is isolated
-     * so one order cannot abort the run (A6-04).
+     * One hourly-sweep candidate. The sweep time is recorded before the check, so a
+     * candidate that keeps failing still rotates out of the batch, and any failure is
+     * isolated so one order cannot abort the run (A6-04). An order left to its scheduled
+     * check keeps its slot: if WP-Cron loses that check, the next sweep takes over.
      *
      * @param int $order_id WooCommerce order ID.
      * @return void
@@ -205,15 +206,12 @@ final class PaymentLifecycle {
             if (!is_object($order) || !method_exists($order, 'update_meta_data') || !method_exists($order, 'save')) {
                 return;
             }
-            $order->update_meta_data(self::SWEEP_CHECKED_META, time());
-            $order->save();
-            // A scheduled check owns the order, unless it is overdue by more than an
-            // hour: WP-Cron then lost it (no traffic, a failed run) and the sweep takes over.
-            $scheduled = self::next_scheduled(self::RECONCILE_HOOK, array($order_id));
-            if ($scheduled !== false && $scheduled[0] >= time() - self::SWEEP_LOST_EVENT_SECONDS) {
+            if (self::has_live_scheduled_check($order_id)) {
                 return;
             }
-            if ($scheduled !== false) {
+            $order->update_meta_data(self::SWEEP_CHECKED_META, time());
+            $order->save();
+            if (self::has_scheduled_reconciliation($order_id)) {
                 // U2 N-1: a lost event left scheduled makes schedule_reconciliation() answer
                 // "already scheduled" forever, freezing the retry budget. Remove it, so the
                 // order's normal bounded scheduling resumes from its stored attempt count.
@@ -223,6 +221,18 @@ final class PaymentLifecycle {
         } catch (\Throwable $e) {
             self::log('sweep_order_exception', 'warning');
         }
+    }
+
+    /**
+     * A scheduled check owns the order, unless it is overdue by more than an hour: WP-Cron
+     * then lost it (no traffic, a failed run) and the sweep takes over.
+     *
+     * @param int $order_id WooCommerce order ID.
+     * @return bool
+     */
+    public static function has_live_scheduled_check($order_id) {
+        $scheduled = self::next_scheduled(self::RECONCILE_HOOK, array((int) $order_id));
+        return $scheduled !== false && $scheduled[0] >= time() - self::SWEEP_LOST_EVENT_SECONDS;
     }
 
     /**
