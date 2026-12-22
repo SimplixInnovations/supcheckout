@@ -201,6 +201,14 @@
     },
     {
         "kind": "action",
+        "hook": "supcheckout_renewal_card_capture",
+        "priority": 10,
+        "accepted_args": 2,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
         "hook": "upay_process_subscriptions",
         "priority": 10,
         "accepted_args": 1,
@@ -1086,6 +1094,14 @@
     {
         "kind": "hook_reference",
         "type": "action",
+        "hook": "supcheckout_renewal_card_capture",
+        "priority": 10,
+        "accepted_args": 2,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
         "hook": "supcheckout_takeover_copy_batch",
         "priority": 10,
         "accepted_args": 1,
@@ -1602,6 +1618,14 @@
     {
         "kind": "schedule_reference",
         "function": "as_has_scheduled_action",
+        "hook": "supcheckout_renewal_card_capture",
+        "group": "supcheckout",
+        "args": "[order_id:int,run:int]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_has_scheduled_action",
         "hook": "supcheckout_takeover_copy_batch",
         "group": "supcheckout",
         "args": "[]",
@@ -1648,6 +1672,14 @@
         "hook": "supcheckout_reconciliation_sweep",
         "group": "supcheckout",
         "args": "[0:expr(self::LOOKUPS_ONLY)]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_schedule_single_action",
+        "hook": "supcheckout_renewal_card_capture",
+        "group": "supcheckout",
+        "args": "[order_id:int,run:int]",
         "contexts": "static"
     },
     {

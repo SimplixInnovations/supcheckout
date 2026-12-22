@@ -561,7 +561,7 @@ final class Presentation {
             echo '—';
             return;
         }
-        echo '<span class="upay-status upay-status-' . esc_attr($status) . '">' . esc_html(RenewalCardCapture::needs_card($order) ? self::card_needed_label() : self::subscription_status_label($status)) . '</span>';
+        echo '<span class="upay-status upay-status-' . esc_attr($status) . '">' . (RenewalCardCapture::needs_card($order) ? esc_html(self::card_needed_label()) : esc_html(self::subscription_status_label($status))) . '</span>';
     }
 
     /** @return array<string, string> */

@@ -503,4 +503,17 @@ final class RenewalCardCaptureTest extends TestCase {
 
         $this->assert_needs_card(0);
     }
+
+    public function test_the_payment_lifecycle_registers_the_background_job(): void {
+        $GLOBALS['supcheckout_test_action_calls'] = array();
+        $booted = new \ReflectionProperty(\Simplixi\SUPCheckout\Payment\PaymentLifecycle::class, 'bootstrapped');
+        if (\PHP_VERSION_ID < 80100) {
+            $booted->setAccessible(true);
+        }
+        $booted->setValue(null, false);
+
+        \Simplixi\SUPCheckout\Payment\PaymentLifecycle::bootstrap();
+
+        self::assertContains(array('supcheckout_renewal_card_capture', array(RenewalCardCapture::class, 'run'), 10, 2), $GLOBALS['supcheckout_test_action_calls']);
+    }
 }

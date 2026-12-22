@@ -99,6 +99,8 @@ require_once dirname(__DIR__, 2) . '/src/Subscription/AutoDeductResultVerifier.p
 // The admin box mirrors the parent's paused note (review I1).
 require_once dirname(__DIR__, 2) . '/src/Subscription/Scheduling/LifecycleScheduler.php';
 require_once dirname(__DIR__, 2) . '/src/Payment/OrderMetaQuery.php';
+// Presentation asks whether a subscription has no renewal card (A1-08).
+require_once dirname(__DIR__, 2) . '/src/Subscription/RenewalCardCapture.php';
 require_once dirname(__DIR__, 2) . '/src/Subscription/Presentation.php';
 require_once dirname(__DIR__, 2) . '/src/Subscription/Composition.php';
 require_once dirname(__DIR__, 2) . '/src/Subscription/ProductTypeHooks.php';

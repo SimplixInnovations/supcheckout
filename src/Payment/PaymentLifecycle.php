@@ -122,6 +122,7 @@ final class PaymentLifecycle {
             add_action($hook, array(__CLASS__, 'reconcile_secondary'), 10, 1);
         }
         ReconciliationSweep::register();
+        RenewalCardCapture::register();
     }
 
     /**
