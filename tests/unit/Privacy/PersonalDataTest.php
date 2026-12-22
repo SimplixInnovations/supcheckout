@@ -94,6 +94,30 @@ final class PersonalDataTest extends TestCase {
         self::assertSame(array('_upay_customer_token_v2_b1_' . str_repeat('a', 32)), array_keys($store->user_meta[7]), 'page two leaves the user record alone');
     }
 
+    public function test_erase_removes_the_card_digests_and_the_tokens_a_card_needed_subscription_cannot_use(): void {
+        $store = self::store();
+        $digests = array(
+            '_supcheckout_card_baseline_v1' => array('requested' => 'a', 'digests' => array(str_repeat('d', 64))),
+            '_supcheckout_attempt_plans_v1' => array('a' => array('plan' => 'monthly', 'interval' => '1', 'card' => str_repeat('e', 64))),
+        );
+        $plan = array('_upay_subscription_plan' => 'monthly', '_upay_customer_unique_token' => self::CUSTOMER);
+        $store->orders[101] = new FakeOrder(101, $digests + $plan + array('_upay_subscription_status' => 'active', '_supcheckout_save_card_charge_v1' => '1700000000'));
+        $store->orders[102] = new FakeOrder(102, $plan + array('_upay_subscription_status' => 'paused', '_supcheckout_renewal_card_state_v1' => 'needs_reauth'));
+
+        $export = json_encode(PersonalData::export_with($store, self::EMAIL, 1));
+        self::assertStringNotContainsString(str_repeat('d', 64), $export);
+        self::assertStringNotContainsString(str_repeat('e', 64), $export);
+        $result = PersonalData::erase_with($store, self::EMAIL, 1);
+
+        self::assertTrue($result['items_removed']);
+        foreach (array_keys($digests) as $key) {
+            self::assertArrayNotHasKey($key, $store->orders[101]->meta);
+        }
+        self::assertArrayHasKey('_supcheckout_save_card_charge_v1', $store->orders[101]->meta, 'the time keeps an open card check safe');
+        self::assertArrayHasKey('_upay_customer_unique_token', $store->orders[101]->meta, 'an active subscription keeps its tokens');
+        self::assertArrayNotHasKey('_upay_customer_unique_token', $store->orders[102]->meta, 'without a card this subscription cannot renew');
+    }
+
     public function test_erase_removes_tokens_under_both_names_and_keeps_payment_references(): void {
         $store = self::store();
         $key = '_upay_customer_token_v2_b1_' . str_repeat('a', 32);

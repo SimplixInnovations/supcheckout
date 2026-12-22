@@ -189,4 +189,57 @@ final class SubscriptionActionsTest extends TestCase {
             self::assertSame(array(), $order->writes, 'no meta write or save');
         }
     }
+
+    /** A paused subscription of the signed-in customer 7. */
+    private function paused_subscription(string $card_state): \WC_Order {
+        require_once dirname(__DIR__, 2) . '/support/wc-order-revalidation-fixture.php';
+        $order = new class() extends \WC_Order {
+            public function get_user_id() { return 7; }
+        };
+        $order->set_id(44);
+        $order->set_payment_method('upayments');
+        $order->set_meta(array(
+            '_upay_subscription_plan' => 'monthly',
+            '_upay_subscription_interval' => 1,
+            '_upay_subscription_status' => 'paused',
+            '_supcheckout_renewal_card_state_v1' => $card_state,
+        ));
+        $GLOBALS['supcheckout_test_status_orders'][44] = $order;
+        return $order;
+    }
+
+    /** @return array{0: string, 1: string} The customer's notice: text, type. */
+    private function act(string $action): array {
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = array('upay_action' => $action, 'order_id' => '44', '_wpnonce' => 'n');
+        $GLOBALS['supcheckout_test_subscription_presentation']['notices'] = array();
+        try {
+            SubscriptionActions::handle();
+        } catch (\SUPCheckout_Test_Redirect $redirect) {
+            return $GLOBALS['supcheckout_test_subscription_presentation']['notices'][0];
+        }
+        self::fail('every accepted or refused action redirects');
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function test_resume_is_refused_while_card_is_needed(): void {
+        $order = $this->paused_subscription('needs_reauth');
+
+        self::assertSame(array('Buy this subscription again to continue it. You were not charged for a renewal.', 'error'), $this->act('resume'));
+        self::assertSame('paused', $order->get_meta('_upay_subscription_status'));
+        self::assertSame(0, $order->saves);
+
+        self::assertSame('success', $this->act('unsubscribe')[1], 'the customer can still cancel');
+        self::assertSame('cancelled', $order->get_meta('_upay_subscription_status'));
+    }
+
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function test_a_subscription_with_a_recorded_card_can_be_resumed(): void {
+        $order = $this->paused_subscription('recorded');
+
+        self::assertSame('success', $this->act('resume')[1]);
+        self::assertSame('active', $order->get_meta('_upay_subscription_status'));
+    }
 }

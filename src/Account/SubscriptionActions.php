@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Account;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
@@ -86,8 +87,10 @@ final class SubscriptionActions {
         $transition_allowed = ($action === 'unsubscribe' && in_array($current_status, array('active', 'paused'), true))
             || ($action === 'pause' && $current_status === 'active')
             || ($action === 'resume' && $current_status === 'paused');
-        if (!$transition_allowed) {
-            wc_add_notice(__('Invalid subscription state transition.', 'supcheckout'), 'error');
+        // Without a renewal card there is nothing to resume (A1-08); unsubscribe still works.
+        $card_needed = $action !== 'unsubscribe' && RenewalCardCapture::needs_card($order);
+        if (!$transition_allowed || $card_needed) {
+            wc_add_notice($card_needed ? RenewalCardCapture::customer_text() : __('Invalid subscription state transition.', 'supcheckout'), 'error');
             wp_safe_redirect(wc_get_account_endpoint_url('view-order') . $order_id);
             exit;
         }

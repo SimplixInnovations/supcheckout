@@ -2,7 +2,10 @@
 
 namespace Simplixi\SUPCheckout\Privacy;
 
+use Simplixi\SUPCheckout\Payment\AttemptPlan;
 use Simplixi\SUPCheckout\Payment\ChargeLookup;
+use Simplixi\SUPCheckout\Subscription\RenewalCardBaseline;
+use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 defined('ABSPATH') || exit;
@@ -15,7 +18,8 @@ defined('ABSPATH') || exit;
  *   site and credential scope), under its legacy and SUPCheckout names;
  * - the UPayments card token and customer token kept on each order;
  * - erased only: the payment-session identifiers an order keeps for up to 48 hours to find
- *   a payment whose callback was lost (Payment\ChargeLookup);
+ *   a payment whose callback was lost (Payment\ChargeLookup), and the keyed card digests of
+ *   an unfinished payment (Subscription\RenewalCardBaseline, Payment\AttemptPlan);
  * - read-only: the customer token another plugin saved in the user profile
  *   (Keys::official_only()['user_meta']; the UPayments plugin writes it). The key is not
  *   namespaced, so the token is labelled as the UPayments plugin's data only when the store
@@ -258,6 +262,14 @@ final class PersonalData {
             $order->save();
             $result['items_removed'] = true;
         }
+        // Digests that compare saved cards; an unfinished card check then ends as "Card needed".
+        foreach (array(RenewalCardBaseline::META, AttemptPlan::META) as $digests) {
+            if ($order->get_meta($digests) !== '') {
+                $order->delete_meta_data($digests);
+                $order->save();
+                $result['items_removed'] = true;
+            }
+        }
         $has_tokens = self::order_value($order, '_upay_credit_card_token') !== '' || self::order_value($order, '_upay_customer_unique_token') !== '';
         if ($has_tokens && self::is_active_subscription($order)) {
             $result['items_retained'] = true;
@@ -327,7 +339,8 @@ final class PersonalData {
         if (self::order_value($order, 'UPayments_AutoDeduction') === 'yes') {
             return false;
         }
-        return self::order_value($order, '_upay_subscription_status') !== 'cancelled';
+        // Without a renewal card (A1-08) there is nothing the tokens could renew.
+        return self::order_value($order, '_upay_subscription_status') !== 'cancelled' && !RenewalCardCapture::needs_card($order);
     }
 
     /**

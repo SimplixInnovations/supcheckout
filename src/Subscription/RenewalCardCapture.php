@@ -59,6 +59,12 @@ final class RenewalCardCapture
             && Keys::read_order_meta($order, '_upay_subscription_status') !== 'cancelled';
     }
 
+    /** What the customer can do about it. */
+    public static function customer_text(): string
+    {
+        return __('Buy this subscription again to continue it. You were not charged for a renewal.', 'supcheckout');
+    }
+
     /**
      * Stage which attempt was captured, for a subscription without a renewal card. The caller
      * is recording the verified capture and saves the order.
@@ -102,10 +108,15 @@ final class RenewalCardCapture
         ) {
             return;
         }
-        for ($run = 1; $run <= self::LAST_RUN; $run++) {
-            if (as_has_scheduled_action(self::JOB, self::args((int) $order->get_id(), $run), ActionSchedulerBridge::GROUP)) {
-                return;
+        try {
+            for ($run = 1; $run <= self::LAST_RUN; $run++) {
+                if (as_has_scheduled_action(self::JOB, self::args((int) $order->get_id(), $run), ActionSchedulerBridge::GROUP)) {
+                    return;
+                }
             }
+        } catch (\Throwable $e) {
+            // The next hourly pass asks again.
+            return;
         }
         self::queue((int) $order->get_id(), self::closing_run(), 0);
     }

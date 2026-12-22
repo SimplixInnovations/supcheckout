@@ -281,7 +281,8 @@ final class Presentation {
         }
         $raw_status = Keys::read_order_meta($order, '_upay_subscription_status');
         $raw_status = is_string($raw_status) ? $raw_status : '';
-        $status_label = self::subscription_status_label($raw_status);
+        $card_needed = RenewalCardCapture::needs_card($order);
+        $status_label = $card_needed ? self::card_needed_label() : self::subscription_status_label($raw_status);
         if ($raw_status === 'active' || $raw_status === 'paused' || $raw_status === 'cancelled') {
             $status = '<span class="upay-status-' . esc_attr($raw_status) . '">' . esc_html($status_label) . '</span>';
         } else {
@@ -309,7 +310,12 @@ final class Presentation {
         if ($auto_deduction === 'yes' && empty($last_billed_dt)) {
             echo '<p><strong>' . esc_html__('Auto Deduction Order', 'supcheckout') . ':</strong> ' . esc_html__('Yes', 'supcheckout') . '</p>';
         } else {
-            if ($raw_status !== 'cancelled' && !AutoDeductResultVerifier::can_verify_success()) {
+            if ($card_needed) {
+                // A1-08: no renewal can happen without a card.
+                echo '<p><strong>' . esc_html__('Automatic Renewal', 'supcheckout') . ':</strong> '
+                    . esc_html__('Paused. SUPCheckout has no card for this subscription. The customer has to buy it again to continue it.', 'supcheckout')
+                    . '</p>';
+            } elseif ($raw_status !== 'cancelled' && !AutoDeductResultVerifier::can_verify_success()) {
                 // Fix A1-01: no automatic charge will happen, so no "Next Billing Date". The
                 // box mirrors the parent's note: when an earlier automatic charge may have
                 // debited the customer, check the UPayments dashboard before collecting.
@@ -426,6 +432,7 @@ final class Presentation {
         }
         $plan_labels = self::subscription_plan_labels();
         $interval_labels = self::subscription_interval_labels();
+        $card_needed = RenewalCardCapture::needs_card($order);
         ?>
         <section class="woocommerce-subscription-details">
             <h2><?php esc_html_e('Subscription Details', 'supcheckout'); ?></h2>
@@ -436,7 +443,9 @@ final class Presentation {
                     <tr><th style="border: 1px solid;"><?php esc_html_e('Started On', 'supcheckout'); ?></th><td style="border: 1px solid;"><?php echo esc_html(self::format_date_time($started_at)); ?></td></tr>
                     <?php if (Keys::read_order_meta($order, 'UPayments_AutoDeduction') !== 'yes') { ?>
                         <tr><th style="border: 1px solid;"><?php esc_html_e('Last Billed On', 'supcheckout'); ?></th><td style="border: 1px solid;"><?php echo esc_html($last_billed_dt ? self::format_date_time($last_billed_dt) : '-'); ?></td></tr>
-                        <?php if (!AutoDeductResultVerifier::can_verify_success()) { ?>
+                        <?php if ($card_needed) { ?>
+                            <tr><th style="border: 1px solid;"><?php esc_html_e('Subscription Status', 'supcheckout'); ?></th><td style="border: 1px solid;"><strong><?php echo esc_html(self::card_needed_label()); ?></strong><br><?php echo esc_html(RenewalCardCapture::customer_text()); ?></td></tr>
+                        <?php } elseif (!AutoDeductResultVerifier::can_verify_success()) { ?>
                             <tr><th style="border: 1px solid;"><?php esc_html_e('Automatic Renewal', 'supcheckout'); ?></th><td style="border: 1px solid;"><?php esc_html_e('Paused. Renewals are not charged to your card automatically.', 'supcheckout'); ?></td></tr>
                         <?php } else { ?>
                             <tr><th style="border: 1px solid;"><?php esc_html_e('Next Billing Date', 'supcheckout'); ?></th><td style="border: 1px solid;"><?php echo esc_html($next_billing_dt->format('Y-m-d H:i:s')); ?></td></tr>
@@ -469,6 +478,11 @@ final class Presentation {
                 </form>
             </div>
         </details>
+        <?php
+        if ($card_needed) {
+            return;
+        }
+        ?>
         <form method="post" class="upay-subscription-actions" action="<?php echo esc_url($form_action); ?>">
             <input type="hidden" name="<?php echo esc_attr($action_field); ?>" value="<?php echo esc_attr($action); ?>" />
             <input type="hidden" name="order_id" value="<?php echo esc_attr((string) $order->get_id()); ?>" />
@@ -547,7 +561,7 @@ final class Presentation {
             echo '—';
             return;
         }
-        echo '<span class="upay-status upay-status-' . esc_attr($status) . '">' . esc_html(self::subscription_status_label($status)) . '</span>';
+        echo '<span class="upay-status upay-status-' . esc_attr($status) . '">' . esc_html(RenewalCardCapture::needs_card($order) ? self::card_needed_label() : self::subscription_status_label($status)) . '</span>';
     }
 
     /** @return array<string, string> */
@@ -613,6 +627,11 @@ final class Presentation {
             return true;
         }
         return function_exists('wc_get_screen_ids') && in_array($screen_id, (array) wc_get_screen_ids(), true);
+    }
+
+    /** @return string Shown instead of the stored status while a subscription has no renewal card. */
+    private static function card_needed_label() {
+        return __('Card needed', 'supcheckout');
     }
 
     /** @param string $status @return string */

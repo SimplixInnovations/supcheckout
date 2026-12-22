@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Subscription\Scheduling;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
+use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
@@ -102,6 +103,7 @@ final class HistoricalEnrollment
                 $stats['skipped']++;
                 continue;
             }
+            RenewalCardCapture::settle_overdue($order);
             if (!AutoDeductResultVerifier::can_verify_success()) {
                 // Automatic renewal charges are blocked (fix A1-01): no due-parent action is
                 // queued; the merchant is told once on the parent.

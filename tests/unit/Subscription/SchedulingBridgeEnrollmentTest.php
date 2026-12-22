@@ -191,4 +191,41 @@ final class SchedulingBridgeEnrollmentTest extends TestCase
         self::assertTrue($stats['complete']);
         self::assertLessThanOrEqual(HistoricalEnrollment::BATCH_SIZE, $stats['scanned']);
     }
+
+    public function test_card_needed_parent_is_not_enrolled(): void
+    {
+        $order = $this->make_parent(array('meta' => array(
+            'UPayments_AutoDeduction' => 'no',
+            '_upay_subscription_status' => 'paused',
+            '_supcheckout_renewal_card_state_v1' => 'needs_reauth',
+            '_upay_subscription_plan' => 'monthly',
+            '_upay_subscription_interval' => '1',
+        )));
+
+        self::assertFalse(HistoricalEnrollment::parent_qualifies($order));
+        $stats = HistoricalEnrollment::enroll_slice(array($order), true);
+
+        self::assertSame(1, $stats['skipped']);
+        self::assertSame(array(), $GLOBALS['supcheckout_as_calls']['scheduled']);
+    }
+
+    public function test_the_hourly_pass_settles_a_subscription_whose_card_check_was_lost(): void
+    {
+        $meta = array(
+            'UPayments_AutoDeduction' => 'no',
+            '_upay_subscription_status' => 'active',
+            '_upay_subscription_plan' => 'monthly',
+            '_upay_subscription_interval' => '1',
+        );
+        $before = $this->make_parent(array('meta' => $meta));
+        $lost = $this->make_parent(array('meta' => $meta + array(
+            '_supcheckout_captured_attempt_v1' => array('requested' => 'attempt-1', 'saved' => true, 'at' => time() - 90000),
+        )));
+
+        HistoricalEnrollment::enroll_slice(array($before, $lost), true);
+
+        self::assertCount(1, $GLOBALS['supcheckout_as_calls']['scheduled'], 'a subscription captured before this version is left alone');
+        self::assertSame('supcheckout_renewal_card_capture', $GLOBALS['supcheckout_as_calls']['scheduled'][0]['hook']);
+        self::assertSame(array('order_id' => (int) $lost->get_id(), 'run' => 4), $GLOBALS['supcheckout_as_calls']['scheduled'][0]['args']);
+    }
 }
