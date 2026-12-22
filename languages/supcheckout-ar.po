@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-22T06:58:22+00:00\n"
+"PO-Revision-Date: 2026-12-22T07:24:47+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -987,32 +987,40 @@ msgid "Kept the customer token in the user profile field customer_unique_token: 
 msgstr "تم الإبقاء على رمز العميل في الحقل customer_unique_token في ملف المستخدم: لم يحفظه SUPCheckout، لذا لا يمحوه. يحذفه المسؤول أو الإضافة التي حفظته."
 
 #: src/Privacy/PersonalData.php:234
+msgid "Could not remove every time of the shopper's UPayments payments. Run the erase tool again."
+msgstr "تعذّر حذف جميع أوقات مدفوعات المتسوّق عبر UPayments. شغّل أداة المسح مرة أخرى."
+
+#: src/Privacy/PersonalData.php:238
+msgid "Kept the times of the shopper's UPayments payments in the last 7 days: an unfinished check of a renewal card may still need them. Run the erase tool again after 7 days to remove them."
+msgstr "أُبقي على أوقات مدفوعات المتسوّق عبر UPayments خلال آخر 7 أيام: قد يظل تحقّق غير مكتمل من بطاقة التجديد بحاجة إليها. شغّل أداة المسح مرة أخرى بعد 7 أيام لحذفها."
+
+#: src/Privacy/PersonalData.php:271
 msgid "Kept the UPayments customer token in the user profile: SUPCheckout could not confirm that no active subscription needs it. Run the erase again, or cancel the subscriptions first."
 msgstr "أُبقي على رمز العميل في UPayments في ملف المستخدم: تعذّر على SUPCheckout التأكد من أن أي اشتراك نشط لا يحتاج إليه. شغّل المسح مرة أخرى، أو ألغِ الاشتراكات أولًا."
 
 #. translators: %s: order number of the subscription.
-#: src/Privacy/PersonalData.php:241
+#: src/Privacy/PersonalData.php:278
 #, php-format
 msgid "Kept the UPayments customer token in the user profile: the active subscription in order #%s needs it to renew."
 msgstr "أُبقي على رمز العميل في UPayments في ملف المستخدم: يحتاج إليه الاشتراك النشط في الطلب رقم %s ليتجدد."
 
 #. translators: %s: order number.
-#: src/Privacy/PersonalData.php:285
+#: src/Privacy/PersonalData.php:316
 #, php-format
 msgid "Kept the UPayments card and customer tokens of order #%s: its subscription is active and needs them to renew."
 msgstr "أُبقي على رمزي البطاقة والعميل في UPayments للطلب رقم %s: اشتراكه نشط ويحتاج إليهما ليتجدد."
 
 #. translators: %s: order number.
-#: src/Privacy/PersonalData.php:301
+#: src/Privacy/PersonalData.php:332
 #, php-format
 msgid "Kept the UPayments payment references of order #%s: they are the payment record of the order."
 msgstr "أُبقي على مراجع الدفع في UPayments للطلب رقم %s: فهي سجل الدفع الخاص بالطلب."
 
-#: src/Privacy/PersonalData.php:463
+#: src/Privacy/PersonalData.php:494
 msgid "UPayments (SUPCheckout)"
 msgstr "UPayments (SUPCheckout)"
 
-#: src/Privacy/PersonalData.php:464
+#: src/Privacy/PersonalData.php:495
 msgid "UPayments customer and card tokens for saved cards and subscriptions, on the shopper's orders and profile, whether or not SUPCheckout saved them. Shown masked."
 msgstr "رموز عميل وبطاقات UPayments للبطاقات المحفوظة والاشتراكات، في طلبات المتسوق وملفه، سواء حفظها SUPCheckout أم لا. معروضةً بشكل مُقنَّع."
 
@@ -1311,16 +1319,16 @@ msgstr "متوقف مؤقتًا"
 msgid "Cancelled"
 msgstr "ملغى"
 
-#: src/Subscription/RenewalCardCapture.php:68
+#: src/Subscription/RenewalCardCapture.php:67
 msgid "Your payment was received. We have no card on file to renew this subscription. To continue it later, buy it again and choose a saved card at checkout."
 msgstr "تم استلام دفعتك. لا توجد لدينا بطاقة محفوظة لتجديد هذا الاشتراك. لمتابعته لاحقًا، اشترِه مرة أخرى واختر بطاقة محفوظة عند الدفع."
 
-#: src/Subscription/RenewalCardCapture.php:74
+#: src/Subscription/RenewalCardCapture.php:73
 msgid "The payment was received, but SUPCheckout could not tell for certain which card was used, so it stored no renewal card and paused the subscription. Collect the next renewal manually or send the customer a payment link. The customer can also buy the subscription again and choose a saved card at checkout."
 msgstr "تم استلام الدفعة، لكن لم يتمكن SUPCheckout من تحديد البطاقة المستخدمة بشكل مؤكد، لذلك لم يحفظ أي بطاقة للتجديد وأوقف الاشتراك مؤقتًا. حصّل التجديد القادم يدويًا أو أرسل إلى العميل رابط دفع. يمكن للعميل أيضًا شراء الاشتراك مرة أخرى واختيار بطاقة محفوظة عند الدفع."
 
 #. translators: %s: explanation for the merchant.
-#: src/Subscription/RenewalCardCapture.php:333
+#: src/Subscription/RenewalCardCapture.php:352
 #, php-format
 msgid "Card needed: %s"
 msgstr "البطاقة مطلوبة: %s"
