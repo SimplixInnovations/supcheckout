@@ -31,10 +31,24 @@ fi
 : "${SUPCHECKOUT_DB_PASSWORD:=root}"
 : "${SUPCHECKOUT_DB_HOST:=127.0.0.1:3306}"
 
+# WordPress.org sometimes drops a connection. Only the downloads are retried; the exact
+# versions are still asserted below.
+retry_download() {
+  local attempt
+  for attempt in 1 2 3; do
+    "$@" && return 0
+    echo "Download attempt $attempt of 3 failed." >&2
+    if (( attempt < 3 )); then
+      sleep $(( attempt * 10 ))
+    fi
+  done
+  return 1
+}
+
 rm -rf "$WP_PATH"
 mkdir -p "$WP_PATH"
 
-"$WP_CLI_BIN" core download \
+retry_download "$WP_CLI_BIN" core download \
   --path="$WP_PATH" \
   --version="$WP_VERSION" \
   --force \
@@ -59,7 +73,7 @@ mkdir -p "$WP_PATH"
   --skip-email \
   --quiet
 
-"$WP_CLI_BIN" plugin install woocommerce \
+retry_download "$WP_CLI_BIN" plugin install woocommerce \
   --path="$WP_PATH" \
   --version="$WC_VERSION" \
   --activate \
