@@ -28,6 +28,7 @@ defined('ABSPATH') || exit;
  *     product meta, Keys::options(); a differing legacy value is newer (SUPCheckout
  *     dual-writes while cut over), so it is kept and reported `divergent`; gateway settings
  *     only while the legacy settings are unchanged since cutover, else `settings_diverged`;
+ *     an order whose billing copies differ is listed for step 9 (BillingStateDivergence);
  *  5. back-sync the billing-attempts table: REPLACE / orphan delete (claimed rows only) /
  *     count and checksum over the whole table (BillingTableCopier::back_sync_batch()), never
  *     bounded by `max_copied_key`, refusing to move a row backwards or to trust a new table
@@ -135,6 +136,8 @@ final class Rollback {
     private $warnings = array();
     /** @var list<array{seq:int, target:string, path:string}> */
     private $conflicts = array();
+    /** @var list<int> Orders whose billing copies differed (TakeoverState::ROLLBACK_DIFFERED). */
+    private $differed = array();
     /** @var int */
     private $restored = 0;
     /** @var int Removal pass: 1 is the cursor pass, 2.. are full rescans. */
@@ -445,7 +448,7 @@ final class Rollback {
             'transitioned_at' => $this->system->now(),
             'pass' => 1,
             'found' => 0,
-        );
+        ) + $this->differed_field();
         if (!TakeoverState::patch(array(self::PROGRESS => $progress), $from)) {
             return 'transition_refused';
         }
@@ -475,6 +478,7 @@ final class Rollback {
             $state = TakeoverState::get();
             $progress = self::progress_of($state);
             $this->add_conflicts(isset($progress['conflicts']) && is_array($progress['conflicts']) ? $progress['conflicts'] : array());
+            $this->differed = array_values(array_unique(array_merge($this->differed, TakeoverState::rollback_differed())));
             $this->restored = isset($progress['restored']) ? (int) $progress['restored'] : $this->restored;
             // A rolled_back store with no progress record (rolled back outside Rollback)
             // still has every copy: remove them before preflight_ok, from the start.
@@ -540,7 +544,7 @@ final class Rollback {
         while (true) {
             $was = isset($removal['phase']) ? $removal['phase'] : CopyRemoval::PHASE_CRON;
             $this->blocked->retry_locked();
-            $out = CopyRemoval::step($this->store, $this->system, $removal, $keep, $this->blocked, $status === TakeoverState::ROLLED_BACK, $this->pass > 1);
+            $out = CopyRemoval::step($this->store, $this->system, $removal, $keep, $this->blocked, $status === TakeoverState::ROLLED_BACK, $this->pass > 1, $this->differed);
             $this->add_conflicts($out['conflicts']);
             $this->restored += $out['restored'];
             $this->found += $this->pass > 1 ? $out['removed'] : 0;
@@ -558,6 +562,10 @@ final class Rollback {
                 return 'removal_incomplete';
             }
             $locked = 0;
+            if (isset($out['differed'])) {
+                $this->differed[] = $out['differed'];
+                $this->add_divergent(array('order_meta:' . $out['differed'] . '/_upay_last_billed_at'));
+            }
             $removal = $out['progress'];
             // Asked before the save so the `yielded` flag goes into the same write.
             $spent = $this->budget_spent();
@@ -698,7 +706,7 @@ final class Rollback {
             'pass' => $this->pass,
             'found' => $this->found,
             'blocked' => $this->blocked->groups(),
-        );
+        ) + $this->differed_field();
         if ($yielded) {
             $progress['yielded'] = true;
         }
@@ -707,6 +715,11 @@ final class Rollback {
             $fields[self::FLOOR] = count(Journal::entries());
         }
         return TakeoverState::patch($fields, $status);
+    }
+
+    /** @return array<string, list<int>> Absent while there is none. */
+    private function differed_field() {
+        return $this->differed === array() ? array() : array(TakeoverState::ROLLBACK_DIFFERED => $this->differed);
     }
 
     /**
@@ -811,6 +824,9 @@ final class Rollback {
                 $cursor = $id;
                 $outcome = $this->back_sync_one($kind, $id);
                 $this->add_divergent($outcome['divergent']);
+                if (!empty($outcome['differed'])) {
+                    $this->differed[] = (int) $id;
+                }
                 if ($outcome['status'] !== BackSync::SYNCED && $outcome['status'] !== BackSync::MISSING) {
                     ++$mismatches;
                     $this->block($kind, $id, $outcome);
@@ -848,7 +864,7 @@ final class Rollback {
     /**
      * @param string $kind Kind.
      * @param int    $id   Object ID.
-     * @return array{status:string, divergent:list<string>, exception?:string} A BackSync outcome.
+     * @return array{status:string, divergent:list<string>, differed?:bool, exception?:string} A BackSync outcome.
      */
     private function back_sync_one($kind, $id) {
         if ($kind === 'users') {

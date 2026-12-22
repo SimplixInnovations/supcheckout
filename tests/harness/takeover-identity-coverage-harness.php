@@ -230,7 +230,6 @@ $ownership_sites = array(
     // HistoricalEnrollment); the harness exempts reads inside those calls.
     'src/Admin/GatewaySettings.php' => array('$gateway_id' => array('current_id_compare')),
     'src/Subscription/Checkout/Fields.php' => array("['payment_method']" => array_fill(0, 3, 'captured_for_check')),
-    'src/Subscription/Cron/Scheduler.php' => array('get_payment_method()' => array('captured_for_check')),
     'src/Takeover/StaleGatewayChoice.php' => array("['payment_method']" => array_fill(0, 3, 'stale_choice_translation')),
     'src/Takeover/BackSync.php' => array('get_payment_method()' => array('rollback_repoint')),
     'src/Takeover/FreshInstall.php' => array("'_payment_method'" => array('install_classification')),

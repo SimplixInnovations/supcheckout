@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Takeover;
 
 use Simplixi\SUPCheckout\Payment\OrderLock;
+use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 
 defined('ABSPATH') || exit;
 
@@ -85,6 +86,14 @@ final class OrderCopier {
             }
             if ($post_meta === null) {
                 $post_meta = self::default_post_meta_reader();
+            }
+            if ($legacy_authoritative === null) {
+                $legacy_authoritative = TakeoverState::get()['status'] === TakeoverState::COPYING;
+            }
+            // Only then a copy with another value is overwritten.
+            $recorded = $legacy_authoritative ? BillingStateDivergence::record_later_date($fresh) : array('ok' => true);
+            if (!$recorded['ok']) {
+                return self::result(self::FAILED) + array_diff_key($recorded, array('ok' => true));
             }
             return self::copy_meta($fresh, Keys::order_meta(), is_callable($post_meta) ? $post_meta : null, $legacy_authoritative);
         } finally {

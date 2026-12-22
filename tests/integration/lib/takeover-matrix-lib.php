@@ -209,9 +209,12 @@ function supcheckout_matrix_snapshot(array $order_ids, array $user_ids, array $e
  * @param array<string, mixed> $before  Pre-switch snapshot.
  * @param array<string, mixed> $after   Snapshot now.
  * @param list<int>            $touched Orders written after the cutover.
+ * @param bool                 $table_updated The snapshot is from after a switch and its rollback, which
+ *                                      bring an older billing table to the current columns. False
+ *                                      for an update in place, which must change nothing.
  * @return void
  */
-function supcheckout_matrix_assert_restored(array $before, array $after, array $touched) {
+function supcheckout_matrix_assert_restored(array $before, array $after, array $touched, bool $table_updated = false) {
     foreach ($before['options'] as $name => $value) {
         if ($value === null && $after['options'][$name] !== null && array_key_exists($name, Keys::options())) {
             // SUPCheckout-owned state the runtime first created after the cutover (for
@@ -220,6 +223,18 @@ function supcheckout_matrix_assert_restored(array $before, array $after, array $
             supcheckout_cert_note('option ' . $name . ' did not exist before the switch; created after the cutover and back-synced');
             if ($name === 'upay_billing_cycle_schema_version') {
                 supcheckout_cert_assert(is_array($after['billing_legacy']), 'the back-synced billing schema version comes with the legacy billing table');
+            }
+            continue;
+        }
+        $schema = \Simplixi\SUPCheckout\Subscription\Cron\CycleClaim::SCHEMA_VERSION;
+        if ($table_updated && $name === 'upay_billing_cycle_schema_version' && $value !== $schema) {
+            // The switch brings an older billing table to the current columns and the rollback
+            // keeps them (old rows are compared below), so the version names the table as it is.
+            supcheckout_cert_assert(is_string($value) && (int) $value > 0 && (int) $value < (int) $schema, 'the billing table had an older schema version before the switch');
+            supcheckout_cert_assert($after['options'][$name] === $schema, 'the billing schema version names the updated table after the rollback');
+            supcheckout_cert_assert(is_array($after['billing_legacy']) && $after['billing_legacy'] !== array(), 'the updated legacy billing table still holds its rows');
+            foreach ($after['billing_legacy'] as $row) {
+                supcheckout_cert_assert(array_diff(\Simplixi\SUPCheckout\Subscription\Cron\CycleClaim::required_columns(), array_keys($row)) === array(), 'the legacy billing table has the current columns');
             }
             continue;
         }
@@ -245,9 +260,18 @@ function supcheckout_matrix_assert_restored(array $before, array $after, array $
             $now[$row['cycle_key']] = $row;
         }
         foreach ($before['billing_legacy'] as $row) {
-            supcheckout_cert_assert(isset($now[$row['cycle_key']]) && $now[$row['cycle_key']] === $row, 'legacy billing row ' . substr($row['cycle_key'], 0, 12) . ' restored byte for byte');
+            supcheckout_cert_assert(isset($now[$row['cycle_key']]) && supcheckout_matrix_same_billing_row($row, $now[$row['cycle_key']]), 'legacy billing row ' . substr($row['cycle_key'], 0, 12) . ' restored byte for byte');
         }
     }
+}
+
+/**
+ * @param array<string, mixed> $before Row before the switch, perhaps of an older table.
+ * @param array<string, mixed> $now    Row now: the update adds columns, it changes no old one.
+ * @return bool
+ */
+function supcheckout_matrix_same_billing_row(array $before, array $now) {
+    return array_intersect_key($now, $before) === $before;
 }
 
 /**
@@ -453,8 +477,9 @@ function supcheckout_matrix_assert_paused_note_kind($parent_id, $unconfirmed) {
  * The engine behind the gate is then exercised with the gate forced open, so the rest of
  * the matrix (back-sync of the held cycle on rollback, its copy on the second run, never a
  * second charge) still certifies it: exactly one claim in the new billing table, exactly one
- * auto-deduct request, never a second one, and no paid renewal order (automatic recurring
- * VERIFIED_SUCCESS is FAIL-CLOSED: the cycle is held for reconciliation).
+ * auto-deduct request, never a second one, and one renewal order, on-hold and unpaid
+ * (automatic recurring VERIFIED_SUCCESS is FAIL-CLOSED). The fixture answers with the parent's
+ * reference instead of the renewal's, so the cycle is held.
  *
  * @param int $parent_id         Parent order.
  * @param int $renewals_before   Renewal orders of the parent before.
@@ -474,6 +499,8 @@ function supcheckout_matrix_assert_renewal_once($parent_id, $renewals_before) {
     supcheckout_cert_assert(supcheckout_matrix_paused_notes($parent_id) === $notes_before + 1, 'exactly one paused-renewal note was added to the parent');
     supcheckout_matrix_assert_paused_note_kind($parent_id, false);
 
+    supcheckout_cert_assert(supcheckout_matrix_renewal_count($parent_id) === $renewals_before, 'no renewal order was created');
+
     $again = supcheckout_matrix_renew($parent_id);
     supcheckout_cert_assert($again === 'not_eligible', 'a second pass is not charged either: ' . $again);
     supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'auto-deduct') === $calls_before, 'the second pass sent no auto-deduct request');
@@ -490,10 +517,12 @@ function supcheckout_matrix_assert_renewal_once($parent_id, $renewals_before) {
     supcheckout_cert_assert(supcheckout_matrix_claims('upayments_billing_attempts', $parent_id) === array(), 'gate forced open: the legacy billing table holds no claim for it (single-written new table while cut over)');
 
     $again = supcheckout_matrix_renew_gate_open($parent_id);
-    supcheckout_cert_assert($again !== 'held' && $again !== 'dispatching_or_ambiguous', 'gate forced open: a second run for the same cycle claims nothing: ' . $again);
+    supcheckout_cert_assert($again === 'held', 'gate forced open: a second run finds the held cycle and claims nothing: ' . $again);
     supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'auto-deduct') === $calls_before + 1, 'gate forced open: the second run sent no auto-deduct request');
     supcheckout_cert_assert(count(supcheckout_matrix_claims('supcheckout_billing_attempts', $parent_id)) === 1, 'gate forced open: still exactly one claim for the cycle');
-    supcheckout_cert_assert(supcheckout_matrix_renewal_count($parent_id) === $renewals_before, 'no renewal order was created');
+    supcheckout_cert_assert(supcheckout_matrix_renewal_count($parent_id) === $renewals_before + 1, 'gate forced open: exactly one renewal order was created');
+    $renewal = wc_get_order((int) \Simplixi\SUPCheckout\Subscription\Cron\CycleClaim::get((string) $claims[0]['cycle_key'])['renewal_order_id']);
+    supcheckout_cert_assert($renewal instanceof WC_Order && $renewal->get_status() === 'on-hold' && $renewal->get_transaction_id() === '' && !$renewal->needs_payment(), 'gate forced open: the renewal order on the claim is on-hold, unpaid and not payable');
 }
 
 /**

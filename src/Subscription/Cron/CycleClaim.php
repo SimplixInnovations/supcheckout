@@ -15,6 +15,12 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * (parent_order_id, billing_cycle) pair. It is NOT a payment lease, NOT a
  * provider idempotency key, and NOT an expiring lock.
  *
+ * A cycle is the parent's next one after its resolved cycles, counted, never
+ * its due date: a due date moves with the site timezone, an edited paid date
+ * or a changed interval, and the same period would then get a second claim.
+ * A parent has at most one claim that is not resolved; the INSERT itself
+ * refuses a second one.
+ *
  * The journal enforces the rule:
  *
  *   AT MOST ONE automatic POST /auto-deduct may BEGIN until that billing
@@ -25,7 +31,8 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  *   dispatching   — This worker has crossed the point where an auto-deduct
  *                   POST may have reached UPayments. Never auto-released.
  *   held          — Post-dispatch outcome is ambiguous or unsafe for
- *                   automatic retry. Never auto-released.
+ *                   automatic retry. Never auto-released, except a hold that
+ *                   certainly sent nothing (release_unsent_hold()).
  *   resolved      — Local renewal persisted and parent last_billed_at
  *                   advanced. Never auto-released.
  *
@@ -34,10 +41,13 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  */
 class CycleClaim
 {
-    const SCHEMA_VERSION = '2';
+    const SCHEMA_VERSION = '3';
     const OPTION_KEY     = 'upay_billing_cycle_schema_version';
 
     const STALE_CLAIMED_THRESHOLD_SECONDS = 600; // 10 minutes — conservative
+
+    /** Width of the provider_order_id column, and UPayments' limit for order.id. */
+    const PROVIDER_ORDER_ID_LENGTH = 50;
 
     const STATE_CLAIMED     = 'claimed';
     const STATE_DISPATCHING = 'dispatching';
@@ -48,8 +58,12 @@ class CycleClaim
      * Columns that MUST exist for the currently declared SCHEMA_VERSION.
      *
      * `expected_amount` / `expected_currency` are the v2 immutable economic
-     * snapshot. The remaining columns are the durable claim identity and
-     * state machine required by every journal mutation.
+     * snapshot. `provider_order_id`, `track_id`, `verify_runs` and
+     * `next_verify_gmt` (v3) tie one charge to its own renewal order and say
+     * when UPayments is asked about it; `period_end_gmt` (v3) is the end of
+     * the period it pays for, `hold_reason` (v3) says why a cycle is held and
+     * `noted_gmt` (v3) when the merchant was told. The remaining columns are the durable
+     * claim identity and state machine required by every journal mutation.
      *
      * @return string[]
      */
@@ -65,6 +79,14 @@ class CycleClaim
             'updated_gmt',
             'expected_amount',
             'expected_currency',
+            'renewal_order_id',
+            'provider_order_id',
+            'track_id',
+            'verify_runs',
+            'next_verify_gmt',
+            'period_end_gmt',
+            'hold_reason',
+            'noted_gmt',
         );
     }
 
@@ -73,21 +95,26 @@ class CycleClaim
      *
      * The schema-version option is an optimization/coordinate only. It is
      * NEVER proof of database reality: a table can exist while one or more
-     * v2 columns are absent after a partial restore or failed dbDelta.
+     * its columns are absent after a partial restore or failed dbDelta.
+     *
+     * One query for all columns: the hourly tick asks this on every store
+     * with subscriptions. A missing table has no columns.
      */
     public static function schema_ready(): bool
     {
-        if (!self::table_exists()) {
-            return false;
-        }
+        global $wpdb;
 
-        foreach (self::required_columns() as $column) {
-            if (!self::column_exists($column)) {
-                return false;
-            }
-        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Schema-existence probe for the plugin-owned billing-attempt journal; caching would make migration/runtime readiness stale.
+        $found = $wpdb->get_col(
+            $wpdb->prepare(
+                'SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = %s',
+                self::table_name()
+            )
+        );
 
-        return true;
+        return is_array($found) && array_diff(self::required_columns(), $found) === array();
     }
 
     /**
@@ -122,7 +149,7 @@ class CycleClaim
      *
      * Behavior:
      *   - If the schema-version option matches AND schema_ready() proves every
-     *     mandatory v2 column exists, return true immediately. No dbDelta.
+     *     mandatory column exists, return true immediately. No dbDelta.
      *   - Otherwise, (re)load upgrade.php, run dbDelta().
      *   - If schema_ready() is still false after dbDelta(), return false
      *     WITHOUT bumping the version flag. The caller must fail closed.
@@ -133,7 +160,7 @@ class CycleClaim
      * Self-heals against:
      *   - accidental table deletion;
      *   - partial DB restore;
-     *   - partial migration (option says v2 but a required column is missing);
+     *   - partial migration (the option is current but a required column is missing);
      *   - failed migration state where the version flag is set but the
      *     table or columns are missing.
      */
@@ -144,7 +171,9 @@ class CycleClaim
             return true;
         }
 
-        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        if (!function_exists('dbDelta')) {
+            require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        }
 
         global $wpdb;
         $table   = self::table_name();
@@ -169,6 +198,9 @@ class CycleClaim
      * the table in use, and the takeover copier (Takeover\WordPressCopyStore) creates the
      * new-name table from it, so there is never a second copy of this DDL.
      *
+     * Only ever add columns, each nullable or with a default: an older SUPCheckout must
+     * still be able to insert into a newer table (dbDelta() never drops a column).
+     *
      * @param string $table   Prefixed table name.
      * @param string $charset $wpdb->get_charset_collate().
      */
@@ -190,6 +222,13 @@ class CycleClaim
             http_status      int             NULL,
             expected_amount  varchar(24)     NULL,
             expected_currency char(3)        NULL,
+            provider_order_id varchar(50)    NULL,
+            track_id         varchar(255)    NULL,
+            verify_runs      int             NOT NULL DEFAULT 0,
+            next_verify_gmt  datetime        NULL,
+            period_end_gmt   datetime        NULL,
+            hold_reason      varchar(40)     NULL,
+            noted_gmt        datetime        NULL,
             PRIMARY KEY  (cycle_key),
             KEY idx_parent (parent_order_id),
             KEY idx_state  (state)
@@ -203,8 +242,12 @@ class CycleClaim
      */
     public static function table_exists(): bool
     {
+        return self::is_table(self::table_name());
+    }
+
+    private static function is_table(string $table): bool
+    {
         global $wpdb;
-        $table = self::table_name();
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Schema-existence probe for the plugin-owned billing-attempt journal; caching would make migration/runtime readiness stale.
         $found = $wpdb->get_var(
@@ -261,10 +304,20 @@ class CycleClaim
     }
 
     /**
-     * Deterministic LOCAL cycle identity. Computed only from values that
-     * exist before any POST is sent. NEVER sent to UPayments.
+     * Deterministic LOCAL cycle identity. NEVER sent to UPayments.
+     *
+     * @param int $number 1 for the first automatic renewal of the parent, and one more for
+     *                    every resolved cycle.
      */
-    public static function make_cycle_key(
+    public static function make_cycle_key(int $parent_order_id, int $number): string
+    {
+        return hash('sha256', implode('|', ['upay-cycle-v2', (string) $parent_order_id, (string) $number]));
+    }
+
+    /**
+     * The key an earlier version gave a cycle. Only to read what such a row was charged for.
+     */
+    public static function old_cycle_key(
         int $parent_order_id,
         int $next_billing_utc_timestamp,
         string $subscription_plan,
@@ -282,7 +335,8 @@ class CycleClaim
 
     /**
      * Atomic INSERT-ONLY acquisition. Uses INSERT IGNORE so the UNIQUE
-     * (primary) cycle_key rejects a duplicate.
+     * (primary) cycle_key rejects a duplicate, and inserts nothing while the
+     * parent has another claim that is not resolved.
      *
      * IMPORTANT: this method does NOT use INSERT ... ON DUPLICATE KEY UPDATE.
      * Re-acquisition after a stale `claimed` is performed by reclaim_stale_claimed()
@@ -301,7 +355,8 @@ class CycleClaim
         string $cycle_key,
         int $parent_order_id,
         string $owner_token,
-        string $cycle_due_gmt
+        string $cycle_due_gmt,
+        string $period_end_gmt = ''
     ): bool {
         global $wpdb;
         // A claim starts a cycle: re-read the takeover state so a long-running queue
@@ -319,8 +374,9 @@ class CycleClaim
             $wpdb->prepare(
                 "INSERT IGNORE INTO %i (
                     cycle_key, parent_order_id, owner_token, state,
-                    cycle_due_gmt, created_gmt, updated_gmt
-                ) VALUES (%s, %d, %s, %s, %s, %s, %s)",
+                    cycle_due_gmt, created_gmt, updated_gmt, period_end_gmt
+                ) SELECT %s, %d, %s, %s, %s, %s, %s, NULLIF(%s, '') FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM %i WHERE parent_order_id = %d AND state <> %s)",
                 $table,
                 $cycle_key,
                 $parent_order_id,
@@ -328,7 +384,11 @@ class CycleClaim
                 self::STATE_CLAIMED,
                 $cycle_due_gmt,
                 $now_gmt,
-                $now_gmt
+                $now_gmt,
+                $period_end_gmt,
+                $table,
+                $parent_order_id,
+                self::STATE_RESOLVED
             )
         );
 
@@ -410,7 +470,8 @@ class CycleClaim
         string $owner_token,
         string $cycle_due_gmt,
         string $expected_amount,
-        string $expected_currency
+        string $expected_currency,
+        string $period_end_gmt = ''
     ): bool {
         global $wpdb;
         // A claim starts a cycle: re-read the takeover state so a long-running queue
@@ -438,8 +499,9 @@ class CycleClaim
                 "INSERT IGNORE INTO %i (
                     cycle_key, parent_order_id, owner_token, state,
                     cycle_due_gmt, created_gmt, updated_gmt,
-                    expected_amount, expected_currency
-                ) VALUES (%s, %d, %s, %s, %s, %s, %s, %s, %s)",
+                    expected_amount, expected_currency, period_end_gmt
+                ) SELECT %s, %d, %s, %s, %s, %s, %s, %s, %s, NULLIF(%s, '') FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM %i WHERE parent_order_id = %d AND state <> %s)",
                 $table,
                 $cycle_key,
                 $parent_order_id,
@@ -449,7 +511,11 @@ class CycleClaim
                 $now_gmt,
                 $now_gmt,
                 $expected_amount,
-                $expected_currency
+                $expected_currency,
+                $period_end_gmt,
+                $table,
+                $parent_order_id,
+                self::STATE_RESOLVED
             )
         );
 
@@ -567,6 +633,18 @@ class CycleClaim
     }
 
     /**
+     * Whether a claimed row is old enough for reclaim_stale_claimed(). Before that, its
+     * worker may still be running.
+     *
+     * @param array<string, mixed> $row Claim row.
+     */
+    public static function is_stale_claimed(array $row): bool
+    {
+        return (string) $row['state'] === self::STATE_CLAIMED
+            && strcmp((string) $row['updated_gmt'], gmdate('Y-m-d H:i:s', time() - self::STALE_CLAIMED_THRESHOLD_SECONDS)) < 0;
+    }
+
+    /**
      * Stale-CLAIMED recovery. CAS-protected: only reclaims if the row is
      * still in `claimed` state, owned by a different token, belongs to
      * the same parent_order_id, AND is older than the stale threshold.
@@ -644,6 +722,110 @@ class CycleClaim
     }
 
     /**
+     * Records the renewal order this claim is about to charge. First the provider order id
+     * alone, then, once the order exists, the same id with the order: a claim whose worker
+     * died in between still names the order it may have created. Only while `claimed`, so a
+     * request that may have been sent always matches the recorded order.
+     *
+     * @param string   $provider_order_id The order.id the request will carry.
+     * @param int|null $renewal_order_id  The renewal order, null before it exists.
+     */
+    public static function record_renewal(string $cycle_key, string $owner_token, string $provider_order_id, ?int $renewal_order_id): bool
+    {
+        if ($provider_order_id === ''
+            || strlen($provider_order_id) > self::PROVIDER_ORDER_ID_LENGTH
+            || ($renewal_order_id !== null && $renewal_order_id <= 0)
+        ) {
+            return false;
+        }
+        global $wpdb;
+        $table   = self::table_for($cycle_key, $owner_token);
+        $now_gmt = current_time('mysql', true);
+        if ($renewal_order_id === null) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded write to the plugin-owned billing-attempt journal.
+            return (int) $wpdb->query($wpdb->prepare(
+                "UPDATE %i
+                    SET provider_order_id = %s,
+                        renewal_order_id = NULL,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s",
+                $table, $provider_order_id, $now_gmt, $cycle_key, $owner_token, self::STATE_CLAIMED
+            )) === 1;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded write to the plugin-owned billing-attempt journal.
+        return (int) $wpdb->query($wpdb->prepare(
+            "UPDATE %i
+                    SET renewal_order_id = %d,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND provider_order_id = %s",
+            $table, $renewal_order_id, $now_gmt, $cycle_key, $owner_token, self::STATE_CLAIMED, $provider_order_id
+        )) === 1;
+    }
+
+    /**
+     * A write that may follow the provider request. A takeover waits for a worker for a
+     * limited time only, and an answer can take longer: the claim's own table is then no
+     * longer the one in use, and the copy there would miss the answer. So the copy gets the
+     * same guarded write.
+     *
+     * @param callable(string):int $write Runs the write on a table and gives the changed rows.
+     * @return bool True when a table took it.
+     */
+    private static function write_after_charge(string $cycle_key, string $owner_token, callable $write): bool
+    {
+        $table   = self::table_for($cycle_key, $owner_token);
+        $written = $write($table) === 1;
+        TakeoverState::refresh();
+        if (self::table_name() !== $table) {
+            $written = $write(self::table_name()) === 1 || $written;
+        }
+        return $written;
+    }
+
+    /**
+     * Records the track ID UPayments gave the charge, and when to ask about it first. Written
+     * once, only after the request was sent and before anything else is done with the answer:
+     * without it a charge can only be found by hand.
+     *
+     * @param string $track_id        A valid track ID (StatusVerifier::TRACK_ID_PATTERN).
+     * @param string $next_verify_gmt MySQL datetime, GMT.
+     */
+    public static function record_track(string $cycle_key, string $owner_token, string $track_id, string $next_verify_gmt): bool
+    {
+        if ($track_id === '') {
+            return false;
+        }
+        return self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($track_id, $next_verify_gmt, $cycle_key, $owner_token): int {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owner-token-guarded write to the plugin-owned billing-attempt journal; cached state is unsafe.
+            return (int) $wpdb->query(
+                $wpdb->prepare(
+                    "UPDATE %i
+                        SET track_id = %s,
+                            next_verify_gmt = %s,
+                            updated_gmt = %s
+                        WHERE cycle_key = %s
+                          AND owner_token = %s
+                          AND state = %s
+                          AND track_id IS NULL",
+                    $table,
+                    $track_id,
+                    $next_verify_gmt,
+                    current_time('mysql', true),
+                    $cycle_key,
+                    $owner_token,
+                    self::STATE_DISPATCHING
+                )
+            );
+        });
+    }
+
+    /**
      * CAS transition: claimed → dispatching. Requires owner_token.
      * MUST be invoked BEFORE curl_exec().
      *
@@ -683,49 +865,50 @@ class CycleClaim
      *
      * Acceptable from:
      *   - `dispatching` — NORMAL new-flow post-dispatch hold.
-     *   - `claimed`     — ONLY for the LEGACY AMBIGUOUS ATTEMPT MIGRATION
-     *                     guard: a due parent that already has a non-empty
-     *                     historical `_upay_last_attempt_at` but no cycle
-     *                     row is HELD before any POST is attempted. The
-     *                     current Scheduler never performs this transition
-     *                     from `claimed` for any other reason.
+     *   - `claimed`     — a cycle that must not be charged and must not be
+     *                     tried again either, held before any POST: a
+     *                     historical `_upay_last_attempt_at`, takeover copies
+     *                     that differ (A5-01), or a claim whose snapshot or
+     *                     renewal order cannot be trusted.
      *
-     * Never auto-released.
+     * @param string $reason One of OpenCycles' reasons.
      */
     public static function mark_held(
         string $cycle_key,
         string $owner_token,
         ?int $curl_errno = null,
-        ?int $http_status = null
+        ?int $http_status = null,
+        string $reason = ''
     ): bool {
-        global $wpdb;
-        $table   = self::table_for($cycle_key, $owner_token);
         $now_gmt = current_time('mysql', true);
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic held-state transition on the plugin-owned billing-attempt journal; cached state is unsafe.
-        $updated = (int) $wpdb->query(
-            $wpdb->prepare(
-                "UPDATE %i
-                    SET state = %s,
-                        updated_gmt = %s,
-                        curl_errno = %d,
-                        http_status = %d
-                    WHERE cycle_key = %s
-                      AND owner_token = %s
-                      AND state IN (%s, %s)",
-                $table,
-                self::STATE_HELD,
-                $now_gmt,
-                null === $curl_errno ? 0 : $curl_errno,
-                null === $http_status ? 0 : $http_status,
-                $cycle_key,
-                $owner_token,
-                self::STATE_CLAIMED,
-                self::STATE_DISPATCHING
-            )
-        );
-
-        return $updated === 1;
+        return self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($now_gmt, $curl_errno, $http_status, $reason, $cycle_key, $owner_token): int {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic held-state transition on the plugin-owned billing-attempt journal; cached state is unsafe.
+            return (int) $wpdb->query(
+                $wpdb->prepare(
+                    "UPDATE %i
+                        SET state = %s,
+                            updated_gmt = %s,
+                            curl_errno = %d,
+                            http_status = %d,
+                            hold_reason = %s
+                        WHERE cycle_key = %s
+                          AND owner_token = %s
+                          AND state IN (%s, %s)",
+                    $table,
+                    self::STATE_HELD,
+                    $now_gmt,
+                    null === $curl_errno ? 0 : $curl_errno,
+                    null === $http_status ? 0 : $http_status,
+                    $reason,
+                    $cycle_key,
+                    $owner_token,
+                    self::STATE_CLAIMED,
+                    self::STATE_DISPATCHING
+                )
+            );
+        });
     }
 
     /**
@@ -752,39 +935,40 @@ class CycleClaim
         int $renewal_order_id,
         string $payment_id
     ): bool {
-        global $wpdb;
-        $table   = self::table_for($cycle_key, $owner_token);
         $now_gmt = current_time('mysql', true);
 
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic resolved-state transition on the plugin-owned billing-attempt journal; cached state is unsafe.
-        $updated = (int) $wpdb->query(
-            $wpdb->prepare(
-                "UPDATE %i
-                    SET state = %s,
-                        resolved_gmt = %s,
-                        updated_gmt = %s,
-                        renewal_order_id = %d,
-                        payment_id = %s
-                    WHERE cycle_key = %s
-                      AND owner_token = %s
-                      AND state IN (%s, %s)",
-                $table,
-                self::STATE_RESOLVED,
-                $now_gmt,
-                $now_gmt,
-                $renewal_order_id,
-                $payment_id,
-                $cycle_key,
-                $owner_token,
-                self::STATE_DISPATCHING,
-                self::STATE_HELD
-            )
-        );
+        $updated = self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($now_gmt, $renewal_order_id, $payment_id, $cycle_key, $owner_token): int {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic resolved-state transition on the plugin-owned billing-attempt journal; cached state is unsafe.
+            return (int) $wpdb->query(
+                $wpdb->prepare(
+                    "UPDATE %i
+                        SET state = %s,
+                            resolved_gmt = %s,
+                            updated_gmt = %s,
+                            renewal_order_id = %d,
+                            payment_id = %s
+                        WHERE cycle_key = %s
+                          AND owner_token = %s
+                          AND state IN (%s, %s)",
+                    $table,
+                    self::STATE_RESOLVED,
+                    $now_gmt,
+                    $now_gmt,
+                    $renewal_order_id,
+                    $payment_id,
+                    $cycle_key,
+                    $owner_token,
+                    self::STATE_DISPATCHING,
+                    self::STATE_HELD
+                )
+            );
+        });
 
-        if ($updated === 1) {
+        if ($updated) {
             self::unpin($cycle_key, $owner_token);
         }
-        return $updated === 1;
+        return $updated;
     }
 
     /**
@@ -814,6 +998,92 @@ class CycleClaim
             self::unpin($cycle_key, $owner_token);
         }
         return $deleted === 1;
+    }
+
+    /**
+     * Deletes a held row that certainly sent no request: it has no dispatch time, no track
+     * and no payment, and its hold_reason still is the one the caller judged.
+     *
+     * During and after a takeover the other table may hold a copy of the row. The copy goes
+     * first: a rollback never removes a held row, so one that stayed would stop it.
+     *
+     * @param array<string, mixed> $row The held row, as read.
+     */
+    public static function release_unsent_hold(array $row): bool
+    {
+        global $wpdb;
+        if (Quiesce::is_active()) {
+            return false;
+        }
+        $cycle_key = (string) $row['cycle_key'];
+        $table     = self::table_for($cycle_key);
+        $copy      = self::other_table($table);
+        if ($copy !== null) {
+            // Only columns of the first schema: that table may be an old one.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded delete in the plugin-owned billing-attempt journal.
+            $wpdb->query($wpdb->prepare(
+                "DELETE FROM %i
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND dispatched_gmt IS NULL",
+                $copy, $cycle_key, (string) $row['owner_token'], self::STATE_HELD
+            ));
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded delete in the plugin-owned billing-attempt journal.
+        return (int) $wpdb->query($wpdb->prepare(
+            "DELETE FROM %i
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND hold_reason = %s
+                      AND dispatched_gmt IS NULL
+                      AND track_id IS NULL
+                      AND payment_id IS NULL",
+            $table, $cycle_key, (string) $row['owner_token'], self::STATE_HELD, (string) $row['hold_reason']
+        )) === 1;
+    }
+
+    /**
+     * Marks that the merchant is told about a held cycle.
+     *
+     * @return bool True for the one caller that writes the note.
+     */
+    public static function mark_noted(string $cycle_key): bool
+    {
+        global $wpdb;
+        if (Quiesce::is_active()) {
+            // The table is being copied. The next pass over the parent writes the note.
+            return false;
+        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a compare-and-set in the plugin-owned billing-attempt journal.
+        return (int) $wpdb->query($wpdb->prepare(
+            "UPDATE %i
+                    SET noted_gmt = %s
+                    WHERE cycle_key = %s
+                      AND state = %s
+                      AND noted_gmt IS NULL",
+            self::table_for($cycle_key), current_time('mysql', true), $cycle_key, self::STATE_HELD
+        )) === 1;
+    }
+
+    /**
+     * The billing table of the other name, when a takeover may have copied rows between them.
+     */
+    private static function other_table(string $table): ?string
+    {
+        global $wpdb;
+        if (TakeoverState::get()['status'] === TakeoverState::IDLE) {
+            return null;
+        }
+        foreach (Keys::tables() as $legacy => $new) {
+            foreach ([$wpdb->prefix . $legacy, $wpdb->prefix . $new] as $name) {
+                if ($name !== $table && self::is_table($name)) {
+                    return $name;
+                }
+            }
+        }
+        return null;
     }
 
     /**

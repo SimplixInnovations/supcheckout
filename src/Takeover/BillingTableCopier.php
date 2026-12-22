@@ -62,6 +62,10 @@ final class BillingTableCopier {
             return self::copied(true, $cursor, 0, self::ERROR_CREATE);
         }
         $columns = self::columns($store);
+        if ($columns === self::ERROR_SCHEMA && $store->create_new_table()) {
+            // An older version created it before an update: dbDelta() adds the missing columns.
+            $columns = self::columns($store);
+        }
         if (!is_array($columns)) {
             return self::copied(true, $cursor, 0, $columns);
         }
@@ -149,6 +153,10 @@ final class BillingTableCopier {
             return self::copied(true, $cursor, 0, self::ERROR_CREATE);
         }
         $columns = self::columns($store, CopyStore::TABLE_NEW, CopyStore::TABLE_LEGACY);
+        if ($columns === self::ERROR_SCHEMA && $store->create_table(CopyStore::TABLE_LEGACY)) {
+            // An update after the cutover added columns only to the table in use.
+            $columns = self::columns($store, CopyStore::TABLE_NEW, CopyStore::TABLE_LEGACY);
+        }
         if (!is_array($columns)) {
             return self::copied(true, $cursor, 0, $columns);
         }

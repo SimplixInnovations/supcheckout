@@ -33,6 +33,8 @@ final class FakeCrudObject {
     public $error_saves = 0;
     /** @var int Saves still to lose: WooCommerce catches an \Exception, logs it and returns the ID. */
     public $lose_saves = 0;
+    /** @var string save() stores everything but the rows of this key. */
+    public $lose_key = '';
     /** @var string */
     private $persisted_payment_method;
     /** @var list<array{0:string,1:string}> Every meta mutation: [operation, key]. */
@@ -150,6 +152,9 @@ final class FakeCrudObject {
             $this->discard();
             return $this->id;
         }
+        if ($this->lose_key !== '') {
+            $this->remove($this->lose_key);
+        }
         $this->persisted_payment_method = $this->payment_method;
         $this->persisted = $this->copy_rows($this->rows);
         ++$this->saves;
@@ -173,6 +178,15 @@ final class FakeCrudObject {
             }
         }
         return $values;
+    }
+
+    /** @return array<string, list<mixed>> Every persisted value by key. */
+    public function persisted_meta(): array {
+        $meta = array();
+        foreach ($this->persisted as $row) {
+            $meta[$row->key][] = $row->value;
+        }
+        return $meta;
     }
 
     /** @return list<string> Distinct keys written (add, update or delete). */

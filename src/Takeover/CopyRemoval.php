@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Takeover;
 
 use Simplixi\SUPCheckout\Payment\OrderLock;
+use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 
 defined('ABSPATH') || exit;
 
@@ -27,8 +28,11 @@ defined('ABSPATH') || exit;
  *   new Keys::order_meta() key and Keys::takeover_markers() meta is deleted, in one save().
  *   After a rollback, a value that is still only under its new name (its back-sync save was
  *   lost) is first moved to the legacy name, saved and read back: without that proof the
- *   order keeps its copies. An order that cannot be saved is reported (BlockedObjects) and
- *   the batch goes on;
+ *   order keeps its copies. An order in $differed gets its BillingStateDivergence record in
+ *   the same way first, because without the copies nothing else shows the difference. An
+ *   order that is not in it but has a later billing date under the new name is left alone and
+ *   returned in `differed`: the caller saves it to its progress and calls again. An order
+ *   that cannot be saved is reported (BlockedObjects) and the batch goes on;
  * - users: every new user key, including H12 provenance under the new prefix;
  * - products: new Keys::product_meta() keys and takeover markers, in the same way;
  * - options: every new-name option copy, except gateway settings kept for a
@@ -94,10 +98,11 @@ final class CopyRemoval {
      * @param bool                       $fill     A rollback (not an abort): move values that are only under the new name.
      * @param bool                       $verify   Read each changed object again (the rescans): WooCommerce hides
      *                                             an exception that kept it from being saved.
-     * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int}
+     * @param list<int>                  $differed Orders whose billing copies differed.
+     * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int, differed?:int}
      * @throws \RuntimeException When an audit entry cannot be stored.
      */
-    public static function step(RollbackStore $store, RollbackSystem $system, array $progress, array $keep = array(), $blocked = null, $fill = false, $verify = false) {
+    public static function step(RollbackStore $store, RollbackSystem $system, array $progress, array $keep = array(), $blocked = null, $fill = false, $verify = false, array $differed = array()) {
         $blocked = $blocked instanceof BlockedObjects ? $blocked : new BlockedObjects();
         self::$removed = 0;
         $phase = isset($progress['phase']) && in_array($progress['phase'], self::ORDER, true) ? (string) $progress['phase'] : self::PHASE_CRON;
@@ -106,7 +111,7 @@ final class CopyRemoval {
             case self::PHASE_CRON:
                 return self::cron($system);
             case self::PHASE_ORDERS:
-                return self::flush_after_batch($store, $phase, self::orders($store, (int) $cursor, $blocked, $fill, $verify));
+                return self::flush_after_batch($store, $phase, self::orders($store, (int) $cursor, $blocked, $fill, $verify, $differed));
             case self::PHASE_USERS:
                 return self::flush_after_batch($store, $phase, self::users($store, (int) $cursor));
             case self::PHASE_PRODUCTS:
@@ -178,14 +183,15 @@ final class CopyRemoval {
     }
 
     /**
-     * @param RollbackStore  $store   Store.
-     * @param int            $cursor  Last order done.
-     * @param BlockedObjects $blocked Receives the orders that keep their copies.
-     * @param bool           $fill    See step().
-     * @param bool           $verify  See step().
-     * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int}
+     * @param RollbackStore  $store    Store.
+     * @param int            $cursor   Last order done.
+     * @param BlockedObjects $blocked  Receives the orders that keep their copies.
+     * @param bool           $fill     See step().
+     * @param bool           $verify   See step().
+     * @param list<int>      $differed See step().
+     * @return array{status:string, progress:array{phase:string, cursor:int|string}, conflicts:list<array{seq:int, target:string, path:string}>, restored:int, removed:int, differed?:int}
      */
-    private static function orders(RollbackStore $store, $cursor, BlockedObjects $blocked, $fill, $verify) {
+    private static function orders(RollbackStore $store, $cursor, BlockedObjects $blocked, $fill, $verify, array $differed) {
         $ids = $store->rollback_order_ids_after($cursor, CopyRunner::ORDER_BATCH);
         if ($ids === array()) {
             return self::result(self::CONTINUE_RUN, self::PHASE_USERS, 0);
@@ -199,12 +205,16 @@ final class CopyRemoval {
                 return self::result(self::LOCKED, self::PHASE_ORDERS, $done);
             }
             try {
-                self::clean(static function () use ($order_id) {
+                $cleaned = self::clean(static function () use ($order_id) {
                     $order = function_exists('wc_get_order') ? wc_get_order($order_id) : false;
                     return is_object($order) && method_exists($order, 'get_payment_method') ? $order : null;
-                }, $order_id, BlockedObjects::ORDERS, $blocked, $fill, $verify);
+                }, $order_id, BlockedObjects::ORDERS, $blocked, $fill, $verify, in_array((int) $order_id, $differed, true));
             } finally {
                 OrderLock::release($order_id, $token);
+            }
+            if (!$cleaned) {
+                self::audit('orders', $cursor, $done);
+                return array('differed' => (int) $order_id) + self::result(self::CONTINUE_RUN, self::PHASE_ORDERS, $done);
             }
             $done = $order_id;
         }
@@ -222,45 +232,54 @@ final class CopyRemoval {
      * @param BlockedObjects $blocked Collector.
      * @param bool           $fill    See step().
      * @param bool           $verify  See step().
-     * @return void
+     * @param bool|null      $differed Whether the billing copies of this order differed; null for a product.
+     * @return bool False when the order has a later billing date that the caller must list first (nothing written).
      * @throws \RuntimeException When a journal entry cannot be stored.
      */
-    private static function clean($load, $id, $group, BlockedObjects $blocked, $fill, $verify) {
+    private static function clean($load, $id, $group, BlockedObjects $blocked, $fill, $verify, $differed = null) {
         $is_order = $group === BlockedObjects::ORDERS;
         $map = $is_order ? Keys::order_meta() : Keys::product_meta();
         $keys = array_merge(array_values($map), Keys::takeover_markers());
         for ($attempt = 1; $attempt <= self::ATTEMPTS; $attempt++) {
             $object = $load();
             if (!is_object($object)) {
-                return;
+                return true;
             }
-            if ($fill && BackSync::is_unfilled($object, $map)) {
-                $exception = BackSync::object_meta($object, $map, $is_order ? 'order_meta' : 'product_meta', (string) $id) === null ? null : self::save($object);
+            if ($differed === false && BillingStateDivergence::has_later_date($object)) {
+                // Written after BackSync read this order.
+                return false;
+            }
+            $recorded = $differed && BillingStateDivergence::add_record($object);
+            $unfilled = $fill && BackSync::is_unfilled($object, $map);
+            if ($recorded || $unfilled) {
+                $readable = !$unfilled || BackSync::object_meta($object, $map, $is_order ? 'order_meta' : 'product_meta', (string) $id) !== null;
+                $exception = $readable ? self::save($object) : null;
                 if ($exception !== null) {
                     $blocked->add($group, $id, $exception);
-                    return;
+                    return true;
                 }
                 $object = $load();
-                if (!is_object($object) || BackSync::is_unfilled($object, $map)) {
+                if (!is_object($object) || ($differed && BillingStateDivergence::needs_record($object)) || ($fill && BackSync::is_unfilled($object, $map))) {
                     continue;
                 }
             }
             $repointed = $is_order && BackSync::repoint_payment_method($object);
             if (!self::delete_keys($object, $keys) && !$repointed) {
-                return;
+                return true;
             }
             $exception = self::save($object);
             if ($exception !== null) {
                 $blocked->add($group, $id, $exception);
-                return;
+                return true;
             }
             $stored = $verify ? $load() : null;
             if (!is_object($stored) || !(OrderCopier::holds_any($stored, $keys) || BackSync::has_new_payment_method($stored))) {
                 ++self::$removed;
-                return;
+                return true;
             }
         }
         $blocked->add($group, $id);
+        return true;
     }
 
     /**

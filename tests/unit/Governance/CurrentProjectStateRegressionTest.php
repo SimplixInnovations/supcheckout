@@ -42,9 +42,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: the rollback-safety change, on top of the renewal card and the complete Arabic, built twice, byte-identical. */
-    private const CURRENT_PACKAGE_FILES = 156;
-    private const CURRENT_PACKAGE_SHA256 = '47a8a9fe824d6ca49cff47398c2c1f34d8997a683a208b5294094c1e104d2fd1';
+    /** The current development package: the groundwork for verified renewals, on top of the rollback-safety change, built twice, byte-identical. */
+    private const CURRENT_PACKAGE_FILES = 162;
+    private const CURRENT_PACKAGE_SHA256 = '2ee2994bb22b588f194342be566e08b013973f8dad623698e8c4e875ed4760bc';
+    /** The rollback-safety package (#256); history once the renewal groundwork changed distributable bytes. */
+    private const ROLLBACK_PACKAGE_FILES = 156;
+    private const ROLLBACK_PACKAGE_SHA256 = '47a8a9fe824d6ca49cff47398c2c1f34d8997a683a208b5294094c1e104d2fd1';
+    /** PR #256 squash-merged the rollback-safety change to main. */
+    private const ROLLBACK_MERGED_MAIN = '95d6930c551a321efa24f7a54f55dae0e1e7628f';
+    private const ROLLBACK_MERGED_MAIN_SHORT = '95d6930';
     /** The renewal-card and Arabic package (#254); history once the rollback-safety change changed distributable bytes. */
     private const RENEWAL_CARD_PACKAGE_FILES = 154;
     private const RENEWAL_CARD_PACKAGE_SHA256 = 'c62eab4904eb1b92c54773e9ff02df20112a0d8128ff7adbcd5dfc7af72122cb';
@@ -92,7 +98,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last change of the current package that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the rollback-safety change (a rollback names an order it cannot save, records payments on it, and never drops an unproven value)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the groundwork for verified subscription renewals (renewal orders, one request per billing cycle and held cycles behind the closed automatic-renewal gate, and the billing-table columns they need)';
+    /** The last change of the rollback-safety package that changed distributable bytes. */
+    private const ROLLBACK_PACKAGE_LAST_BYTE_CHANGE = 'the rollback-safety change (a rollback names an order it cannot save, records payments on it, and never drops an unproven value)';
     /** The last change of the renewal-card and Arabic package that changed distributable bytes. */
     private const RENEWAL_CARD_PACKAGE_LAST_BYTE_CHANGE = 'the renewal card of a subscription bought with a new card (the UPayments card token is stored only when exactly one new card appears, otherwise the subscription is paused as "Card needed"; the automatic-renewal gate stays closed) and the complete Arabic translation';
     /** The last change of the lost-notification lookup package that changed distributable bytes. */
@@ -1154,9 +1162,14 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** A rollback that meets an order it cannot save: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** Groundwork for verified subscription renewals: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringContainsString(
+            'Historical rollback-safety package (#256, superseded by the renewal-verification groundwork package; merged to `main` as `' . self::ROLLBACK_MERGED_MAIN_SHORT . '`): **' . self::ROLLBACK_PACKAGE_FILES . ' files**, SHA-256 `' . self::ROLLBACK_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change of the rollback-safety package that changed distributable bytes:** ' . self::ROLLBACK_PACKAGE_LAST_BYTE_CHANGE, $release);
         self::assertStringContainsString(
             'Historical renewal-card and Arabic package (#254, superseded by the rollback-safety package; merged to `main` as `' . self::RENEWAL_CARD_MERGED_MAIN_SHORT . '`): **' . self::RENEWAL_CARD_PACKAGE_FILES . ' files**, SHA-256 `' . self::RENEWAL_CARD_PACKAGE_SHA256 . '`',
             $release
@@ -1237,6 +1250,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    rollback_safety_merged_main: ' . self::ROLLBACK_MERGED_MAIN, $contract);
+        self::assertStringContainsString('    rollback_safety_package_files: ' . self::ROLLBACK_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    rollback_safety_package_sha256: ' . self::ROLLBACK_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    renewal_card_merged_main: ' . self::RENEWAL_CARD_MERGED_MAIN, $contract);
         self::assertStringContainsString('    renewal_card_package_files: ' . self::RENEWAL_CARD_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    renewal_card_package_sha256: ' . self::RENEWAL_CARD_PACKAGE_SHA256, $contract);

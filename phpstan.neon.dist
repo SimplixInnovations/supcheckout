@@ -78,10 +78,15 @@ parameters:
         - src/Rest/Routes.php
         - src/Rest/SetupController.php
         - src/Security/PublicOrderStatus.php
+        - src/Subscription/AutoDeductPayload.php
         - src/Subscription/AutoDeductResultVerifier.php
+        - src/Subscription/BillingDates.php
+        - src/Subscription/BillingStateDivergence.php
         - src/Subscription/Checkout/Fields.php
         - src/Subscription/Composition.php
         - src/Subscription/Cron/CycleClaim.php
+        - src/Subscription/Cron/CycleHistory.php
+        - src/Subscription/Cron/OpenCycles.php
         - src/Subscription/Cron/Scheduler.php
         - src/Subscription/CycleEconomics.php
         - src/Subscription/Helpers/Utils.php
@@ -90,6 +95,7 @@ parameters:
         - src/Subscription/RenewalCardAuthority.php
         - src/Subscription/RenewalCardBaseline.php
         - src/Subscription/RenewalCardCapture.php
+        - src/Subscription/RenewalOrder.php
         - src/Subscription/SchedulerBootstrap.php
         - src/Subscription/Scheduling/ActionSchedulerBridge.php
         - src/Subscription/Scheduling/DueParentWorker.php

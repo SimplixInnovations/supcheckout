@@ -8,7 +8,11 @@
 
 if (!class_exists('SUPCheckout_Test_WPDB')) {
     final class SUPCheckout_Test_WPDB {
+        public $prefix = 'wp_';
         public $options = 'wp_options';
+        public $posts = 'wp_posts';
+        public $postmeta = 'wp_postmeta';
+        public $last_error = '';
         public $before_query = null;
 
         public function esc_like($text) {
@@ -23,6 +27,12 @@ if (!class_exists('SUPCheckout_Test_WPDB')) {
                 'query' => (string) $query,
                 'args'  => $args,
             ));
+        }
+
+        /** The enrollment query is answered by tests/support/action-scheduler-stubs.php; the cutover's option-name scan finds nothing. */
+        public function get_col($prepared) {
+            $statement = unserialize($prepared);
+            return strpos($statement['query'], 'SELECT option_name FROM %i') === 0 ? array() : supcheckout_test_enrollment_ids($statement);
         }
 
         public function query($prepared) {

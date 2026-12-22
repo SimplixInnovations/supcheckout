@@ -22,6 +22,7 @@ use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 use Simplixi\SUPCheckout\Takeover\Finalize;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Onboarding;
+use Simplixi\SUPCheckout\Takeover\OrderCopier;
 use Simplixi\SUPCheckout\Takeover\RollbackSystem;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 use Simplixi\SUPCheckout\Takeover\WordPressCutoverSystem;
@@ -237,9 +238,23 @@ foreach (get_option('woocommerce_custom_orders_table_enabled') === 'yes' ? $orde
     \Simplixi\SUPCheckout\Takeover\StoredObject::forget($order);
     supcheckout_cert_assert(wc_get_order($probe)->get_meta('UPayments_order_id') === 'rs-database', "Read-back, $variant: it shows what the database holds");
 
-    // Finalize: nothing after the clean-up runs while an order is open, so the store's own rows stay.
     supcheckout_rs_state('cut_over');
     CycleClaim::maybe_install();
+
+    // The copy before the switch: the old value is gone, and the save that removes its copy is lost.
+    $stale = supcheckout_rs_order('upayments', 'processing');
+    $order = wc_get_order($stale);
+    $order->delete_meta_data('UPayments_order_id');
+    $order->save();
+    wp_cache_flush();
+    $GLOBALS['supcheckout_rs_broken'] = array($stale => 'exception');
+    $copy = OrderCopier::copy(wc_get_order($stale), false, true);
+    supcheckout_cert_assert($copy['copied'] === 1 && OrderCopier::verify(wc_get_order($stale))['mismatches'] === array('UPayments_order_id'), "Copy, $variant: a save that was lost does not verify");
+    $GLOBALS['supcheckout_rs_broken'] = array();
+    OrderCopier::copy(wc_get_order($stale), false, true);
+    supcheckout_cert_assert(OrderCopier::verify(wc_get_order($stale))['ok'] && $stored_names(array($stale)) === array($stale => array('', '')), "Copy, $variant: the next copy removes it");
+
+    // Finalize: nothing after the clean-up runs while an order is open, so the store's own rows stay.
     $ids = array();
     for ($i = 0; $i < 3; $i++) {
         $ids[] = supcheckout_rs_order('upayments', 'processing');

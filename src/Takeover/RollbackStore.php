@@ -116,7 +116,7 @@ interface RollbackStore extends CopyStore {
 
     /**
      * In-flight claim holders in $which: rows `claimed` or `dispatching` updated at or after
-     * $since_gmt. 0 when the table does not exist.
+     * $since_gmt, and `dispatching` rows with a track ID of any age. 0 when the table does not exist.
      *
      * @param string $which     TABLE_LEGACY or TABLE_NEW.
      * @param string $since_gmt MySQL DATETIME in UTC.

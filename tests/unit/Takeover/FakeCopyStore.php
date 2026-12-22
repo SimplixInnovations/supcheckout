@@ -35,6 +35,8 @@ final class FakeCopyStore implements FinalizeStore {
     public $columns = array('cycle_key', 'parent_order_id', 'owner_token', 'state', 'payment_id');
     /** @var list<string> */
     public $new_columns = array('cycle_key', 'parent_order_id', 'owner_token', 'state', 'payment_id');
+    /** @var list<string> Columns creating a table adds when it lacks them, as dbDelta() does. */
+    public $schema_columns = array();
     /** @var callable|null function (int $order_id): void, called before an order is loaded. */
     public $on_load_order = null;
     /** @var callable|null function (int $product_id): void, called before a product is loaded. */
@@ -163,6 +165,7 @@ final class FakeCopyStore implements FinalizeStore {
     public function create_new_table() {
         ++$this->table_creates;
         $this->new_table_exists = true;
+        $this->new_columns = array_values(array_unique(array_merge($this->new_columns, $this->schema_columns)));
         return true;
     }
 
@@ -243,18 +246,7 @@ final class FakeCopyStore implements FinalizeStore {
     }
 
     public function table_open_claims($since_gmt) {
-        if (!$this->legacy_table_exists) {
-            return 0;
-        }
-        $open = 0;
-        foreach ($this->tables[self::TABLE_LEGACY] as $row) {
-            $state = isset($row['state']) ? $row['state'] : '';
-            $updated = isset($row['updated_gmt']) ? (string) $row['updated_gmt'] : '';
-            if (in_array($state, array('claimed', 'dispatching'), true) && strcmp($updated, (string) $since_gmt) >= 0) {
-                ++$open;
-            }
-        }
-        return $open;
+        return $this->table_claims_open(self::TABLE_LEGACY, $since_gmt);
     }
 
     public function table_stale_claims($before_gmt) {
@@ -347,6 +339,7 @@ final class FakeCopyStore implements FinalizeStore {
             return $this->create_new_table();
         }
         $this->legacy_table_exists = true;
+        $this->columns = array_values(array_unique(array_merge($this->columns, $this->schema_columns)));
         return true;
     }
 
@@ -411,7 +404,9 @@ final class FakeCopyStore implements FinalizeStore {
         foreach ($this->tables[$which] as $row) {
             $state = isset($row['state']) ? $row['state'] : '';
             $updated = isset($row['updated_gmt']) ? (string) $row['updated_gmt'] : '';
-            if (in_array($state, array('claimed', 'dispatching'), true) && strcmp($updated, (string) $since_gmt) >= 0) {
+            if ((in_array($state, array('claimed', 'dispatching'), true) && strcmp($updated, (string) $since_gmt) >= 0)
+                || ($state === 'dispatching' && isset($row['track_id']))
+            ) {
                 ++$open;
             }
         }

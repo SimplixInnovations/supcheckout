@@ -147,7 +147,7 @@ final class SchedulingCorrectionTest extends TestCase
         self::assertCount(2, $GLOBALS['supcheckout_as_calls']['scheduled']);
     }
 
-    public function test_run_batch_advances_offset_cursor_across_pages_and_notes_every_parent_while_auto_charges_are_blocked(): void
+    public function test_run_batch_advances_the_cursor_across_pages_and_notes_every_parent_while_auto_charges_are_blocked(): void
     {
         foreach (range(1, 75) as $i) {
             $this->make_parent($i);
@@ -171,8 +171,38 @@ final class SchedulingCorrectionTest extends TestCase
         }
     }
 
+    /** A3-04: the cursor is an order ID, so an order deleted between two pages hides no other. */
+    public function test_an_order_deleted_between_pages_does_not_hide_the_next_one(): void
+    {
+        foreach (range(1, 75) as $i) {
+            $this->make_parent($i * 10);
+        }
+        $b1 = HistoricalEnrollment::run_batch();
+        self::assertSame(500, $b1['cursor'], 'the last order ID read');
+
+        unset($GLOBALS['supcheckout_test_status_orders'][10], $GLOBALS['supcheckout_test_status_orders'][20]);
+        $b2 = HistoricalEnrollment::run_batch();
+        self::assertSame(25, $b2['scanned']);
+        self::assertCount(1, wc_get_order(510)->notes);
+    }
+
+    /** A3-04: a failed search says nothing about the pass, so the cursor does not move. */
+    public function test_a_failed_search_keeps_the_cursor(): void
+    {
+        foreach (range(1, 75) as $i) {
+            $this->make_parent($i);
+        }
+        HistoricalEnrollment::run_batch();
+        $GLOBALS['wpdb']->last_error = 'gone away';
+        $failed = HistoricalEnrollment::run_batch();
+        self::assertSame(array(0, false, 50), array($failed['scanned'], $failed['complete'], $failed['cursor']));
+
+        $GLOBALS['wpdb']->last_error = '';
+        self::assertSame(25, HistoricalEnrollment::run_batch()['scanned']);
+    }
+
     /** Gate-open companion (fix A1-01 review M2): the original R4 contract. */
-    public function test_run_batch_advances_offset_cursor_across_pages_when_the_gate_is_open(): void
+    public function test_run_batch_advances_the_cursor_across_pages_when_the_gate_is_open(): void
     {
         self::require_gate_open();
         foreach (range(1, 75) as $i) {

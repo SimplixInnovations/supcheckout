@@ -140,7 +140,9 @@ final class QuiesceClaimsTest extends TestCase {
             CycleClaim::mark_held(self::KEY, self::OWNER, null, null);
             CycleClaim::mark_resolved(self::KEY, self::OWNER, 11, 'pay');
             CycleClaim::release_claimed(self::KEY, self::OWNER);
-            self::assertSame(array_fill(0, 5, 'wp_upayments_billing_attempts'), $db->tables, $method . ': every step of the claim stays on the legacy table');
+            $own = 'wp_upayments_billing_attempts';
+            $in_use = 'wp_supcheckout_billing_attempts';
+            self::assertSame(array($own, $own, $own, $in_use, $own, $in_use, $own), $db->tables, $method . ': every step of the claim stays on the legacy table; the answer of a charge also goes to its copy');
 
             $db->tables = array();
             CycleClaim::mark_dispatching(self::KEY, 'dddddddddddddddddddddddddddddddd');

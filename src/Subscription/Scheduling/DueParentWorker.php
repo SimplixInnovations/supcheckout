@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Subscription\Scheduling;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
+use Simplixi\SUPCheckout\Subscription\Cron\OpenCycles;
 
 /**
  * Narrow due-parent worker. Orchestration only — charge authority stays
@@ -40,13 +41,21 @@ final class DueParentWorker
             return;
         }
 
-        if (!HistoricalEnrollment::parent_qualifies($order)) {
+        try {
+            $qualifies = HistoricalEnrollment::parent_qualifies($order);
+            $current_due = $qualifies ? HistoricalEnrollment::next_run_at($order) : null;
+        } catch (\Throwable $e) {
+            self::log('not_eligible', $parent_id, 'parent_unreadable', $queued_due, $attempt);
+            LifecycleScheduler::note_unreadable($order);
+            return;
+        }
+        if (!$qualifies) {
             self::log('not_eligible', $parent_id, 'parent_not_qualified', $queued_due, $attempt);
             ActionSchedulerBridge::cancel_cycle_actions($parent_id, $queued_due);
+            OpenCycles::close_ended($order);
             return;
         }
 
-        $current_due = HistoricalEnrollment::next_run_at($order);
         if ($current_due === null) {
             self::log('not_due', $parent_id, 'no_legitimate_next_cycle', $queued_due, $attempt);
             return;
@@ -69,7 +78,13 @@ final class DueParentWorker
         if ($outcome === \Simplixi\SUPCheckout\Subscription\Cron\Scheduler::OUTCOME_RESOLVED) {
             $fresh = wc_get_order($parent_id);
             if ($fresh instanceof \WC_Order) {
-                $next = HistoricalEnrollment::next_run_at($fresh);
+                try {
+                    $next = HistoricalEnrollment::next_run_at($fresh);
+                } catch (\Throwable $e) {
+                    self::log('no_next_charge', $parent_id, 'parent_unreadable', $queued_due, $attempt);
+                    LifecycleScheduler::note_unreadable($fresh);
+                    return;
+                }
                 if ($next !== null && !self::same_cycle($next, $queued_due)) {
                     ActionSchedulerBridge::ensure_cycle_action($parent_id, $next, null, 0);
                 }

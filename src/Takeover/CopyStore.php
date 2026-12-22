@@ -175,7 +175,8 @@ interface CopyStore {
 
     /**
      * In-flight claim holders (Cutover's drain): legacy rows in `claimed` or `dispatching`
-     * updated at or after $since_gmt. 0 when the legacy table does not exist.
+     * updated at or after $since_gmt, and `dispatching` rows with a track ID of any age (the
+     * result of that charge is still to come). 0 when the legacy table does not exist.
      *
      * @param string $since_gmt MySQL DATETIME in UTC.
      * @return int|null Count, or null when unreadable.
