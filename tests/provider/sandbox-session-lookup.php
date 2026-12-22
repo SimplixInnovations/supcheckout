@@ -89,3 +89,25 @@ function supcheckout_provider_session_lookup(array $charge_data, string $request
     $result['requests'] = count($GLOBALS['supcheckout_test_http_calls']);
     return $result;
 }
+
+/**
+ * What the smoke requires of the result. A Charge without a session fails: then lost
+ * callbacks can no longer be looked up, and only this test would notice.
+ *
+ * @param array{outcome: string, requests: int, http_status: int, track_is_null: bool} $lookup
+ * @return list<array{0: bool, 1: string}> Checks and their messages.
+ */
+function supcheckout_provider_session_lookup_checks(array $lookup): array {
+    return array(
+        array($lookup['outcome'] !== 'no_session', 'the sandbox Charge returns a payment link with a session'),
+        array($lookup['requests'] === 1, 'exactly one session lookup is sent'),
+        array(
+            $lookup['outcome'] === 'awaiting:no_track_yet',
+            'the production lookup finds no track for the unpaid session (' . $lookup['outcome'] . ', HTTP ' . $lookup['http_status'] . ')',
+        ),
+        array(
+            $lookup['http_status'] === 201 && $lookup['track_is_null'],
+            'the unpaid session has the documented shape: HTTP 201 and track_id null',
+        ),
+    );
+}

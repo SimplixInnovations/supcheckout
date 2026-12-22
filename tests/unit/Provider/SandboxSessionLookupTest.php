@@ -40,11 +40,24 @@ final class SandboxSessionLookupTest extends TestCase {
         self::assertNotSame('', $sent[0][1]['headers']['X-Signature']);
     }
 
-    public function test_a_charge_without_a_session_sends_nothing(): void {
+    public function test_a_charge_without_a_session_sends_nothing_and_fails_the_smoke(): void {
         list($result, $sent) = $this->lookup(array('link' => 'https://sandbox.upayments.com/pay/abc'));
 
         self::assertSame('no_session', $result['outcome']);
         self::assertSame(array(), $sent);
+        self::assertSame(array(false, false, false, false), array_column(\supcheckout_provider_session_lookup_checks($result), 0));
+    }
+
+    public function test_the_smoke_passes_only_for_the_documented_unpaid_session(): void {
+        $link = array('link' => 'https://sandbox.upayments.com?session_id=' . self::SESSION);
+        $passes = function (...$answer) use ($link) {
+            return !in_array(false, array_column(\supcheckout_provider_session_lookup_checks($this->lookup($link, ...$answer)[0]), 0), true);
+        };
+
+        self::assertTrue($passes());
+        self::assertFalse($passes(array(), 404));
+        self::assertFalse($passes(array('track_id' => 'track-1')));
+        self::assertFalse($passes(array('track_id' => '')));
     }
 
     public function test_an_unexpected_answer_is_reported_by_reason_without_an_identifier(): void {

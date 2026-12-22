@@ -252,19 +252,8 @@ $transport = static function (string $url, array $args): array {
 };
 $lookup = supcheckout_provider_session_lookup($decoded['data'], $order_id, $reference_id, $token, $hmac_secret, $transport);
 
-if ($lookup['outcome'] === 'no_session') {
-    echo "NOT EXERCISED: the sandbox Charge returned no session ID, so the session lookup was not sent.\n";
-    echo "CERT: UPayments public-sandbox signed Charge initialization verified; no payment completion attempted.\n";
-    exit(0);
+foreach (supcheckout_provider_session_lookup_checks($lookup) as $check) {
+    supcheckout_provider_assert($check[0], $check[1]);
 }
-supcheckout_provider_assert($lookup['requests'] === 1, 'exactly one session lookup is sent');
-supcheckout_provider_assert(
-    $lookup['outcome'] === 'awaiting:no_track_yet',
-    'the production lookup finds no track for the unpaid session (' . $lookup['outcome'] . ', HTTP ' . $lookup['http_status'] . ')'
-);
-supcheckout_provider_assert(
-    $lookup['http_status'] === 201 && $lookup['track_is_null'],
-    'the unpaid session has the documented shape: HTTP 201 and track_id null'
-);
 
 echo "CERT: UPayments public-sandbox signed Charge initialization and one unpaid session lookup verified; no payment completion attempted.\n";

@@ -79,6 +79,8 @@ final class CheckoutOrchestratorTest extends TestCase {
     private function stateful_order(array $meta, $paid = false): \WC_Order {
         $order = new class(42, 'KWD', '10.000', array(new \WC_Order_Item_Product(new \WC_Product('simple')))) extends \WC_Order {
             public $meta = array();
+            /** What the last save_meta_data() wrote. */
+            public $saved_meta = array();
             public $paid = false;
             public $notes = array();
             public function add_order_note($note, $is_customer_note = 0, $added_by_user = false) { $this->notes[] = array($note, $is_customer_note); return 1; }
@@ -86,7 +88,7 @@ final class CheckoutOrchestratorTest extends TestCase {
             public function add_meta_data($key, $value, $unique = false) { $this->meta[$key] = $value; }
             public function update_meta_data($key, $value) { $this->meta[$key] = $value; }
             public function delete_meta_data($key) { unset($this->meta[$key]); }
-            public function save_meta_data() {}
+            public function save_meta_data() { $this->saved_meta = $this->meta; }
             public function is_paid() { return $this->paid; }
             public function needs_payment() { return !$this->paid; }
         };
@@ -95,8 +97,8 @@ final class CheckoutOrchestratorTest extends TestCase {
         return $order;
     }
 
-    private function charge_success_executor(callable $during_charge): callable {
-        return static function ($route, $method, $body) use ($during_charge) {
+    private function charge_success_executor(callable $during_charge, $link = 'https://sandbox.upayments.com/pay/attempt-a'): callable {
+        return static function ($route, $method, $body) use ($during_charge, $link) {
             if ($route !== 'charge') {
                 return array();
             }
@@ -105,7 +107,7 @@ final class CheckoutOrchestratorTest extends TestCase {
                 'transport_ok' => true,
                 'http_status' => 201,
                 'curl_errno' => 0,
-                'body' => json_encode(array('status' => true, 'data' => array('link' => 'https://sandbox.upayments.com/pay/attempt-a'))),
+                'body' => json_encode(array('status' => true, 'data' => array('link' => $link))),
             );
         };
     }
@@ -197,13 +199,15 @@ final class CheckoutOrchestratorTest extends TestCase {
             $this->charge_success_executor(static function () use ($fresh) {
                 // A late capture for attempt P0 completed the order meanwhile.
                 $GLOBALS['supcheckout_test_status_orders'][42] = $fresh;
-            }),
+            }, 'https://sandbox.upayments.com?session_id=session-1234567890'),
             supcheckout_test_callback_url_resolver()
         );
 
         $result = $orchestrator->process(42);
 
         self::assertSame('attempt-p0', $fresh->get_meta('UPayments_order_id'));
+        self::assertSame($fresh->meta, $fresh->saved_meta, 'the extra Charge and its session reach the database');
+        self::assertSame(array('session-1234567890'), array_column($fresh->saved_meta[ChargeLookup::ENTRIES_META], 'session'));
         // The new Charge joins the known attempts, so its own capture is noted as a duplicate.
         $prior = $fresh->get_meta('_simplixpay_upayments_prior_requested_v1');
         self::assertIsArray($prior);

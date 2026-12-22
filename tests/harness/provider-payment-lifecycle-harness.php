@@ -1963,6 +1963,14 @@ namespace {
     \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order(723);
     PaymentLifecycle::reconcile_order(723);
     same((string) $order->get_meta('_simplixpay_upayments_reconcile_exhausted_v1'), '1', 'N2 a second refusal in a row counts, so the re-checks still end');
+    // The re-checks have ended with the merchant's note: a later refusal never reopens them.
+    list($gateway, $order) = reset_fixture(723);
+    private_call(PaymentLifecycle::class, 'remember_unverified_cursor', array($order, 'track-abc', 'merchant-order-723'));
+    $order->meta[$c_attempt] = 4;
+    $order->meta['_simplixpay_upayments_reconcile_exhausted_v1'] = 1;
+    $c_fill_gate($gateway);
+    PaymentLifecycle::reconcile_order(723);
+    same(array((int) $order->get_meta($c_attempt), $c_reconcile_scheduled(723), count($order->notes)), array(4, false, 0), 'N2 a refused check of an exhausted order gives no attempt back');
 
     list($gateway, $order) = reset_fixture(724);
     private_call(PaymentLifecycle::class, 'remember_unverified_cursor', array($order, 'track-abc', 'merchant-order-724'));
