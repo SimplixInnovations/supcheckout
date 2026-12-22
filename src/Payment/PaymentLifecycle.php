@@ -12,6 +12,7 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
 
 require_once dirname(__DIR__) . '/Security/PublicOrderStatus.php';
 require_once dirname(__DIR__) . '/Takeover/LegacyCallbackListener.php';
+require_once dirname(__DIR__) . '/Subscription/RenewalCardBaseline.php';
 require_once dirname(__DIR__) . '/Subscription/RenewalCardCapture.php';
 require_once __DIR__ . '/ProviderResult.php';
 require_once __DIR__ . '/StatusRateGate.php';
