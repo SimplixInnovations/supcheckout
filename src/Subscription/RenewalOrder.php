@@ -57,8 +57,9 @@ final class RenewalOrder {
         }
         try {
             $emails = WC()->mailer()->get_emails();
-            if (isset($emails['WC_Email_New_Order'])) {
-                $emails['WC_Email_New_Order']->trigger($order_id, $order);
+            $email = isset($emails['WC_Email_New_Order']) ? $emails['WC_Email_New_Order'] : null;
+            if ($email instanceof \WC_Email_New_Order) {
+                $email->trigger($order_id, $order);
             }
         } catch (\Throwable $e) {
             // The payment is being saved: an email must not stop it.

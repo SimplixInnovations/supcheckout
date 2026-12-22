@@ -14,21 +14,16 @@ use Simplixi\SUPCheckout\Subscription\RenewalOrder;
 final class RenewalOrderStoreViewTest extends TestCase {
     protected function setUp(): void {
         require_once dirname(__DIR__, 2) . '/support/renewal-engine-fixture.php';
+        require_once dirname(__DIR__, 2) . '/support/woocommerce-new-order-email.php';
         \supcheckout_test_reset_renewal_engine();
         \WC_Order::create(501, array(), array('via' => 'supcheckout_renewal', 'status' => 'processing'));
         \WC_Order::create(70, array());
-        $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new class() {
-            /** @var list<int> */
-            public $sent = array();
-            public $fails = false;
+        $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new class(new \WC_Email_New_Order()) {
+            /** @var \WC_Email_New_Order */
+            public $email;
+            public function __construct($email) { $this->email = $email; }
             public function mailer() { return $this; }
-            public function get_emails() { return array('WC_Email_New_Order' => $this); }
-            public function trigger($order_id, $order = false) {
-                if ($this->fails) {
-                    throw new \RuntimeException('mail');
-                }
-                $this->sent[] = $order_id;
-            }
+            public function get_emails() { return array('WC_Email_New_Order' => $this->email); }
         };
     }
 
@@ -37,21 +32,20 @@ final class RenewalOrderStoreViewTest extends TestCase {
         RenewalOrder::send_new_order_email(70, wc_get_order(70));
         RenewalOrder::send_new_order_email(501);
 
-        self::assertSame(array(501), \WC()->sent);
+        self::assertSame(array(501), \WC()->email->tried);
     }
 
     /** An email never stops the payment that is being saved. */
     public function test_an_email_that_fails_stops_nothing(): void {
-        \WC()->fails = true;
+        \WC()->email->fails = true;
         RenewalOrder::send_new_order_email(501, wc_get_order(501));
+        self::assertSame(array(501), \WC()->email->tried);
 
         $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new class() {
             public function mailer() { return $this; }
             public function get_emails() { return array(); }
         };
         RenewalOrder::send_new_order_email(501, wc_get_order(501));
-
-        $this->addToAssertionCount(1);
     }
 
     public static function storages(): array {
