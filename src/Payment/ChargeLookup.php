@@ -12,18 +12,24 @@ defined('ABSPATH') || exit;
  * says where to look: PaymentLifecycle::recover_lost_callback() turns it into a track and
  * hands that to the ordinary authenticated check. Nothing here is payment evidence.
  *
- * Both metas are born under their SUPCheckout names, so they are not in Takeover\Keys. The
+ * The metas are born under their SUPCheckout names, so they are not in Takeover\Keys. The
  * session is a payment-page address: it is never logged or shown in a note, and the
  * privacy eraser removes it (forget()). Methods change the order object; callers save it.
  */
 final class ChargeLookup {
     /** list of {requested, session, track, charged_at, tries, runs, due}, oldest first. */
     public const ENTRIES_META = '_supcheckout_charge_lookup_v1';
-    /** Unix time of the order's next lookup; the only key the hourly sweep queries. */
+    /** Unix time of the order's next lookup. */
     public const DUE_META = '_supcheckout_charge_lookup_due_v1';
     /**
+     * Unix time by which the order needs attention even if no lookup runs: its owed
+     * missing-callback note, then the end of its oldest entry's 48 hours.
+     */
+    public const UPKEEP_META = '_supcheckout_charge_lookup_upkeep_v1';
+    /**
      * The once-per-order missing-callback note (PaymentLifecycle). NOTE_PENDING means the
-     * note waits until the lookups of this order have ended.
+     * note is owed: PaymentLifecycle::tidy_lookups() writes it once the newest Charge has
+     * had time for its first lookup.
      */
     public const NOTE_FLAG_META = '_supcheckout_no_callback_noted_v1';
     public const NOTE_PENDING = 'lookup';
@@ -35,8 +41,9 @@ final class ChargeLookup {
     // UPayments answered that no payment was started: ask once more, much later.
     private const NEXT_TRY_SECONDS = 21600;
     private const MAX_TRIES = 2;
-    // No answer: the next hourly sweep asks again. Under an hour, so that sweep finds it due.
-    private const NEXT_RUN_SECONDS = 1800;
+    // No answer: the next hourly sweep asks again. Just under an hour, so that sweep finds it
+    // due but the short follow-up runs before it do not use up the six runs.
+    private const NEXT_RUN_SECONDS = 3300;
     private const MAX_RUNS = 6;
     private const SESSION_PATTERN = '/^[A-Za-z0-9_-]{8,128}\z/';
 
@@ -93,6 +100,8 @@ final class ChargeLookup {
     }
 
     private static function track($value) {
+        // JSON can carry an all-digit track as a number.
+        $value = is_int($value) && $value > 0 ? (string) $value : $value;
         return is_string($value) && preg_match(StatusVerifier::TRACK_ID_PATTERN, $value) === 1 ? $value : null;
     }
 
@@ -121,10 +130,11 @@ final class ChargeLookup {
             'runs' => 0,
             'due' => $now + self::FIRST_DELAY_SECONDS,
         );
-        self::store($order, array_slice($entries, -self::MAX_ENTRIES));
+        // First the flag: store() derives the upkeep time from it.
         if ((string) $order->get_meta(self::NOTE_FLAG_META) === '') {
             $order->update_meta_data(self::NOTE_FLAG_META, self::NOTE_PENDING);
         }
+        self::store($order, array_slice($entries, -self::MAX_ENTRIES));
         return true;
     }
 
@@ -161,7 +171,8 @@ final class ChargeLookup {
     }
 
     /**
-     * Writes the entries and the time of the earliest one; no entries removes both metas.
+     * Writes the entries with the times derived from them; no entries removes all three metas.
+     * Set NOTE_FLAG_META first when it changes.
      *
      * @param object $order   Order.
      * @param array  $entries Entries.
@@ -171,10 +182,31 @@ final class ChargeLookup {
         if ($entries === array()) {
             $order->delete_meta_data(self::ENTRIES_META);
             $order->delete_meta_data(self::DUE_META);
+            $order->delete_meta_data(self::UPKEEP_META);
             return;
         }
         $order->update_meta_data(self::ENTRIES_META, array_values($entries));
         $order->update_meta_data(self::DUE_META, min(array_column($entries, 'due')));
+        $expires = min(array_column($entries, 'charged_at')) + self::MAX_AGE_SECONDS;
+        $order->update_meta_data(self::UPKEEP_META, self::note_owed($order) ? min($expires, self::note_time($entries)) : $expires);
+    }
+
+    /**
+     * @param object $order Order.
+     * @return bool Whether the missing-callback note is still to be written.
+     */
+    public static function note_owed($order) {
+        return (string) $order->get_meta(self::NOTE_FLAG_META) === self::NOTE_PENDING;
+    }
+
+    /**
+     * When the newest Charge has had time for its first lookup.
+     *
+     * @param array $entries Entries; not empty.
+     * @return int Unix time.
+     */
+    public static function note_time(array $entries) {
+        return max(array_column($entries, 'charged_at')) + self::FIRST_DELAY_SECONDS;
     }
 
     /**
@@ -188,6 +220,34 @@ final class ChargeLookup {
         return array(
             'supcheckout_lookup_due' => array('key' => self::DUE_META, 'value' => (int) $now, 'compare' => '<=', 'type' => 'NUMERIC'),
         );
+    }
+
+    /**
+     * Orders whose note is owed or whose oldest entry has expired. See due_meta_query().
+     *
+     * @param int $now Unix time.
+     * @return array<string,array<string,mixed>> Conditions for OrderMetaQuery.
+     */
+    public static function upkeep_meta_query($now) {
+        return array(
+            'supcheckout_lookup_upkeep' => array('key' => self::UPKEEP_META, 'value' => (int) $now, 'compare' => '<=', 'type' => 'NUMERIC'),
+        );
+    }
+
+    /**
+     * Whether a due attempt of this order was never asked about.
+     *
+     * @param object $order Order.
+     * @param int    $now   Unix time.
+     * @return bool
+     */
+    public static function has_first_lookup_due($order, $now) {
+        foreach (self::entries($order) as $entry) {
+            if ($entry['due'] <= $now && $entry['tries'] === 0 && $entry['runs'] === 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -265,17 +325,43 @@ final class ChargeLookup {
     }
 
     /**
+     * Whether the session can still be asked if the track from the Charge response, which is
+     * only a hint, turns out to be unknown or another payment's.
+     *
+     * @param array $entry Entry as it was before the claim.
+     * @param int   $now   Unix time.
+     * @return bool
+     */
+    public static function can_fall_back(array $entry, $now) {
+        return $entry['track'] !== null && $entry['session'] !== null
+            && self::is_open(array('tries' => $entry['tries'] + 1, 'runs' => $entry['runs'] + 1) + $entry, $now);
+    }
+
+    /**
+     * The track found nothing: one try is used, and the next one asks for the session.
+     *
+     * @param array $entry Claimed entry.
+     * @param int   $now   Unix time.
+     * @return array<string,mixed>
+     */
+    public static function fall_back(array $entry, $now) {
+        return array('track' => null, 'tries' => $entry['tries'] + 1, 'due' => $now + self::NEXT_RUN_SECONDS) + $entry;
+    }
+
+    /**
      * Removes the stored identifiers for the privacy eraser.
      *
      * @param object $order Order.
      * @return bool Whether anything was stored.
      */
     public static function forget($order) {
-        if ($order->get_meta(self::ENTRIES_META) === '' && $order->get_meta(self::DUE_META) === '') {
+        if ($order->get_meta(self::ENTRIES_META) === '' && $order->get_meta(self::DUE_META) === ''
+            && $order->get_meta(self::UPKEEP_META) === ''
+        ) {
             return false;
         }
         self::store($order, array());
-        if ((string) $order->get_meta(self::NOTE_FLAG_META) === self::NOTE_PENDING) {
+        if (self::note_owed($order)) {
             $order->delete_meta_data(self::NOTE_FLAG_META);
         }
         return true;

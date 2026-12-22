@@ -12,6 +12,8 @@ function wc_get_orders($args = array()) {
     $GLOBALS['supcheckout_test_order_queries'][] = $args;
     $meta_query = \supcheckout_test_effective_meta_query($args, array(array(OrderMetaQuery::class, 'filter_posts_query')));
     $found = array();
+    // A named clause in orderby sorts by that clause's meta value.
+    $name = isset($args['orderby']) && is_array($args['orderby']) ? key($args['orderby']) : null;
     foreach (\SUPCheckout_Test_Lost_Callback_Order::$saved as $id => $state) {
         $rows = array_map(static function ($value) { return array($value); }, $state['meta']);
         if ((isset($args['status']) && !in_array($state['status'], (array) $args['status'], true))
@@ -20,10 +22,12 @@ function wc_get_orders($args = array()) {
         ) {
             continue;
         }
-        // A named clause in orderby sorts by that clause's meta value.
-        $name = isset($args['orderby']) && is_array($args['orderby']) ? key($args['orderby']) : null;
         $found[$id] = $name === null ? $id : (int) $state['meta'][$meta_query[$name]['key']];
     }
-    asort($found);
+    if ($name !== null && $args['orderby'][$name] === 'DESC') {
+        arsort($found);
+    } else {
+        asort($found);
+    }
     return array_slice(array_keys($found), 0, (int) $args['limit']);
 }

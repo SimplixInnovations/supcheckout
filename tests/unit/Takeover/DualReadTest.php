@@ -117,7 +117,7 @@ final class DualReadTest extends TestCase {
         $root = dirname(__DIR__, 3);
         $expected = array(
             'src/Migration/MigrationPreflight.php' => 2,
-            'src/Payment/ReconciliationSweep.php' => 2,
+            'src/Payment/ReconciliationSweep.php' => 3,
             // The privacy exporter and eraser's customer orders (WordPress.org readiness).
             'src/Privacy/WordPressPersonalDataStore.php' => 1,
             'src/Subscription/Cron/Scheduler.php' => 1,
@@ -126,12 +126,14 @@ final class DualReadTest extends TestCase {
             'src/Takeover/Environment.php' => 2,
             'src/Token/CustomerTokenIdentity.php' => 2,
         );
-        // The one site without the filter: the lost-callback lookups select by SUPCheckout's own
-        // due key, which has one name in every state, and an order the customer has since moved
-        // to another payment method must stay in it.
-        $unfiltered = array('src/Payment/ReconciliationSweep.php' => 1);
+        // The two sites without the filter: the lost-callback lookups and their upkeep select by
+        // SUPCheckout's own keys, which have one name in every state, and an order the customer
+        // has since moved to another payment method must stay in them.
+        $unfiltered = array('src/Payment/ReconciliationSweep.php' => 2);
         $sweep = (string) file_get_contents($root . '/src/Payment/ReconciliationSweep.php');
         self::assertSame(1, substr_count($sweep, 'ChargeLookup::due_meta_query('));
+        self::assertSame(1, substr_count($sweep, "'orderby' => array(key(\$due) => 'DESC'),"));
+        self::assertSame(1, substr_count($sweep, 'ChargeLookup::upkeep_meta_query('));
         self::assertSame(1, substr_count($sweep, "'orderby' => array(key(\$due) => 'ASC'),"));
         $found = array();
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root . '/src', \FilesystemIterator::SKIP_DOTS)) as $file) {

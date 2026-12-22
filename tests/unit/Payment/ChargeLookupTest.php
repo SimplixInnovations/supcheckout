@@ -62,7 +62,10 @@ final class ChargeLookupTest extends TestCase {
     public function test_reads_track_from_data_trackId_and_transactionData(): void {
         self::assertSame('9bf8387bd32d45dda56f6c1c009eca4fv2', ChargeLookup::from_charge_response(array('trackId' => '9bf8387bd32d45dda56f6c1c009eca4fv2'))['track']);
         self::assertSame('abc123', ChargeLookup::from_charge_response(array('transactionData' => array('track_id' => 'abc123')))['track']);
-        foreach (array('', '../charge', "abc\n", 5, null, array('abc')) as $bad) {
+        // JSON can carry an all-digit track as a number.
+        self::assertSame('100202513', ChargeLookup::from_charge_response(array('trackId' => 100202513))['track']);
+        self::assertSame('100202513', ChargeLookup::from_charge_response(array('transactionData' => array('track_id' => 100202513)))['track']);
+        foreach (array('', '../charge', "abc\n", 0, -5, 5.5, 1.0E+25, true, null, array('abc')) as $bad) {
             self::assertNull(ChargeLookup::from_charge_response(array('trackId' => $bad))['track']);
         }
         self::assertSame(array('session' => null, 'track' => null), ChargeLookup::from_charge_response(array('transactionData' => 'x')));
@@ -85,6 +88,35 @@ final class ChargeLookupTest extends TestCase {
         ChargeLookup::store($order, array());
         self::assertArrayNotHasKey(ChargeLookup::ENTRIES_META, $order->meta);
         self::assertArrayNotHasKey(ChargeLookup::DUE_META, $order->meta);
+        self::assertArrayNotHasKey(ChargeLookup::UPKEEP_META, $order->meta);
+    }
+
+    public function test_the_upkeep_time_is_the_owed_note_and_then_the_48_hours_of_the_oldest_attempt(): void {
+        $order = new ChargeLookupOrder();
+        $ids = array('session' => self::SESSION, 'track' => null);
+        ChargeLookup::remember($order, 'a', $ids, 1000);
+        self::assertSame(1000 + 2700, $order->meta[ChargeLookup::UPKEEP_META]);
+        ChargeLookup::remember($order, 'b', $ids, 2000);
+        self::assertSame(2000 + 2700, $order->meta[ChargeLookup::UPKEEP_META], 'the note waits for the newest attempt');
+        ChargeLookup::remember($order, 'c', $ids, 1000 + 172800);
+        self::assertSame(1000 + 172800, $order->meta[ChargeLookup::UPKEEP_META], 'but no identifier waits for the note');
+
+        $order->meta[ChargeLookup::NOTE_FLAG_META] = 1;
+        ChargeLookup::store($order, array_slice(ChargeLookup::entries($order), 1));
+        self::assertSame(2000 + 172800, $order->meta[ChargeLookup::UPKEEP_META], 'the note is written');
+    }
+
+    public function test_a_charge_track_gives_way_to_the_session_only_while_a_question_is_left(): void {
+        $entry = array('requested' => 'a', 'session' => self::SESSION, 'track' => 'track-a', 'charged_at' => 1000, 'tries' => 0, 'runs' => 0, 'due' => 1000);
+
+        self::assertTrue(ChargeLookup::can_fall_back($entry, 5000));
+        foreach (array(array('session' => null), array('track' => null), array('runs' => 5), array('tries' => 1), array('charged_at' => 5000 - 172800)) as $changes) {
+            self::assertFalse(ChargeLookup::can_fall_back($changes + $entry, 5000), json_encode($changes));
+        }
+        $next = ChargeLookup::fall_back($entry, 5000);
+        self::assertSame(array(null, self::SESSION, 1), array($next['track'], $next['session'], $next['tries']));
+        self::assertGreaterThan(5000, $next['due']);
+        self::assertLessThan(5000 + 3600, $next['due'], 'the next hourly sweep asks for the session');
     }
 
     public function test_an_attempt_without_an_identifier_stores_nothing(): void {

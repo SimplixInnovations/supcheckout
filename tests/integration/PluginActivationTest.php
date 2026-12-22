@@ -116,9 +116,13 @@ function supcheckout_cert_deactivation_round_trip($settings_snapshot) {
         wp_schedule_event(time() + 3600, 'hourly', $twin);
     }
 
+    as_schedule_single_action(time() + 3600, $sweep, array('lookups'), 'supcheckout');
+    supcheckout_cert_assert(as_has_scheduled_action($sweep, array('lookups'), 'supcheckout'), 'a follow-up run for lost-callback lookups is waiting');
+
     deactivate_plugins($basename, false, false);
 
     supcheckout_cert_assert(!is_plugin_active($basename), 'SUPCheckout deactivates');
+    supcheckout_cert_assert(!as_has_scheduled_action($sweep, array('lookups'), 'supcheckout'), 'deactivation unschedules the lookup follow-up');
     supcheckout_cert_assert(!as_has_scheduled_action($sweep, array(), 'supcheckout'), 'deactivation unschedules the hourly reconciliation sweep');
     supcheckout_cert_assert(get_option('supcheckout_sweep_ensured_at', false) === false, 'deactivation deletes the sweep throttle marker');
     supcheckout_cert_assert(wp_next_scheduled($twin) === false, 'deactivation unschedules the new-name subscription tick twin');

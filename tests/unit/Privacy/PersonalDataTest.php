@@ -137,6 +137,7 @@ final class PersonalDataTest extends TestCase {
         $lookup = array(
             '_supcheckout_charge_lookup_v1' => array(array('requested' => 'provider-103', 'session' => 'session-103', 'track' => null, 'charged_at' => 1, 'tries' => 0, 'runs' => 0, 'due' => 2)),
             '_supcheckout_charge_lookup_due_v1' => 2,
+            '_supcheckout_charge_lookup_upkeep_v1' => 2,
             '_supcheckout_no_callback_noted_v1' => 'lookup',
         );
         $store->orders[103] = new FakeOrder(103, array('UPayments_order_id' => 'provider-103') + $lookup);
