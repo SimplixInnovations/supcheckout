@@ -248,6 +248,20 @@ final class KeptNotificationTest extends TestCase {
         }
     }
 
+    public function test_a_track_always_answered_with_401_never_stops_the_sweep(): void {
+        $this->kept_order(1);
+        $this->kept_order(2);
+        $captured = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($captured) {
+            return substr($url, -7) === 'track-1' ? array('response' => array('code' => 401), 'body' => '{}') : $captured($url);
+        };
+
+        ReconciliationSweep::run();
+
+        self::assertSame(self::START, $this->saved(1)['meta'][self::SWEPT], 'it counts as a check, so the order rotates out');
+        $this->assert_paid_once(2);
+    }
+
     /** A Charge with neither notification nor return; its session lookup is due. */
     private function charged_without_callback(int $id): void {
         \SUPCheckout_Test_Lost_Callback_Order::create($id, 'attempt-' . $id, array('created' => self::START - 600, 'meta' => array(
