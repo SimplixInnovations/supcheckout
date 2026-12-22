@@ -137,11 +137,15 @@ final class ReconciliationSweepTest extends TestCase {
         self::assertArrayNotHasKey(self::MARKER, $GLOBALS['supcheckout_test_options']);
     }
 
-    public function test_failed_orders_are_selected_by_the_finality_marker_never_by_a_result_list(): void {
+    public function test_settled_orders_leave_the_sweep_by_the_parked_marker_never_by_a_result_list(): void {
         $clauses = self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_declined'));
 
         self::assertContains(array('_simplixpay_upayments_status_track_v1', 'EXISTS'), $clauses);
-        self::assertContains(array(self::FINAL_MARKER, 'NOT EXISTS'), $clauses, 'a final result leaves the sweep; a missing marker is never read as final');
+        foreach (array_keys(PaymentLifecycle::SWEEP_GROUPS) as $group) {
+            $keys = self::flatten(PaymentLifecycle::sweep_candidate_meta_query($group));
+            self::assertContains(array('_supcheckout_sweep_parked_v1', 'NOT EXISTS'), $keys);
+            self::assertNotContains(self::FINAL_MARKER, array_column($keys, 0), 'a query cannot tell which track the finality marker names');
+        }
         self::assertNotContains('_simplixpay_upayments_provider_result_v1', array_column($clauses, 0), 'the result string alone says nothing about finality');
     }
 
@@ -156,10 +160,6 @@ final class ReconciliationSweepTest extends TestCase {
         $declined = self::flatten(PaymentLifecycle::sweep_candidate_meta_query('failed_declined'));
         self::assertContains(array('_supcheckout_provider_negative_since_v1', '<='), $declined);
         self::assertContains(array('_supcheckout_provider_negative_since_v1', 'NOT EXISTS'), $declined);
-    }
-
-    public function test_pending_orders_keep_every_cursor_including_an_unapplied_capture(): void {
-        self::assertNotContains(self::FINAL_MARKER, array_column(self::flatten(PaymentLifecycle::sweep_candidate_meta_query('pending')), 0));
     }
 
     /**

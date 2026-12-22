@@ -67,9 +67,10 @@ final class PaymentLifecycle {
     private const NO_CALLBACK_NOTED_META = '_supcheckout_no_callback_noted_v1';
     // A reconcile event overdue by more than this is treated as lost by the sweep.
     private const SWEEP_LOST_EVENT_SECONDS = 3600;
-    // Present only while the stored result is final: a verified CAPTURED, or a result
-    // UPayments flagged as terminal. Missing means "not known to be final", so an order
-    // stored before this marker existed is still re-checked.
+    // The track whose stored result is final: a verified CAPTURED, or a result UPayments
+    // flagged as terminal. Missing, or any value but the current track (an older attempt's
+    // marker that a downgrade left behind), means "not known to be final", so the order is
+    // still re-checked.
     private const PROVIDER_TERMINAL_META = '_supcheckout_provider_terminal_v1';
     // Unix time of the attempt's first negative result that was not final.
     private const NEGATIVE_SINCE_META = '_supcheckout_provider_negative_since_v1';
@@ -126,8 +127,9 @@ final class PaymentLifecycle {
      *   final, once its payment link has settled (the scheduled re-checks cover the time
      *   before). Orders that failed before that time was stored are due at once.
      *
-     * Orders whose trusted transaction cannot bind, and declines that were still negative
-     * after their link settled, are parked. $checked_before null selects orders never
+     * Orders whose trusted transaction cannot bind, final negative results and refunds, and
+     * declines that were still negative after their link settled, are parked. A capture that
+     * WooCommerce could not record yet is not. $checked_before null selects orders never
      * swept; otherwise orders last swept before that time.
      *
      * @param string   $group          Key of SWEEP_GROUPS.
@@ -140,7 +142,6 @@ final class PaymentLifecycle {
             $query[] = Keys::meta_exists_any(array(self::UNVERIFIED_TRACK_META));
         } elseif ($group === 'failed_declined') {
             $query[] = Keys::meta_exists_any(array(self::TRUSTED_TRACK_META));
-            $query[] = array('key' => self::PROVIDER_TERMINAL_META, 'compare' => 'NOT EXISTS');
             $query[] = array(
                 'relation' => 'OR',
                 array('key' => self::NEGATIVE_SINCE_META, 'compare' => 'NOT EXISTS'),
@@ -212,11 +213,6 @@ final class PaymentLifecycle {
             if ($scheduled !== false && $scheduled[0] >= time() - self::SWEEP_LOST_EVENT_SECONDS) {
                 return;
             }
-            if (method_exists($order, 'get_status') && (string) $order->get_status() === 'failed'
-                && !self::failed_order_sweepable($order)
-            ) {
-                return;
-            }
             if ($scheduled !== false) {
                 // U2 N-1: a lost event left scheduled makes schedule_reconciliation() answer
                 // "already scheduled" forever, freezing the retry budget. Remove it, so the
@@ -275,21 +271,11 @@ final class PaymentLifecycle {
         }
     }
 
-    /**
-     * A failed order is re-checked only for an unverified cursor or for a trusted
-     * cursor whose result is not known to be final (verify-P, A1-06(b)). A trusted cursor of an
-     * earlier attempt then takes reconcile_order()'s stale-attempt path: the track is
-     * queued once on the bounded capture-only check and the cursor is reset.
-     */
-    private static function failed_order_sweepable($order) {
-        if (self::parse_track_id(Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META)) !== null) {
-            return true;
-        }
-        return self::trusted_cursor_present($order) && !self::stored_result_is_final($order);
-    }
-
+    /** Whether the stored result of the order's current trusted track is final. */
     private static function stored_result_is_final($order) {
-        return (string) $order->get_meta(self::PROVIDER_TERMINAL_META) === '1';
+        $marker = (string) $order->get_meta(self::PROVIDER_TERMINAL_META);
+        $trusted = Keys::read_order_meta($order, self::TRUSTED_TRACK_META);
+        return $marker !== '' && is_string($trusted) && hash_equals($trusted, $marker);
     }
 
     /**
@@ -771,13 +757,16 @@ final class PaymentLifecycle {
                 $transaction['result'] === null ? 'NULL' : (string) $transaction['result']
             );
             if ($is_final) {
-                $fresh_order->update_meta_data(self::PROVIDER_TERMINAL_META, 1);
+                $fresh_order->update_meta_data(self::PROVIDER_TERMINAL_META, (string) $track_id);
             } else {
                 $fresh_order->delete_meta_data(self::PROVIDER_TERMINAL_META);
             }
 
             if ($classification === ProviderResult::CAPTURED) {
                 $capture_attempted = true;
+                // A decline may have taken the order out of the sweep; a capture that
+                // WooCommerce cannot record now must be swept.
+                $fresh_order->delete_meta_data(self::SWEEP_PARKED_META);
                 $captured = self::apply_captured($gateway, $fresh_order, $transaction);
                 if ($captured) {
                     self::clear_reconciliation($fresh_order);
@@ -1830,6 +1819,9 @@ final class PaymentLifecycle {
             $applied = self::apply_terminal($order, $target, $provider_result, $is_final, $shown);
         }
 
+        if ($is_final) {
+            self::park_from_sweep($order, $track_id);
+        }
         if ($is_final || (method_exists($order, 'is_paid') && $order->is_paid())) {
             self::clear_reconciliation($order);
         } else {
@@ -1991,7 +1983,6 @@ final class PaymentLifecycle {
         $status = (string) $order->get_status();
         if (($status !== 'pending' && $status !== 'failed')
             || (string) $order->get_meta(self::SWEEP_PARKED_META) !== ''
-            || ($status === 'failed' && !self::failed_order_sweepable($order))
         ) {
             return false;
         }

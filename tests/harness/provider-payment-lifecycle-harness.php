@@ -2126,7 +2126,8 @@ namespace {
     $f3->meta['_simplixpay_upayments_status_track_v1'] = 'track-f3';
     $f3->meta['_simplixpay_upayments_status_requested_v1'] = 'merchant-order-822';
     $f3->meta['_simplixpay_upayments_provider_result_v1'] = 'NOT CAPTURED';
-    $f3->meta['_supcheckout_provider_terminal_v1'] = 1;
+    $f3->meta['_supcheckout_provider_terminal_v1'] = 'track-f3';
+    $f3->meta['_supcheckout_sweep_parked_v1'] = 'track-f3';
     $f4 = $u2_order(823, 'failed');
     $f4->meta['_simplixpay_upayments_status_track_v1'] = 'track-f4';
     $f4->meta['_simplixpay_upayments_status_requested_v1'] = 'merchant-order-823-old';
@@ -2660,7 +2661,7 @@ namespace {
                 set_provider_transaction($nt_tx($order, $nt_stale, false));
                 $out = PaymentLifecycle::process_order_status($gateway, $order, 'track-nt', $nt_source);
                 same(array($out, $order->get_status(), $order->get_meta($nt_result_meta), $order->get_meta('_supcheckout_provider_terminal_v1'), $order->get_meta($nt_attempt_meta), $nt_scheduled($nt_id), $order->notes),
-                    array(array('state' => $nt_status, 'reason' => 'final_result_kept'), $nt_status, $nt_result, 1, '', false, $nt_notes),
+                    array(array('state' => $nt_status, 'reason' => 'final_result_kept'), $nt_status, $nt_result, 'track-nt', '', false, $nt_notes),
                     "NT-2 a final {$nt_result} is kept when a {$nt_source} lookup answers " . var_export($nt_stale, true));
             }
         }
@@ -2669,7 +2670,7 @@ namespace {
     list($gateway, $order) = reset_fixture(++$nt_id);
     $c_trust($order, 'track-nt', 'merchant-order-' . $nt_id);
     $order->meta[$nt_result_meta] = 'CAPTURED';
-    $order->meta['_supcheckout_provider_terminal_v1'] = 1;
+    $order->meta['_supcheckout_provider_terminal_v1'] = 'track-nt';
     $nt_webhook($gateway, $order, $nt_tx($order, 'PENDING', false));
     same(array($order->get_status(), $order->get_meta($nt_result_meta), $order->get_meta($nt_attempt_meta), $order->get_meta('_simplixpay_upayments_reconcile_reason_v1'), $nt_scheduled($nt_id)),
         array('pending', 'CAPTURED', 1, 'capture_apply_failed', true), 'NT-2 a stored capture that is not recorded yet stays, with its retries');
@@ -2763,7 +2764,7 @@ namespace {
     list($gateway, $order) = reset_fixture(++$nt_id);
     $c_trust($order, 'track-first', 'merchant-order-' . $nt_id);
     $order->meta[$nt_result_meta] = 'CAPTURED';
-    $order->meta['_supcheckout_provider_terminal_v1'] = 1;
+    $order->meta['_supcheckout_provider_terminal_v1'] = 'track-first';
     $rotate($order, 'merchant-order-' . $nt_id . '-b');
     $nt_webhook($gateway, $order, $nt_tx($order, 'PENDING', false, 'track-second'));
     same($c_queue_pairs($order), array(array('track' => 'track-first', 'requested' => 'merchant-order-' . $nt_id)), 'NT-4b an unapplied capture of the first attempt is not lost when a second attempt starts');
@@ -2803,7 +2804,7 @@ namespace {
     $nt_webhook($gateway, $order, $nt_tx($order, 'NOT CAPTURED', false));
     $nt_recheck($nt_id, $nt_tx($order, 'NOT CAPTURED', true));
     same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_attempt_meta), $order->get_meta($nt_final_meta), $order->get_meta($nt_parked_meta)),
-        array('failed', false, '', 1, ''), 'NT-5.3 a final NOT CAPTURED ends the re-checks');
+        array('failed', false, '', 'track-nt', 'track-nt'), 'NT-5.3 a final NOT CAPTURED ends the re-checks');
     same($nt_sweep($nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late')), 0, 'NT-5.3 a final negative result is not swept');
     // 4 and 5: swept once the link has settled, then parked. Before that it is not swept.
     list($gateway, $order) = reset_fixture(++$nt_id);
@@ -2924,6 +2925,49 @@ namespace {
         same(array(count($u2_sweep()), $order->get_meta($nt_checked_meta) !== ''), array($nt_calls, $nt_calls === 1), "NT-5.11 a decline first seen {$nt_age} seconds ago is swept only once its link has settled");
     }
 
+    // 12 (review finding 8): an order set back to pending after a decline leaves the sweep
+    // once the decline is final. A capture that is not recorded yet stays in it.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED'));
+    $order->status = 'pending';
+    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED', true));
+    $nt_calls = 0;
+    for ($i = 0; $i < 8; $i++) {
+        unset($order->meta[$nt_checked_meta]);
+        $nt_calls += $nt_sweep($nt_tx($order, 'FAILED', true));
+    }
+    same(array($order->get_status(), $nt_calls, $order->get_meta($nt_parked_meta)), array('pending', 0, 'track-nt'), 'NT-5.12 a pending order with a final decline is not swept');
+    foreach (array('pending', 'failed') as $nt_status) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        $order->status = $nt_status;
+        $c_trust($order, 'track-nt', 'merchant-order-' . $nt_id);
+        $order->meta[$nt_result_meta] = 'CAPTURED';
+        $order->meta[$nt_final_meta] = 'track-nt';
+        same(array($nt_sweep($nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late')), $order->get_status()), array(1, 'processing'), "NT-5.12 a capture that is not recorded yet on a {$nt_status} order stays in the sweep");
+    }
+
+    // A capture found after a final decline, but not recorded, goes back into the sweep.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_failing = new class($nt_id, 'merchant-order-' . $nt_id) extends FakeOrder {
+        public function payment_complete($transaction_id = '') { throw new \RuntimeException('simulated completion failure'); }
+    };
+    $nt_state()['orders'][$nt_id] = $nt_failing;
+    $nt_webhook($gateway, $nt_failing, $nt_tx($nt_failing, 'FAILED', true));
+    $nt_parked = $nt_failing->get_meta($nt_parked_meta);
+    $nt_webhook($gateway, $nt_failing, $nt_tx($nt_failing, 'CAPTURED', true, 'track-nt', 'pay-late'));
+    same(array($nt_parked, $nt_failing->get_meta($nt_parked_meta), $nt_failing->get_status()), array('track-nt', '', 'failed'), 'NT-5.12 a capture that WooCommerce could not record after a final decline is swept again');
+
+    // 13 (review finding 11): the finality marker counts only for the track it names. After a
+    // downgrade and a new upgrade it can describe an older attempt.
+    foreach (array(1, '1', 'track-older') as $nt_marker) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        $order->status = 'failed';
+        $c_trust($order, 'track-nt', 'merchant-order-' . $nt_id);
+        $order->meta[$nt_result_meta] = 'FAILED';
+        $order->meta[$nt_final_meta] = $nt_marker;
+        same(array($nt_sweep($nt_tx($order, 'PENDING', false)), $order->get_meta($nt_result_meta), $order->get_meta($nt_final_meta)), array(1, 'PENDING', ''), 'NT-5.13 a marker that does not name the current track is not final: ' . var_export($nt_marker, true));
+    }
+
     // NT-6 (C3): a cancellation that is not final fails the order instead of cancelling it,
     // so it stays payable and inside the sweep. The customer still lands on checkout with
     // the cancellation notice.
@@ -2942,7 +2986,7 @@ namespace {
     $nt_webhook($gateway, $order, $nt_tx($order, 'CANCELED'));
     ok(strpos($order->notes[0], 'cancelled') !== false && strpos($order->notes[0], 'not final') !== false, 'NT-6 the order note says the payment was cancelled and that this is not final');
     $nt_recheck($nt_id, $nt_tx($order, 'CANCELED', true));
-    same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_final_meta)), array('cancelled', false, 1), 'NT-6 a cancellation that becomes final cancels the order and ends the re-checks');
+    same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_final_meta)), array('cancelled', false, 'track-nt'), 'NT-6 a cancellation that becomes final cancels the order and ends the re-checks');
 
     // An order that was already cancelled (by the merchant, or by WooCommerce's unpaid-order
     // timeout) is not turned into a failed one by the customer's cancellation.
@@ -3005,7 +3049,7 @@ namespace {
     $order->created = time() - 600;
     $c_trust($order, 'track-nt', 'merchant-order-' . $nt_id);
     $order->meta[$nt_result_meta] = 'CAPTURED';
-    $order->meta['_supcheckout_provider_terminal_v1'] = 1;
+    $order->meta['_supcheckout_provider_terminal_v1'] = 'track-nt';
     $order->meta[$nt_attempt_meta] = 4;
     $nt_recheck($nt_id, $nt_tx($order, 'PENDING', false));
     same(array($order->get_meta('_simplixpay_upayments_reconcile_exhausted_v1'), $order->notes), array(1, array()), 'NT-9 an unrecorded capture gets no second note while the sweep still checks the order');
@@ -3016,7 +3060,7 @@ namespace {
     foreach (array('absent', false, true, null, 'false', 0) as $nt_flag) {
         list($gateway, $order) = reset_fixture(++$nt_id);
         $nt_webhook($gateway, $order, $nt_tx($order, 'CAPTURED', $nt_flag, 'track-nt', 'pay-nt'));
-        same(array($order->get_status(), $order->payment_complete_calls, $order->get_meta($nt_final_meta), $nt_scheduled($nt_id)), array('processing', 1, 1, false), 'NT-10 CAPTURED pays with the flag ' . var_export($nt_flag, true));
+        same(array($order->get_status(), $order->payment_complete_calls, $order->get_meta($nt_final_meta), $nt_scheduled($nt_id)), array('processing', 1, 'track-nt', false), 'NT-10 CAPTURED pays with the flag ' . var_export($nt_flag, true));
     }
     // The undocumented spellings are negative, and only the flag makes them final. Values
     // that merely look true are not the flag.
