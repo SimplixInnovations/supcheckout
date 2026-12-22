@@ -787,7 +787,7 @@ if ($phase === 'pre0b_rollback') {
     $after = supcheckout_matrix_snapshot($manifest['orders'], array((int) $manifest['user_id']), array());
     $before_rows = $before['billing_legacy'];
     $before['billing_legacy'] = null;
-    supcheckout_matrix_assert_restored($before, $after, array());
+    supcheckout_matrix_assert_restored($before, $after, array(), true);
     $now = array();
     foreach ($after['billing_legacy'] as $row) {
         $now[$row['cycle_key']] = $row;

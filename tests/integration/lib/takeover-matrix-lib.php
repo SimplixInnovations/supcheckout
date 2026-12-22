@@ -209,9 +209,12 @@ function supcheckout_matrix_snapshot(array $order_ids, array $user_ids, array $e
  * @param array<string, mixed> $before  Pre-switch snapshot.
  * @param array<string, mixed> $after   Snapshot now.
  * @param list<int>            $touched Orders written after the cutover.
+ * @param bool                 $table_updated The snapshot is from after a switch and its rollback, which
+ *                                      bring an older billing table to the current columns. False
+ *                                      for an update in place, which must change nothing.
  * @return void
  */
-function supcheckout_matrix_assert_restored(array $before, array $after, array $touched) {
+function supcheckout_matrix_assert_restored(array $before, array $after, array $touched, bool $table_updated = false) {
     foreach ($before['options'] as $name => $value) {
         if ($value === null && $after['options'][$name] !== null && array_key_exists($name, Keys::options())) {
             // SUPCheckout-owned state the runtime first created after the cutover (for
@@ -224,7 +227,7 @@ function supcheckout_matrix_assert_restored(array $before, array $after, array $
             continue;
         }
         $schema = \Simplixi\SUPCheckout\Subscription\Cron\CycleClaim::SCHEMA_VERSION;
-        if ($name === 'upay_billing_cycle_schema_version' && $value !== $schema) {
+        if ($table_updated && $name === 'upay_billing_cycle_schema_version' && $value !== $schema) {
             // The switch brings an older billing table to the current columns and the rollback
             // keeps them (old rows are compared below), so the version names the table as it is.
             supcheckout_cert_assert(is_string($value) && (int) $value > 0 && (int) $value < (int) $schema, 'the billing table had an older schema version before the switch');
