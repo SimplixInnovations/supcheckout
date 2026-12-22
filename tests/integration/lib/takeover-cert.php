@@ -51,5 +51,7 @@ function supcheckout_takeover_cert_admin_official($action) {
     }
     wp_cache_delete('alloptions', 'options');
     wp_cache_delete('active_plugins', 'options');
+    // delete_option() marks the name as absent in this process; the other process may have written it.
+    wp_cache_delete('notoptions', 'options');
     return $result;
 }
