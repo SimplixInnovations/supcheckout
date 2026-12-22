@@ -6,6 +6,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
+use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 use Simplixi\SUPCheckout\Subscription\Cron\Scheduler;
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
@@ -43,7 +44,7 @@ final class AutoDeductDispatchGateTest extends TestCase {
         \ActionScheduler::$initialized = true;
         HistoricalEnrollment::reset_cursor();
         \update_option('woocommerce_upayments_settings', array('enabled' => 'yes', 'enable_subscriptions' => 'yes'));
-        \update_option('upay_billing_cycle_schema_version', '2');
+        \update_option('upay_billing_cycle_schema_version', CycleClaim::SCHEMA_VERSION);
         $GLOBALS['wpdb'] = self::recording_wpdb();
         \supcheckout_test_reset_subscription_presentation();
         $GLOBALS['supcheckout_test_saved_card_lookups'] = array();
@@ -460,6 +461,12 @@ final class AutoDeductDispatchGateTest extends TestCase {
                     return stripslashes((string) end($statement['args']));
                 }
                 return null;
+            }
+
+            /** @return list<string> Every column, so CycleClaim::schema_ready() holds. */
+            public function get_col($prepared) {
+                $this->record('get_col', $prepared);
+                return CycleClaim::required_columns();
             }
 
             /** @return mixed */

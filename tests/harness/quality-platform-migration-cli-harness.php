@@ -80,7 +80,7 @@ q13_assert(q13_contains($phpstan, 'tests/phpstan/external-symbols-stubs.php') &&
 q13_assert(q13_contains($phpstan, 'tests/phpstan/external-symbols-stubs.php') && q13_contains((string) file_get_contents(dirname(__DIR__, 2) . '/tests/phpstan/external-symbols-stubs.php'), 'static function error('), 'analysis stub declares CLI error boundary (A6-06: external-symbols stub)');
 
 q13_assert(q13_git_blob_sha($q13_root . '/src/Subscription/Cron/Scheduler.php') === '0bf3e59b9a1201ad4d093aea7096cf8959ba2400', 'protected Scheduler blob remains exact');
-q13_assert(q13_git_blob_sha($q13_root . '/src/Subscription/Cron/CycleClaim.php') === '34974720b22b668d230e045b2313ca4ec0cc20cc', 'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening');
+q13_assert(q13_git_blob_sha($q13_root . '/src/Subscription/Cron/CycleClaim.php') === '8a8f20f58c84835da3fab6ecd69c838bd0cddc9c', 'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening');
 
 q13_assert(q13_contains($workflow, 'quality-platform-migration-cli-harness.php'), 'Q13 harness is mandatory in Quality Gates');
 q13_assert(q13_contains($workflow, 'if: ${{ always() }}'), 'protected H12 aggregator still always runs');

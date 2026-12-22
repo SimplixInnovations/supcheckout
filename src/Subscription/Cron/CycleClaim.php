@@ -34,10 +34,13 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  */
 class CycleClaim
 {
-    const SCHEMA_VERSION = '2';
+    const SCHEMA_VERSION = '3';
     const OPTION_KEY     = 'upay_billing_cycle_schema_version';
 
     const STALE_CLAIMED_THRESHOLD_SECONDS = 600; // 10 minutes — conservative
+
+    /** Width of the provider_order_id column, and UPayments' limit for order.id. */
+    const PROVIDER_ORDER_ID_LENGTH = 50;
 
     const STATE_CLAIMED     = 'claimed';
     const STATE_DISPATCHING = 'dispatching';
@@ -48,8 +51,10 @@ class CycleClaim
      * Columns that MUST exist for the currently declared SCHEMA_VERSION.
      *
      * `expected_amount` / `expected_currency` are the v2 immutable economic
-     * snapshot. The remaining columns are the durable claim identity and
-     * state machine required by every journal mutation.
+     * snapshot. `provider_order_id`, `track_id`, `verify_runs` and
+     * `next_verify_gmt` (v3) tie one charge to its own renewal order and say
+     * when UPayments is asked about it. The remaining columns are the durable
+     * claim identity and state machine required by every journal mutation.
      *
      * @return string[]
      */
@@ -65,6 +70,11 @@ class CycleClaim
             'updated_gmt',
             'expected_amount',
             'expected_currency',
+            'renewal_order_id',
+            'provider_order_id',
+            'track_id',
+            'verify_runs',
+            'next_verify_gmt',
         );
     }
 
@@ -73,21 +83,26 @@ class CycleClaim
      *
      * The schema-version option is an optimization/coordinate only. It is
      * NEVER proof of database reality: a table can exist while one or more
-     * v2 columns are absent after a partial restore or failed dbDelta.
+     * its columns are absent after a partial restore or failed dbDelta.
+     *
+     * One query for all columns: the hourly tick asks this on every store
+     * with subscriptions. A missing table has no columns.
      */
     public static function schema_ready(): bool
     {
-        if (!self::table_exists()) {
-            return false;
-        }
+        global $wpdb;
 
-        foreach (self::required_columns() as $column) {
-            if (!self::column_exists($column)) {
-                return false;
-            }
-        }
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Schema-existence probe for the plugin-owned billing-attempt journal; caching would make migration/runtime readiness stale.
+        $found = $wpdb->get_col(
+            $wpdb->prepare(
+                'SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE()
+                   AND TABLE_NAME = %s',
+                self::table_name()
+            )
+        );
 
-        return true;
+        return is_array($found) && array_diff(self::required_columns(), $found) === array();
     }
 
     /**
@@ -122,7 +137,7 @@ class CycleClaim
      *
      * Behavior:
      *   - If the schema-version option matches AND schema_ready() proves every
-     *     mandatory v2 column exists, return true immediately. No dbDelta.
+     *     mandatory column exists, return true immediately. No dbDelta.
      *   - Otherwise, (re)load upgrade.php, run dbDelta().
      *   - If schema_ready() is still false after dbDelta(), return false
      *     WITHOUT bumping the version flag. The caller must fail closed.
@@ -133,7 +148,7 @@ class CycleClaim
      * Self-heals against:
      *   - accidental table deletion;
      *   - partial DB restore;
-     *   - partial migration (option says v2 but a required column is missing);
+     *   - partial migration (the option is current but a required column is missing);
      *   - failed migration state where the version flag is set but the
      *     table or columns are missing.
      */
@@ -144,7 +159,9 @@ class CycleClaim
             return true;
         }
 
-        require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        if (!function_exists('dbDelta')) {
+            require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+        }
 
         global $wpdb;
         $table   = self::table_name();
@@ -169,6 +186,9 @@ class CycleClaim
      * the table in use, and the takeover copier (Takeover\WordPressCopyStore) creates the
      * new-name table from it, so there is never a second copy of this DDL.
      *
+     * Only ever add columns, each nullable or with a default: an older SUPCheckout must
+     * still be able to insert into a newer table (dbDelta() never drops a column).
+     *
      * @param string $table   Prefixed table name.
      * @param string $charset $wpdb->get_charset_collate().
      */
@@ -190,6 +210,10 @@ class CycleClaim
             http_status      int             NULL,
             expected_amount  varchar(24)     NULL,
             expected_currency char(3)        NULL,
+            provider_order_id varchar(50)    NULL,
+            track_id         varchar(255)    NULL,
+            verify_runs      int             NOT NULL DEFAULT 0,
+            next_verify_gmt  datetime        NULL,
             PRIMARY KEY  (cycle_key),
             KEY idx_parent (parent_order_id),
             KEY idx_state  (state)
@@ -641,6 +665,90 @@ class CycleClaim
             && isset($row['state'])
             && (string) $row['state'] === self::STATE_CLAIMED;
         return self::won($owned, $cycle_key, $new_owner_token);
+    }
+
+    /**
+     * Records the renewal order this claim is about to charge. First the provider order id
+     * alone, then, once the order exists, the same id with the order: a claim whose worker
+     * died in between still names the order it may have created. Only while `claimed`, so a
+     * request that may have been sent always matches the recorded order.
+     *
+     * @param string   $provider_order_id The order.id the request will carry.
+     * @param int|null $renewal_order_id  The renewal order, null before it exists.
+     */
+    public static function record_renewal(string $cycle_key, string $owner_token, string $provider_order_id, ?int $renewal_order_id): bool
+    {
+        if ($provider_order_id === ''
+            || strlen($provider_order_id) > self::PROVIDER_ORDER_ID_LENGTH
+            || ($renewal_order_id !== null && $renewal_order_id <= 0)
+        ) {
+            return false;
+        }
+        global $wpdb;
+        $table   = self::table_for($cycle_key, $owner_token);
+        $now_gmt = current_time('mysql', true);
+        if ($renewal_order_id === null) {
+            $sql = "UPDATE %i
+                    SET provider_order_id = %s,
+                        renewal_order_id = NULL,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s";
+            $args = array($table, $provider_order_id, $now_gmt, $cycle_key, $owner_token, self::STATE_CLAIMED);
+        } else {
+            $sql = "UPDATE %i
+                    SET renewal_order_id = %d,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND provider_order_id = %s";
+            $args = array($table, $renewal_order_id, $now_gmt, $cycle_key, $owner_token, self::STATE_CLAIMED, $provider_order_id);
+        }
+
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is one of the two literals above; an owner-token-guarded write to the plugin-owned billing-attempt journal.
+        return (int) $wpdb->query($wpdb->prepare($sql, $args)) === 1;
+    }
+
+    /**
+     * Records the track ID UPayments gave the charge, and when to ask about it first. Written
+     * once, only after the request was sent and before anything else is done with the answer:
+     * without it a charge can only be found by hand.
+     *
+     * @param string $track_id        A valid track ID (StatusVerifier::TRACK_ID_PATTERN).
+     * @param string $next_verify_gmt MySQL datetime, GMT.
+     */
+    public static function record_track(string $cycle_key, string $owner_token, string $track_id, string $next_verify_gmt): bool
+    {
+        if ($track_id === '') {
+            return false;
+        }
+        global $wpdb;
+        $table = self::table_for($cycle_key, $owner_token);
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Owner-token-guarded write to the plugin-owned billing-attempt journal; cached state is unsafe.
+        $updated = (int) $wpdb->query(
+            $wpdb->prepare(
+                "UPDATE %i
+                    SET track_id = %s,
+                        next_verify_gmt = %s,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND track_id IS NULL",
+                $table,
+                $track_id,
+                $next_verify_gmt,
+                current_time('mysql', true),
+                $cycle_key,
+                $owner_token,
+                self::STATE_DISPATCHING
+            )
+        );
+
+        return $updated === 1;
     }
 
     /**

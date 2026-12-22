@@ -314,8 +314,10 @@ a4_assert(strpos($composition, 'register_presentation_hooks') !== false && strpo
 // Hardening batch 6 (A6-06) re-pinned both after runtime-neutral PHPStan edits: PHPDoc on
 // the by-reference cleanup variables, one reasoned @phpstan-ignore, and the removal of
 // branches the native ?DateTime / array parameter types make unreachable.
+// Verified renewals, first half (design C, gate still closed): CycleClaim.php re-pinned for
+// schema version 3 (renewal order, track and verification columns, one readiness query).
 a4_same('0bf3e59b9a1201ad4d093aea7096cf8959ba2400', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
-a4_same('34974720b22b668d230e045b2313ca4ec0cc20cc', a4_git_blob_sha($root . '/src/Subscription/Cron/CycleClaim.php'), 'protected CycleClaim blob remains exact');
+a4_same('8a8f20f58c84835da3fab6ecd69c838bd0cddc9c', a4_git_blob_sha($root . '/src/Subscription/Cron/CycleClaim.php'), 'protected CycleClaim blob remains exact');
 
 echo "\nArchitecture Subscription Presentation: {$pass} PASS / {$fail} FAIL\n";
 echo 'HARNESS-COMPLETE: ' . basename(__FILE__) . "\n";

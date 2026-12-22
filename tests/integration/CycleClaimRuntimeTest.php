@@ -1,6 +1,6 @@
 <?php
 /**
- * Real-database CycleClaim v2 schema readiness and migration certification.
+ * Real-database CycleClaim schema readiness and migration certification.
  *
  * Runs under wp-cli eval-file against a disposable WordPress + MySQL runtime.
  * Proves option/schema coordination is fail-closed and historical rows survive.
@@ -77,7 +77,7 @@ function supcheckout_cycleclaim_create_v1_table_with_rows() {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Fresh database → schema v2 installed
+// 1. Fresh database → current schema installed
 // ---------------------------------------------------------------------------
 supcheckout_cycleclaim_drop_table();
 delete_option($option_key);
@@ -89,7 +89,7 @@ supcheckout_cert_assert(CycleClaim::schema_ready(), 'fresh: schema_ready true af
 foreach (CycleClaim::required_columns() as $column) {
     supcheckout_cert_assert(CycleClaim::column_exists($column), "fresh: required column exists: {$column}");
 }
-supcheckout_cert_assert((string) get_option($option_key) === CycleClaim::SCHEMA_VERSION, 'fresh: schema option becomes 2 only after readiness');
+supcheckout_cert_assert((string) get_option($option_key) === CycleClaim::SCHEMA_VERSION, 'fresh: schema option becomes the current version only after readiness');
 
 // ---------------------------------------------------------------------------
 // 2. Existing v1 table upgrades without destroying historical rows
@@ -104,7 +104,7 @@ supcheckout_cert_assert(CycleClaim::maybe_install() === true, 'v1: maybe_install
 supcheckout_cert_assert(CycleClaim::column_exists('expected_amount'), 'v1: expected_amount exists after upgrade');
 supcheckout_cert_assert(CycleClaim::column_exists('expected_currency'), 'v1: expected_currency exists after upgrade');
 supcheckout_cert_assert(CycleClaim::schema_ready(), 'v1: schema_ready true after upgrade');
-supcheckout_cert_assert((string) get_option($option_key) === CycleClaim::SCHEMA_VERSION, 'v1: schema option becomes 2 after upgrade');
+supcheckout_cert_assert((string) get_option($option_key) === CycleClaim::SCHEMA_VERSION, 'v1: schema option becomes the current version after upgrade');
 
 global $wpdb;
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
@@ -124,7 +124,43 @@ supcheckout_cert_assert(
 );
 
 // ---------------------------------------------------------------------------
-// 3. Partial migration: option says 2, expected_currency missing
+// 2b. Schema v2 → v3: every row and value stays, old rows read as "nothing recorded yet"
+// ---------------------------------------------------------------------------
+$v3_columns = array('provider_order_id', 'track_id', 'verify_runs', 'next_verify_gmt');
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
+$wpdb->query("ALTER TABLE {$table} DROP COLUMN provider_order_id, DROP COLUMN track_id, DROP COLUMN verify_runs, DROP COLUMN next_verify_gmt");
+update_option($option_key, '2', false);
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
+$v2_rows = $wpdb->get_results("SELECT * FROM {$table} ORDER BY cycle_key", ARRAY_A);
+supcheckout_cert_assert(count($v2_rows) === 4 && !array_key_exists('track_id', $v2_rows[0]), 'v2: the table holds 4 rows and none of the v3 columns');
+supcheckout_cert_assert(!CycleClaim::schema_ready(), 'v2: schema_ready false before upgrade');
+// An upgrade that ended after its first column.
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
+$wpdb->query("ALTER TABLE {$table} ADD COLUMN provider_order_id varchar(50) NULL");
+supcheckout_cert_assert(!CycleClaim::schema_ready(), 'v2: a half-finished upgrade is not ready');
+supcheckout_cert_assert(CycleClaim::maybe_install() === true, 'v2: maybe_install finishes the upgrade');
+// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
+$v3_rows = $wpdb->get_results("SELECT * FROM {$table} ORDER BY cycle_key", ARRAY_A);
+foreach ($v2_rows as $i => $row) {
+    supcheckout_cert_assert(array_diff_key($v3_rows[$i], array_flip($v3_columns)) === $row, 'v2: row ' . $row['state'] . ' keeps every value');
+    supcheckout_cert_assert(
+        $v3_rows[$i]['provider_order_id'] === null && $v3_rows[$i]['track_id'] === null && $v3_rows[$i]['next_verify_gmt'] === null && (int) $v3_rows[$i]['verify_runs'] === 0,
+        'v2: row ' . $row['state'] . ' has nothing recorded in the new columns'
+    );
+}
+// An older version that finds a newer table: it inserts without the new columns, and its own
+// dbDelta() removes none of them.
+$old_schema = preg_replace('/^.*(provider_order_id|track_id|verify_runs|next_verify_gmt).*\n/m', '', CycleClaim::schema_sql($table, $wpdb->get_charset_collate()));
+dbDelta($old_schema);
+update_option($option_key, '2', false);
+supcheckout_cert_assert(CycleClaim::schema_ready(), 'downgrade: the v3 columns survive a version 2 schema check');
+$downgrade_key = str_repeat('f', 64);
+supcheckout_cert_assert(CycleClaim::acquire_with_snapshot($downgrade_key, 205, 'owner-old', '2026-01-05 00:00:00', '5', 'KWD') === true, 'downgrade: a version 2 insert works on the v3 table');
+supcheckout_cert_assert(CycleClaim::release_claimed($downgrade_key, 'owner-old') === true, 'downgrade: and its release');
+supcheckout_cert_assert(CycleClaim::maybe_install() === true && (string) get_option($option_key) === CycleClaim::SCHEMA_VERSION, 'downgrade: updating again restores the version');
+
+// ---------------------------------------------------------------------------
+// 3. Partial migration: option is current, expected_currency missing
 // ---------------------------------------------------------------------------
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- disposable certification database only
 $wpdb->query("ALTER TABLE {$table} DROP COLUMN expected_currency");
@@ -135,11 +171,11 @@ supcheckout_cert_assert(CycleClaim::column_exists('expected_currency'), 'partial
 supcheckout_cert_assert(CycleClaim::schema_ready(), 'partial: readiness true only after repair');
 
 // ---------------------------------------------------------------------------
-// 4. Missing table + option = 2 repairs table before reporting ready
+// 4. Missing table + a current option repairs table before reporting ready
 // ---------------------------------------------------------------------------
 supcheckout_cycleclaim_drop_table();
 update_option($option_key, CycleClaim::SCHEMA_VERSION, false);
-supcheckout_cert_assert(!CycleClaim::schema_ready(), 'missing-table: readiness false when table is absent despite option=2');
+supcheckout_cert_assert(!CycleClaim::schema_ready(), 'missing-table: readiness false when table is absent despite a current option');
 supcheckout_cert_assert(CycleClaim::maybe_install() === true, 'missing-table: maybe_install recreates table');
 supcheckout_cert_assert(CycleClaim::schema_ready(), 'missing-table: readiness true after repair');
 

@@ -82,7 +82,7 @@ foreach ($cases as $label => $pair) {
 // T5/T6 production ordering pins.
 r3t_assert(strpos($scheduler, 'acquire_with_snapshot') !== false, 'T6 acquire_with_snapshot used for dispatch');
 r3t_assert(strpos($scheduler, 'has_dispatchable_snapshot') !== false, 'T6 dispatch requires complete snapshot');
-r3t_assert(strpos($scheduler, "SCHEMA_VERSION = '2'") !== false || strpos($cycle, "SCHEMA_VERSION = '2'") !== false, 'T6 schema version is 2');
+r3t_assert(strpos($cycle, "SCHEMA_VERSION = '3'") !== false, 'T6 schema version is 3');
 r3t_assert(strpos($cycle, 'expected_amount') !== false && strpos($cycle, 'expected_currency') !== false, 'T6 expected economics columns exist');
 r3t_assert(strpos($scheduler, 'UPayments_order_id') !== false, 'provider-order identity remains protected field');
 r3t_assert(strpos($scheduler, 'is not fabricated') !== false, 'UPayments_order_id is never fabricated');
