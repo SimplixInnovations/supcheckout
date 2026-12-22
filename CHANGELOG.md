@@ -6,6 +6,15 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### Automatic subscription renewals: groundwork, still switched off (A1-01, A3-04, A5-01)
+
+- **Automatic renewal charges stay blocked.** SUPCheckout sends no automatic renewal charge, and no setting, filter or option can change that. Collect renewals manually or by payment link. The first three points below describe code that does not run on a store yet.
+- **Each charge would have its own renewal order, created first.** The order is on-hold. Creating it sends no WooCommerce email, reduces no stock and uses no coupon again. The customer can see it in My Account but can never pay or cancel it. If nothing was sent to UPayments, the order is removed again.
+- **One request per billing cycle, never repeated.** Each request carries its own order ID and reference. The UPayments track ID is saved before anything else happens. A timeout or an unclear answer holds the cycle for a person to check. The answer to the request never marks an order paid.
+- **A cycle whose billing data differs is held.** After a switch from the official UPayments plugin, the old and the new copy of the billing dates and status must agree. Otherwise the cycle is held and never charged.
+- **The billing table has three new columns:** the UPayments order ID of the renewal, the track ID and the time of the next check. Existing rows are kept, an interrupted upgrade continues on the next run, and an older version can still use the table. The switch from the official plugin and its rollback copy the new columns.
+- **The hourly search for subscriptions reads less.** It reads up to 50 subscription orders by ID, instead of paging through every paid order.
+
 ### The renewal card of a subscription bought with a new card (A1-08)
 
 - **The card is stored only when it is certain.** UPayments saves a new card but does not say which one it was. SUPCheckout now notes which cards the customer has before the payment request, and looks again about 2 minutes, 30 minutes and 6 hours after the verified capture. Exactly one new card, with every check passed, becomes the renewal card (the UPayments card token, never a card number). A look that gets no usable answer is tried again after five minutes, up to six times, before it counts. A subscription the customer paused meanwhile gets its card too and stays paused.
