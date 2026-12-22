@@ -1659,6 +1659,37 @@ final class CheckoutOrchestratorTest extends TestCase {
         self::assertSame('monthly', AttemptPlan::of($order, $order->get_meta('UPayments_order_id'))['plan']);
     }
 
+    public function test_an_accepted_attempt_without_a_payment_link_keeps_its_plan(): void {
+        [$result, , $order] = $this->new_card_checkout('existing', null, array('UPayments_order_id' => 'attempt-p1'), 'monthly', array(
+            'transport_ok' => true, 'http_status' => 201, 'curl_errno' => 0, 'body' => '{"status":true,"data":{}}',
+        ));
+
+        self::assertSame('failure', $result['result']);
+        self::assertSame('attempt-p1', $order->get_meta('UPayments_order_id'));
+        $linkless = $order->get_meta('_simplixpay_upayments_prior_requested_v1')[0];
+        self::assertSame('monthly', AttemptPlan::of($order, $linkless)['plan']);
+        self::assertSame('1', AttemptPlan::of($order, $linkless)['interval']);
+    }
+
+    public function test_a_plan_attempt_after_a_one_time_attempt_of_an_older_version_leaves_that_one_without_a_plan(): void {
+        // WooCommerce stores the newly chosen plan on the order before the payment starts.
+        [, , $order] = $this->new_card_checkout('existing', null, array('UPayments_order_id' => 'attempt-p1', '_upay_subscription_plan' => 'monthly', '_upay_subscription_interval' => '1'), 'monthly');
+
+        self::assertSame('one_time', (AttemptPlan::of($order, 'attempt-p1') ?? array('plan' => null))['plan']);
+        self::assertSame('monthly', AttemptPlan::of($order, $order->get_meta('UPayments_order_id'))['plan']);
+    }
+
+    public function test_the_card_chosen_now_is_never_kept_for_an_attempt_of_an_older_version(): void {
+        $cards = array('result' => 'success', 'data' => array(array('token' => 'card-token-one')));
+        [$result, , $order] = $this->new_card_checkout('existing', $cards, self::STORED_PLAN + array('UPayments_order_id' => 'attempt-p1'), 'one_time', null, 'card-token-one');
+        self::assertSame('success', $result['result']);
+
+        AttemptPlan::apply($order, 'attempt-p1');
+
+        self::assertSame('monthly', $order->get_meta('_upay_subscription_plan'));
+        self::assertSame('', $order->get_meta('_upay_credit_card_token'));
+    }
+
     public function test_a_store_without_subscriptions_stores_no_attempt_plans(): void {
         list(, $order) = $this->process_with_charge_response('no', array('link' => 'https://sandbox.upayments.com/pay/a'));
 

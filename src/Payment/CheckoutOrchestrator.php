@@ -1802,11 +1802,8 @@ class CheckoutOrchestrator {
                     return $this->checkout_failure();
                 }
 
-                if (!$has_plan) {
-                    $earlier = is_string($previous_order_id) && $previous_order_id !== '' ? array_merge($prior, array($previous_order_id)) : $prior;
-                    AttemptPlan::supersede($order, $earlier);
-                }
                 if ($keeps_plans) {
+                    AttemptPlan::supersede($order, is_string($previous_order_id) && $previous_order_id !== '' ? array_merge($prior, array($previous_order_id)) : $prior, $has_plan);
                     AttemptPlan::remember($order, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token);
                 }
                 if ($has_plan) {

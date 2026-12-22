@@ -44,26 +44,32 @@ final class AttemptPlan {
     }
 
     /**
-     * A one-time attempt is now the current one: take the plan of the earlier attempts off the
-     * order. An earlier attempt recorded without a plan entry (before this version) gets the
-     * order's plan as its own, which is what its capture used until now.
+     * Another attempt becomes the current one. An earlier attempt without a plan entry (made
+     * before this version) gets the plan the order has for it. If the new attempt has no plan,
+     * the plan then leaves the order.
      *
-     * @param object       $order   Order.
-     * @param list<string> $earlier Provider order identities of the earlier attempts.
+     * WooCommerce stores a newly chosen plan before the payment starts, so only the
+     * subscription status shows that an earlier attempt had a plan. The card such an attempt
+     * chose is not known any more (the order holds the new attempt's choice), so it gets none
+     * and its capture leaves no renewal card.
+     *
+     * @param object       $order    Order, before the new attempt is written to it.
+     * @param list<string> $earlier  Provider order identities of the earlier attempts.
+     * @param bool         $has_plan Whether the new attempt has a plan.
      * @return void
      */
-    public static function supersede($order, array $earlier) {
-        $plan = Keys::read_order_meta($order, '_upay_subscription_plan');
-        if (!is_string($plan) || $plan === '') {
-            return;
-        }
+    public static function supersede($order, array $earlier, $has_plan) {
+        $had_plan = Keys::read_order_meta($order, '_upay_subscription_status') !== '';
+        $plan = $had_plan ? Keys::read_order_meta($order, '_upay_subscription_plan') : self::ONE_TIME;
         $entries = self::entries($order);
         foreach ($earlier as $requested) {
             if (!isset($entries[$requested])) {
-                self::remember($order, $requested, $plan, Keys::read_order_meta($order, '_upay_subscription_interval'), Keys::read_order_meta($order, '_upay_credit_card_token'));
+                self::remember($order, $requested, $plan, Keys::read_order_meta($order, '_upay_subscription_interval'), '');
             }
         }
-        self::clear($order);
+        if (!$has_plan) {
+            self::clear($order);
+        }
     }
 
     /**
