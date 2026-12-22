@@ -19,8 +19,20 @@ for ( const key of Object.keys( USERS ) as UserKey[] ) {
 	setup( `sign in as the ${ key } test user`, async ( { page } ) => {
 		const user = USERS[ key ];
 		await page.goto( '/wp-login.php' );
-		await page.locator( '#user_login' ).fill( user.login );
-		await page.locator( '#user_pass' ).fill( user.password );
+		// wp-login.php moves focus to the username field shortly after load, which
+		// can redirect a fill in progress. Fill until both fields hold their value.
+		await expect( async () => {
+			await page.locator( '#user_login' ).fill( user.login );
+			await page.locator( '#user_pass' ).fill( user.password );
+			await expect( page.locator( '#user_login' ) ).toHaveValue(
+				user.login,
+				{ timeout: 500 }
+			);
+			await expect( page.locator( '#user_pass' ) ).toHaveValue(
+				user.password,
+				{ timeout: 500 }
+			);
+		} ).toPass( { timeout: 15_000 } );
 		await page.locator( '#wp-submit' ).click();
 		await page.waitForURL( /\/wp-admin\// );
 
