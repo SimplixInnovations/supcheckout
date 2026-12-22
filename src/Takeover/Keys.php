@@ -834,13 +834,16 @@ final class Keys {
 
     /**
      * The `payment_method` value for an order query: today's 'upayments' before cutover
-     * (no order carries 'supcheckout' yet; Rollback rewrites post-cutover orders back),
-     * both identities after it.
+     * (no order carries 'supcheckout' yet), both identities after it and while `rolled_back`:
+     * until its clean-up ends, an order the rollback could not rewrite still carries
+     * 'supcheckout', and its payment must be found and recorded.
      *
      * @return string|list<string>
      */
     public static function payment_method_query() {
-        return TakeoverState::is_cut_over() ? self::gateway_ids() : self::GATEWAY_LEGACY;
+        return TakeoverState::is_cut_over() || self::takeover_status() === TakeoverState::ROLLED_BACK
+            ? self::gateway_ids()
+            : self::GATEWAY_LEGACY;
     }
 
     /**
@@ -1123,16 +1126,14 @@ final class Keys {
      * Historical orders keep payment_method 'upayments' forever; orders created after
      * cutover carry 'supcheckout'. Before cutover no SUPCheckout order or session can hold
      * 'supcheckout' (orders keep 'upayments' through the copy window), so only the legacy
-     * id is ours: a request-controlled 'supcheckout' is rejected exactly as before.
+     * id is ours: a request-controlled 'supcheckout' is rejected exactly as before. While
+     * `rolled_back` both are ours again (see payment_method_query()).
      *
      * @param mixed $id An order's payment_method, a session value or a gateway id.
      * @return bool
      */
     public static function is_our_gateway($id) {
-        if (!TakeoverState::is_cut_over()) {
-            return $id === self::GATEWAY_LEGACY;
-        }
-        return in_array($id, array(self::GATEWAY_LEGACY, self::GATEWAY), true);
+        return in_array($id, (array) self::payment_method_query(), true);
     }
 
     private function __construct() {}
