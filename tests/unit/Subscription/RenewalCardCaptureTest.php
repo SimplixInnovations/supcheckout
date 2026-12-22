@@ -159,7 +159,7 @@ final class RenewalCardCaptureTest extends TestCase {
 
     /** @return array<string, array{0: list<string>|null}> */
     public static function answers_without_a_new_card(): array {
-        return array('no new card' => array(array(self::OLD_CARD)), 'the read fails' => array(null), 'an unreadable card' => array(array(self::OLD_CARD, 'two words')));
+        return array('no new card' => array(array(self::OLD_CARD)), 'the read fails' => array(null), 'an unreadable card' => array(array(self::OLD_CARD, 'two words')), 'an unreadable card next to a new one' => array(array(self::OLD_CARD, self::NEW_CARD, 'two words')));
     }
 
     #[DataProvider('answers_without_a_new_card')]
@@ -288,6 +288,21 @@ final class RenewalCardCaptureTest extends TestCase {
             'salt' => $GLOBALS['supcheckout_test_wp_salt'] = $value,
             default => \SUPCheckout_Test_Renewal_Order::$saved[self::ORDER]['meta'][$what] = $value,
         };
+
+        self::assertSame(1, $this->run_all());
+
+        $this->assert_needs_card(0);
+    }
+
+    /** @return array<string, array{0: string}> */
+    public static function baseline_identity_fields(): array {
+        return array('scope' => array('scope'), 'generation' => array('generation'));
+    }
+
+    #[DataProvider('baseline_identity_fields')]
+    public function test_a_baseline_of_another_token_identity_records_nothing(string $field): void {
+        $this->captured_subscription();
+        \SUPCheckout_Test_Renewal_Order::$saved[self::ORDER]['meta']['_supcheckout_card_baseline_v1'][0][$field] = str_repeat('5', 32);
 
         self::assertSame(1, $this->run_all());
 

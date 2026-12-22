@@ -170,7 +170,7 @@ final class RenewalCardBaseline
     /** @return list<string>|null Digests of the cards before the Charge; null when unknown. */
     private static function digests_before($gateway, $order, string $requested, int $user_id, array $token, int $now): ?array
     {
-        if (!method_exists($order, 'get_customer_id') || (int) $order->get_customer_id() !== $user_id) {
+        if (!is_object($order) || !method_exists($order, 'get_customer_id') || (int) $order->get_customer_id() !== $user_id) {
             return null;
         }
         $earlier = $order->get_meta(self::CHARGE_META);
