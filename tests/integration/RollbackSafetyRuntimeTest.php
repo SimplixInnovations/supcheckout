@@ -3,8 +3,9 @@
  * Real-WooCommerce rollback safety: one order that another plugin's hook keeps from being
  * saved (no live provider, no takeover of the store's own records).
  *
- * M1 the rollback stops, names the order and completes on a rerun; M3 a value that did not
- * arrive under the old name keeps its copy; M2 a payment for an order that still carries the
+ * M1 the order is named and a rerun completes: a PHP Error stops the rollback before the
+ * switch back, an exception WooCommerce catches only leaves the clean-up open for that order.
+ * M3 a value that did not arrive under the old name keeps its copy until it does. M2 a payment for an order that still carries the
  * other gateway name while the store is `rolled_back` is recorded by the callback, the hourly
  * re-check and the lost-notification lookup. Runs on the order storage of the store, and puts
  * the takeover state, the options and the billing rows back.
@@ -154,21 +155,31 @@ foreach (array('error', 'exception') as $kind) {
     CycleClaim::maybe_install();
     $good = supcheckout_rs_order('supcheckout', 'processing');
     $bad = supcheckout_rs_order('supcheckout', 'processing');
+    $later = supcheckout_rs_order('supcheckout', 'processing');
     $GLOBALS['supcheckout_rs_broken'] = array($bad => $kind);
-    $logged = array();
-    $first = supcheckout_rs_rollback();
-    supcheckout_cert_assert($first['reason'] === 'back_sync_mismatch', "M1 $kind: the rollback stops");
-    supcheckout_cert_assert($first['orders'] === array('count' => 1, 'ids' => array($bad), 'exceptions' => $kind === 'error' ? array('TypeError') : array()), "M1 $kind: it names the order");
-    supcheckout_cert_assert(strpos($first['lines'], 'next: ') !== false && strpos($first['lines'], 'Jane') === false, "M1 $kind: the next step is printed, the exception message is not");
-    supcheckout_cert_assert(count($logged) === 1 && strpos($logged[0], (string) $bad) !== false && strpos($logged[0], 'Jane') === false, "M1 $kind: the WooCommerce log names it: " . wp_json_encode($logged));
-    supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::CUT_OVER && Keys::is_our_gateway('supcheckout') && Keys::is_our_gateway('upayments'), "M1 $kind: the store stays switched and serves both names");
+    for ($run = 1; $run <= 2; $run++) {
+        $logged = array();
+        $first = supcheckout_rs_rollback();
+        supcheckout_cert_assert($first['reason'] === ($kind === 'error' ? 'back_sync_mismatch' : 'removal_unsettled'), "M1 $kind run $run: " . $first['reason']);
+        supcheckout_cert_assert(TakeoverState::get()['status'] === ($kind === 'error' ? TakeoverState::CUT_OVER : TakeoverState::ROLLED_BACK), "M1 $kind run $run: only an Error stops before the switch back");
+        supcheckout_cert_assert($first['orders'] === array('count' => 1, 'ids' => array($bad), 'exceptions' => $kind === 'error' ? array('TypeError') : array()), "M1 $kind run $run: it names the order");
+        supcheckout_cert_assert(strpos($first['lines'], 'next: ') !== false && strpos($first['lines'], 'Jane') === false, "M1 $kind run $run: the next step is printed, the exception message is not");
+        supcheckout_cert_assert(count($logged) === 1 && strpos($logged[0], (string) $bad) !== false && strpos($logged[0], 'Jane') === false, "M1 $kind run $run: the WooCommerce log names it: " . wp_json_encode($logged));
+        supcheckout_cert_assert(Keys::is_our_gateway('supcheckout') && Keys::is_our_gateway('upayments'), "M1 $kind run $run: the store serves both names");
+        supcheckout_cert_assert(wc_get_order($bad)->get_meta('_supcheckout_provider_order_id') === 'rs-' . $bad, "M1 $kind run $run: the order keeps its copies");
+        $cleaned = $kind === 'error' ? 'rs-' . $later : '';
+        supcheckout_cert_assert(wc_get_order($later)->get_payment_method() === 'upayments' && wc_get_order($later)->get_meta('_supcheckout_provider_order_id') === $cleaned, "M1 $kind run $run: the orders after it are done");
+    }
     $GLOBALS['supcheckout_rs_broken'] = array();
     $again = supcheckout_rs_rollback();
     supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::PREFLIGHT_OK && $again['orders'] === null, "M1 $kind: a rerun completes");
-    supcheckout_cert_assert(wc_get_order($bad)->get_payment_method() === 'upayments' && wc_get_order($good)->get_payment_method() === 'upayments', "M1 $kind: both orders carry upayments");
+    foreach (array($good, $bad, $later) as $order_id) {
+        $order = wc_get_order($order_id);
+        supcheckout_cert_assert($order->get_payment_method() === 'upayments' && $order->get_meta('UPayments_order_id') === 'rs-' . $order_id && $order->get_meta('_supcheckout_provider_order_id') === '', "M1 $kind: order $order_id is back under the old names");
+    }
 }
 
-// --- M3: a value that exists only under the new name, and one lost save. ---
+// --- M3: a value that exists only under the new name, and a save that is lost. ---
 supcheckout_rs_state('cut_over');
 $only_new = supcheckout_rs_order('upayments', 'processing');
 $order = wc_get_order($only_new);
@@ -177,7 +188,7 @@ $order->update_meta_data('_supcheckout_provider_order_id', 'rs-only-new');
 $order->save();
 $GLOBALS['supcheckout_rs_broken'] = array($only_new => 'exception');
 $first = supcheckout_rs_rollback();
-supcheckout_cert_assert($first['reason'] === 'back_sync_mismatch' && $first['orders']['ids'] === array($only_new), 'M3: a value that did not arrive stops the rollback');
+supcheckout_cert_assert($first['reason'] === 'removal_unsettled' && $first['orders']['ids'] === array($only_new), 'M3: a value that did not arrive leaves the clean-up open');
 supcheckout_cert_assert(wc_get_order($only_new)->get_meta('_supcheckout_provider_order_id') === 'rs-only-new', 'M3: its copy is kept');
 $GLOBALS['supcheckout_rs_broken'] = array();
 supcheckout_rs_rollback();
@@ -199,9 +210,9 @@ $first = supcheckout_rs_rollback(static function ($step) use (&$late) {
     $order = wc_get_order($late['lookup']);
     ChargeLookup::remember($order, 'rs-' . $late['lookup'], array('session' => null, 'track' => 'trk' . $late['lookup']), time() - HOUR_IN_SECONDS);
     $order->save();
-    $GLOBALS['supcheckout_rs_broken'] = array($late['callback'] => 'error');
+    $GLOBALS['supcheckout_rs_broken'] = array($late['callback'] => 'error', $late['recheck'] => 'exception', $late['lookup'] => 'exception');
 });
-supcheckout_cert_assert($first['reason'] === 'removal_incomplete' && $first['orders']['ids'] === array($late['callback']), 'M2: the clean-up stops and names the order');
+supcheckout_cert_assert($first['reason'] === 'removal_incomplete' && $first['orders']['ids'] === array_values($late), 'M2: the clean-up names the orders');
 supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::ROLLED_BACK, 'M2: the store is rolled back');
 foreach ($late as $path => $order_id) {
     supcheckout_cert_assert(wc_get_order($order_id)->get_payment_method() === 'supcheckout', "M2 $path: the order still carries the other name");
