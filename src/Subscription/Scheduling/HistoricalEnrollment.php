@@ -25,16 +25,25 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * the next pass. A second visit is harmless because ensure_cycle_action is
  * duplicate-safe. Versions before A3-04 stored an offset under the same name;
  * read as an ID it only shortens or repeats one pass. Never POSTs.
+ *
+ * One subscription never stops the others: the cursor moves before the orders are read, an
+ * order that fails is skipped with one note, and when an order ends the whole process, the
+ * next run starts right after it.
  */
 final class HistoricalEnrollment
 {
     public const OPTION_CURSOR = 'upay_subscription_enrollment_cursor';
     public const BATCH_SIZE   = 50;
 
+    /** @var int|null ID of the order that this process works on. */
+    private static $visiting = null;
+    /** @var bool */
+    private static $watching = false;
+
     /**
      * One bounded enrollment batch. Resume-safe and duplicate-safe.
      *
-     * @return array{scanned:int,scheduled:int,skipped:int,complete:bool,cursor:int}
+     * @return array{scanned:int,scheduled:int,skipped:int,unreadable:int,complete:bool,cursor:int}
      */
     public static function run_batch(): array
     {
@@ -42,6 +51,7 @@ final class HistoricalEnrollment
             'scanned'   => 0,
             'scheduled' => 0,
             'skipped'   => 0,
+            'unreadable' => 0,
             'complete'  => false,
             'cursor'    => (int) Keys::get_option(self::OPTION_CURSOR, 0),
         );
@@ -56,23 +66,73 @@ final class HistoricalEnrollment
             return $stats;
         }
 
-        $orders = $ids === array() ? array() : wc_get_orders(array(
-            'post__in' => $ids,
-            'type'     => 'shop_order',
-            'status'   => self::paid_statuses(),
-            'payment_method' => Keys::payment_method_query(),
-            'limit'    => self::BATCH_SIZE,
-            'orderby'  => 'ID',
-            'order'    => 'ASC',
-            'return'   => 'objects',
-        ));
         $complete = count($ids) < self::BATCH_SIZE;
+        Keys::update_copied_option(self::OPTION_CURSOR, $complete ? 0 : (int) max($ids), false);
+        if (!self::$watching) {
+            self::$watching = true;
+            register_shutdown_function(array(self::class, 'continue_after'));
+        }
+        return self::enroll_slice(self::load($ids), $complete);
+    }
 
-        $stats = self::enroll_slice(is_array($orders) ? $orders : array(), $complete);
-        $stats['cursor'] = $complete ? 0 : (int) max($ids);
-        Keys::update_copied_option(self::OPTION_CURSOR, $stats['cursor'], false);
+    /**
+     * Shutdown handler: the process ended inside an order (out of memory, or another plugin
+     * that exits), so the next run starts with the order after it.
+     *
+     * @internal
+     */
+    public static function continue_after(): void
+    {
+        if (self::$visiting !== null) {
+            Keys::update_copied_option(self::OPTION_CURSOR, self::$visiting, false);
+        }
+    }
 
-        return $stats;
+    /**
+     * @param list<int> $ids Order IDs.
+     * @return array<int,\WC_Order>
+     */
+    private static function load(array $ids): array
+    {
+        if ($ids === array()) {
+            return array();
+        }
+        try {
+            $orders = wc_get_orders(array(
+                'post__in' => $ids,
+                'type'     => 'shop_order',
+                'status'   => self::paid_statuses(),
+                'payment_method' => Keys::payment_method_query(),
+                'limit'    => self::BATCH_SIZE,
+                'orderby'  => 'ID',
+                'order'    => 'ASC',
+                'return'   => 'objects',
+            ));
+            return is_array($orders) ? $orders : array();
+        } catch (\Throwable $e) {
+            // One order that cannot be read fails the whole list: read them one by one.
+            $orders = array();
+            foreach ($ids as $id) {
+                try {
+                    $orders[] = wc_get_order($id);
+                } catch (\Throwable $unreadable) {
+                    self::log_failure($id, $unreadable);
+                }
+            }
+            return array_filter($orders, static function ($order) {
+                return $order instanceof \WC_Order;
+            });
+        }
+    }
+
+    private static function log_failure(int $order_id, \Throwable $e): void
+    {
+        if (function_exists('wc_get_logger')) {
+            wc_get_logger()->warning(
+                'A subscription order was skipped: it cannot be read or scheduled.',
+                array('source' => 'upayments-cron', 'order_id' => $order_id, 'error' => get_class($e))
+            );
+        }
     }
 
     /**
@@ -142,7 +202,7 @@ final class HistoricalEnrollment
      * Enroll a concrete order slice. Used by run_batch() and focused tests.
      *
      * @param array<int,\WC_Order> $orders
-     * @return array{scanned:int,scheduled:int,skipped:int,complete:bool,cursor:int}
+     * @return array{scanned:int,scheduled:int,skipped:int,unreadable:int,complete:bool,cursor:int}
      */
     public static function enroll_slice(array $orders, bool $complete): array
     {
@@ -150,6 +210,7 @@ final class HistoricalEnrollment
             'scanned'   => 0,
             'scheduled' => 0,
             'skipped'   => 0,
+            'unreadable' => 0,
             'complete'  => $complete,
             'cursor'    => (int) Keys::get_option(self::OPTION_CURSOR, 0),
         );
@@ -163,41 +224,51 @@ final class HistoricalEnrollment
                 continue;
             }
             $stats['scanned']++;
+            self::$visiting = (int) $order->get_id();
+            $stats[self::enroll($order)]++;
+            self::$visiting = null;
+        }
 
+        return $stats;
+    }
+
+    /**
+     * @param \WC_Order $order Order.
+     * @return string The counter: 'scheduled', 'skipped' or 'unreadable'.
+     */
+    private static function enroll(\WC_Order $order): string
+    {
+        $is_read = false;
+        try {
             if (!self::parent_qualifies($order)) {
-                $stats['skipped']++;
-                continue;
+                return 'skipped';
             }
             RenewalCardCapture::settle_overdue($order);
             if (!AutoDeductResultVerifier::can_verify_success()) {
                 // Automatic renewal charges are blocked (fix A1-01): no due-parent action is
                 // queued; the merchant is told once on the parent.
                 LifecycleScheduler::note_auto_renewal_paused($order);
-                $stats['skipped']++;
-                continue;
+                return 'skipped';
             }
 
             $run_at = self::next_run_at($order);
-            if ($run_at === null) {
-                $stats['skipped']++;
-                continue;
-            }
-
+            $is_read = true;
             $parent_id = (int) $order->get_id();
             // Repair feeder schedules attempt 0 only. A pending retry for the
             // same cycle must not be replaced by competing primary work.
-            if (ActionSchedulerBridge::has_any_open_cycle_attempt($parent_id, $run_at)) {
-                $stats['skipped']++;
-                continue;
+            return $run_at !== null
+                && !ActionSchedulerBridge::has_any_open_cycle_attempt($parent_id, $run_at)
+                && ActionSchedulerBridge::ensure_cycle_action($parent_id, $run_at, null, 0)
+                ? 'scheduled' : 'skipped';
+        } catch (\Throwable $e) {
+            self::log_failure((int) $order->get_id(), $e);
+            if ($is_read) {
+                // The queue failed, not the order: the next pass tries again.
+                return 'skipped';
             }
-            if (ActionSchedulerBridge::ensure_cycle_action($parent_id, $run_at, null, 0)) {
-                $stats['scheduled']++;
-            } else {
-                $stats['skipped']++;
-            }
+            LifecycleScheduler::note_unreadable($order);
+            return 'unreadable';
         }
-
-        return $stats;
     }
 
     public static function reset_cursor(): void

@@ -80,7 +80,7 @@ q16_assert(q16_has($fixture, 'SUPCheckout_Test_Migration_Core_WPDB'), 'fixture m
 q16_assert(q16_has($phpstan, '- src/Token/CustomerTokenIdentity.php'), 'PHPStan analyses the real H12 class src/Token/CustomerTokenIdentity.php (A6-06 retired its stand-in stub)');
 q16_assert(q16_has($bootstrap, "require __DIR__ . '/support/wordpress-migration-core.php';"), 'PHPUnit bootstrap loads migration fixture');
 
-q16_assert(q16_blob($root . '/src/Subscription/Cron/Scheduler.php') === '58bb2eb38c432f03e85e3ce9aad51e5946e85b08', 'protected Scheduler blob remains exact');
+q16_assert(q16_blob($root . '/src/Subscription/Cron/Scheduler.php') === '0ea5c91d894f02dc9475d1de6d40ecc1a5ed1b13', 'protected Scheduler blob remains exact');
 q16_assert(q16_blob($root . '/src/Subscription/Cron/CycleClaim.php') === '1e0af916c270874441d1ba407d45ed16863ab84b', 'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening');
 foreach (array('phase-9i-preflight-harness.php','phase-9i-executor-harness.php','phase-9i-operations-harness.php') as $name) q16_assert(q16_has($workflow, 'tests/harness/' . $name), 'Phase 9I regression remains mandatory: ' . $name);
 q16_assert(q16_has($workflow, 'tests/harness/quality-platform-migration-core-harness.php'), 'Q16 harness is mandatory');

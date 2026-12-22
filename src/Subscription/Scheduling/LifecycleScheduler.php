@@ -25,6 +25,8 @@ final class LifecycleScheduler
     public const PAUSED_NOTE_PLAIN = '1';
     /** Flag value: the "check the UPayments dashboard first" note was written. */
     public const PAUSED_NOTE_UNCONFIRMED = 'unconfirmed';
+    /** Order meta flag: the parent already carries the note that its billing data cannot be read. */
+    public const UNREADABLE_NOTE_META = '_supcheckout_unreadable_subscription_note_v1';
     /** Per-parent option lock that keeps two passes from both writing the note. */
     public const NOTE_LOCK_PREFIX = 'supcheckout_renewal_note_lock_';
     /** Seconds after which a lock left by a crashed pass is replaced. */
@@ -71,7 +73,14 @@ final class LifecycleScheduler
             return;
         }
         OpenCycles::close_ended($order);
-        $due = HistoricalEnrollment::next_run_at($order);
+        try {
+            $due = HistoricalEnrollment::next_run_at($order);
+        } catch (\Throwable $e) {
+            // The customer's own action has already been saved, and the worker refuses a
+            // subscription that is not active.
+            self::note_unreadable($order);
+            return;
+        }
         if ($due !== null) {
             ActionSchedulerBridge::cancel_cycle_actions($parent_id, $due);
         }
@@ -82,15 +91,20 @@ final class LifecycleScheduler
      */
     public static function schedule_resume(\WC_Order $order): bool
     {
-        if (!HistoricalEnrollment::parent_qualifies($order)) {
+        try {
+            if (!HistoricalEnrollment::parent_qualifies($order)) {
+                return false;
+            }
+            if (!AutoDeductResultVerifier::can_verify_success()) {
+                // Automatic renewal charges are blocked: queue nothing, tell the merchant once.
+                self::note_auto_renewal_paused($order);
+                return false;
+            }
+            $due = HistoricalEnrollment::next_run_at($order);
+        } catch (\Throwable $e) {
+            self::note_unreadable($order);
             return false;
         }
-        if (!AutoDeductResultVerifier::can_verify_success()) {
-            // Automatic renewal charges are blocked: queue nothing, tell the merchant once.
-            self::note_auto_renewal_paused($order);
-            return false;
-        }
-        $due = HistoricalEnrollment::next_run_at($order);
         if ($due === null) {
             return false;
         }
@@ -108,8 +122,33 @@ final class LifecycleScheduler
      *
      * When an earlier automatic charge may have debited the customer (a held or dispatching
      * billing cycle, or a legacy unresolved attempt), the note says to check the UPayments
-     * dashboard before collecting, so the customer is not charged twice.
+     * dashboard before collecting, so the customer is not charged twice. Never throws.
      *
+     * @return bool True when this call added the note.
+     */
+    public static function note_auto_renewal_paused(\WC_Order $order): bool
+    {
+        return self::note_once($order, self::PAUSED_NOTE_META, static function (\WC_Order $fresh): array {
+            return self::has_unconfirmed_charge($fresh)
+                ? array(self::PAUSED_NOTE_UNCONFIRMED, __('Automatic renewal charges are paused: SUPCheckout cannot yet confirm an automatic UPayments charge. An earlier automatic charge for this subscription could not be confirmed. Check the UPayments dashboard for that payment before you collect this renewal manually or send a payment link, so the customer is not charged twice.', 'supcheckout'))
+                : array(self::PAUSED_NOTE_PLAIN, __('Automatic renewal charges are paused: SUPCheckout cannot yet confirm an automatic UPayments charge. Collect this renewal manually or send the customer a payment link.', 'supcheckout'));
+        });
+    }
+
+    /**
+     * One order note per subscription parent: its billing data cannot be read, so nothing is
+     * charged for it. Never throws.
+     *
+     * @return bool True when this call added the note.
+     */
+    public static function note_unreadable(\WC_Order $order): bool
+    {
+        return self::note_once($order, self::UNREADABLE_NOTE_META, static function (): array {
+            return array('1', __('SUPCheckout cannot read the billing data of this subscription, so it sends no automatic charge for it. Check the plan, the interval and the date of the last renewal. Another plugin that changes this order can also be the cause. Until then, collect the renewals manually or send the customer a payment link.', 'supcheckout'));
+        });
+    }
+
+    /**
      * Idempotent under concurrency: a per-parent option-row lock taken with the plugin's
      * atomic option CAS (acquire_note_lock(); add_option() is not atomic), the flag re-read
      * on a freshly loaded order under that lock, and the lock released in `finally` by a
@@ -118,40 +157,44 @@ final class LifecycleScheduler
      * flag is saved before the note: a later pass finds it and adds no second note, and a
      * note that fails after the flag is never retried into a duplicate. Never throws.
      *
+     * @param \WC_Order $order Subscription parent.
+     * @param string    $flag  Order meta key of the flag.
+     * @param callable(\WC_Order):array{string,string} $describe Flag value and note text.
      * @return bool True when this call added the note.
      */
-    public static function note_auto_renewal_paused(\WC_Order $order): bool
+    private static function note_once(\WC_Order $order, string $flag, callable $describe): bool
     {
-        if (!self::is_subscription_parent($order) || self::paused_note_flag($order) !== '') {
-            return false;
-        }
         $parent_id = (int) $order->get_id();
-        $lock_record = $parent_id > 0 ? self::acquire_note_lock($parent_id) : null;
-        if ($lock_record === null) {
-            return false;
-        }
+        $lock_record = null;
         try {
-            $fresh = function_exists('wc_get_order') ? wc_get_order($parent_id) : false;
-            if (!$fresh instanceof \WC_Order || self::paused_note_flag($fresh) !== '') {
+            if ($parent_id <= 0 || !self::is_subscription_parent($order) || self::note_flag($order, $flag) !== '') {
                 return false;
             }
-            $unconfirmed = self::has_unconfirmed_charge($fresh);
-            $fresh->update_meta_data(self::PAUSED_NOTE_META, $unconfirmed ? self::PAUSED_NOTE_UNCONFIRMED : self::PAUSED_NOTE_PLAIN);
+            $lock_record = self::acquire_note_lock($parent_id);
+            if ($lock_record === null) {
+                return false;
+            }
+            $fresh = function_exists('wc_get_order') ? wc_get_order($parent_id) : false;
+            if (!$fresh instanceof \WC_Order || self::note_flag($fresh, $flag) !== '') {
+                return false;
+            }
+            list($value, $note) = $describe($fresh);
+            $fresh->update_meta_data($flag, $value);
             $fresh->save();
-            $fresh->add_order_note($unconfirmed
-                ? __('Automatic renewal charges are paused: SUPCheckout cannot yet confirm an automatic UPayments charge. An earlier automatic charge for this subscription could not be confirmed. Check the UPayments dashboard for that payment before you collect this renewal manually or send a payment link, so the customer is not charged twice.', 'supcheckout')
-                : __('Automatic renewal charges are paused: SUPCheckout cannot yet confirm an automatic UPayments charge. Collect this renewal manually or send the customer a payment link.', 'supcheckout'));
+            $fresh->add_order_note($note);
             return true;
         } catch (\Throwable $e) {
             if (function_exists('wc_get_logger')) {
                 wc_get_logger()->warning(
-                    'Paused-renewal note could not be written.',
+                    'A subscription note could not be written.',
                     array('source' => 'upayments-cron', 'order_id' => $parent_id)
                 );
             }
             return false;
         } finally {
-            OrderLock::delete_if_current(self::NOTE_LOCK_PREFIX . $parent_id, $lock_record);
+            if ($lock_record !== null) {
+                OrderLock::delete_if_current(self::NOTE_LOCK_PREFIX . $parent_id, $lock_record);
+            }
         }
     }
 
@@ -194,7 +237,12 @@ final class LifecycleScheduler
     /** @return string The paused-note flag value ('' when the parent has no note yet). */
     public static function paused_note_flag(\WC_Order $order): string
     {
-        $flag = $order->get_meta(self::PAUSED_NOTE_META);
+        return self::note_flag($order, self::PAUSED_NOTE_META);
+    }
+
+    private static function note_flag(\WC_Order $order, string $meta): string
+    {
+        $flag = $order->get_meta($meta);
         return is_scalar($flag) ? (string) $flag : '';
     }
 

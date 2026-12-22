@@ -240,6 +240,7 @@ class Scheduler
                     'scanned'   => $enrollment['scanned'],
                     'scheduled' => $enrollment['scheduled'],
                     'skipped'   => $enrollment['skipped'],
+                    'unreadable' => $enrollment['unreadable'],
                     'complete'  => $enrollment['complete'] ? 1 : 0,
                     'cursor'    => $enrollment['cursor'],
                 ]
@@ -372,6 +373,7 @@ class Scheduler
                     'The billing dates or the plan cannot be read; no auto-deduct POST.',
                     $context + ['order_id' => $order->get_id(), 'reason' => $e->getMessage()]
                 );
+                LifecycleScheduler::note_unreadable($order);
                 return;
             }
             if (!$next_billing_date) {
