@@ -6,6 +6,15 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### The signature of UPayments notifications
+
+- **SUPCheckout now checks the UPayments signature of a payment notification, as extra protection.** It never decides a payment: every payment is still confirmed by asking UPayments directly. A notification without a signature, or with a wrong or expired one, is processed and answered exactly as before, because UPayments does not send a notification again.
+- **Made-up notifications no longer use up the status checks a real one needs.** SUPCheckout sends at most 30 status checks a minute. A notification with a valid signature can use three of them that unsigned ones cannot. The last three stay with the automatic re-checks. When re-checks have already used those places, a signed notification waits for its own re-check, as before.
+- **The setup checks show it.** They give the time of the last notification with a valid signature. They warn only when notifications arrive with a signature that never matches, and name the Secret Key (HMAC), the server clock and a proxy as possible causes. A store that has not seen a signed notification yet gets that as information, not as a problem.
+- **What is compared:** the time (60 seconds in both directions), the store's own configured address with the requested path, the unchanged content, and the order the notification is about. The host name a request claims is never trusted.
+- **What is stored:** one small option, `supcheckout_webhook_signature_v1`, with two times, a count and a reason. It holds no payment, customer or key, and is not loaded on every page.
+- **Not checked:** the customer's return, a notification larger than 64 KB, and any notification while no Secret Key (HMAC) applies. A notification sent as `multipart/form-data` never matches, because PHP does not keep its raw content. All of them are processed as before. The check follows the UPayments documentation and its published example; it has not been tried with a real UPayments notification yet.
+
 ### Payments whose notification came while the API key or the Secret Key was missing or wrong
 
 - **Such a payment is no longer lost.** Without working keys SUPCheckout cannot ask UPayments about a notification, so it keeps the notification and leaves the order pending. Until now the next hourly check counted as done although nothing had been asked, the order then waited 6 hours, and WooCommerce could cancel it as unpaid. A check that the keys made impossible no longer counts, and it uses up no try of an earlier payment attempt or of a lookup.

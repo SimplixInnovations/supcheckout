@@ -7,6 +7,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Provider\SigningSecret;
+use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Bounded;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -75,12 +76,38 @@ final class SetupChecksTest extends TestCase {
     public function test_setup_checks_list_their_checks_in_order(): void {
         $report = self::run_checks(self::env());
 
-        self::assertSame(array('hmac_secret', 'credential', 'clock_skew', 'account_mode', 'currency', 'currency_decimals', 'callback_reachable', 'cache_exclusion', 'cache_layers', 'multilingual', 'test_payment'), array_column($report['checks'], 'id'));
+        self::assertSame(array('hmac_secret', 'credential', 'clock_skew', 'account_mode', 'currency', 'currency_decimals', 'callback_reachable', 'webhook_signature', 'cache_exclusion', 'cache_layers', 'multilingual', 'test_payment'), array_column($report['checks'], 'id'));
         self::assertTrue($report['ok']);
         self::assertSame(PreflightFixtures::NOW, $report['ran_at']);
         foreach ($report['checks'] as $check) {
             self::assertSame(array('id', 'result', 'code', 'message', 'data'), array_keys($check));
         }
+    }
+
+    public function test_no_signed_notification_yet_is_information_and_never_a_failure(): void {
+        $report = self::run_checks(self::env());
+        $check = self::check($report, 'webhook_signature');
+
+        self::assertSame(array('skipped', 'no_signed_notification', array()), array($check['result'], $check['code'], $check['data']));
+        self::assertTrue($report['ok']);
+    }
+
+    public function test_the_last_valid_signed_notification_is_shown(): void {
+        $check = self::check(self::run_checks(self::env(array(WebhookDiagnostics::OPTION => array('valid_at' => 1766059200, 'failed_at' => 0, 'failures' => 0, 'reason' => '')))), 'webhook_signature');
+
+        self::assertSame(array('pass', null, array('last_valid_at' => 1766059200)), array($check['result'], $check['code'], $check['data']));
+        self::assertStringContainsString('2025-12-18 12:00 UTC', $check['message']);
+    }
+
+    public function test_signatures_that_never_match_are_a_warning_with_the_possible_causes(): void {
+        $report = self::run_checks(self::env(array(WebhookDiagnostics::OPTION => array('valid_at' => 0, 'failed_at' => 1766059200, 'failures' => 3, 'reason' => 'mismatch'))));
+        $check = self::check($report, 'webhook_signature');
+
+        self::assertSame(array('warn', 'webhook_signature_never_matches', array('last_valid_at' => null, 'reason' => 'mismatch')), array($check['result'], $check['code'], $check['data']));
+        foreach (array('Secret Key (HMAC)', 'server clock', 'proxy', 'Payments are not affected') as $text) {
+            self::assertStringContainsString($text, $check['message']);
+        }
+        self::assertTrue($report['ok'], 'a warning never fails the report');
     }
 
     /** UPayments request signing: the Secret Key (HMAC) every request is signed with. */

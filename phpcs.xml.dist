@@ -21,6 +21,8 @@
     <file>src/Provider/RequestSigner.php</file>
     <file>src/Provider/SigningDiagnostics.php</file>
     <file>src/Provider/SigningSecret.php</file>
+    <file>src/Provider/WebhookDiagnostics.php</file>
+    <file>src/Provider/WebhookSignature.php</file>
     <file>src/Privacy/PersonalData.php</file>
     <file>src/Privacy/PersonalDataStore.php</file>
     <file>src/Privacy/WordPressPersonalDataStore.php</file>

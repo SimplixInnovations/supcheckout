@@ -23,16 +23,24 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * Reconciliation (scheduled re-checks and the hourly sweep) may use only the last
  * RECONCILE_SLOTS_PER_MINUTE slots, so a burst of declines waiting for a re-check never
  * keeps a real callback from its lookup. A re-check refused here is scheduled again.
+ *
+ * A notification with a valid UPayments signature (WebhookSignature) may also use half of the
+ * slots that unsigned callbacks cannot, after the ones it shares with them, so made-up
+ * callbacks alone never keep a real one from its lookup. The last slots stay with the re-checks.
  */
 final class StatusRateGate {
     private const LIMIT_PER_MINUTE = 30;
     private const CALLBACK_SLOTS_PER_MINUTE = 24;
+    private const SIGNED_SLOTS_PER_MINUTE = 27;
     private const RECONCILE_SLOTS_PER_MINUTE = 18;
+    /** Source of a callback whose UPayments signature is valid. */
+    public const SIGNED_WEBHOOK = 'signed_webhook';
     private const PREFIX = 'simplixpay_upay_status_v1_';
 
     /**
      * @param mixed $gateway Defensive active-gateway boundary value.
-     * @param string $source 'reconcile' for a re-check or sweep; any other source is callback-triggered.
+     * @param string $source 'reconcile' for a re-check or sweep, SIGNED_WEBHOOK for a notification with
+     *                       a valid signature; any other source is an unsigned callback.
      * @return bool True when one provider-query slot was acquired.
      */
     public static function acquire($gateway, $source = 'reconcile') {
@@ -59,7 +67,7 @@ final class StatusRateGate {
         // Each source starts at its own reserved end; the slots in the middle are shared.
         $slots = $source === 'reconcile'
             ? range(self::LIMIT_PER_MINUTE - 1, self::LIMIT_PER_MINUTE - self::RECONCILE_SLOTS_PER_MINUTE)
-            : range(0, self::CALLBACK_SLOTS_PER_MINUTE - 1);
+            : range(0, ($source === self::SIGNED_WEBHOOK ? self::SIGNED_SLOTS_PER_MINUTE : self::CALLBACK_SLOTS_PER_MINUTE) - 1);
 
         // One slot under every gate prefix (Keys::ephemeral_names(): only the legacy
         // prefix until the takeover starts copying, both during the switch window, only

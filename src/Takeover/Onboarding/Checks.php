@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 use Simplixi\SUPCheckout\Admin\GatewaySettings;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Provider\SigningSecret;
+use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Preflight;
@@ -214,6 +215,30 @@ final class Checks {
             return self::check('cache_exclusion', self::WARN, Preflight::CACHE_EXCLUSION_MISSING, $missing['message'], $missing['data']);
         }
         return self::check('cache_exclusion', self::PASS, null, __('No cache answered the payment callback test request.', 'supcheckout'));
+    }
+
+    /**
+     * Signed UPayments notifications (WebhookDiagnostics). Information, never a failure:
+     * payments are confirmed by the authenticated status check, signed or not.
+     *
+     * @param Environment $env Environment.
+     * @return array{id:string, result:string, code:string|null, message:string, data:array<string,mixed>}
+     */
+    public static function webhook_signature(Environment $env) {
+        $status = WebhookDiagnostics::status($env->option(WebhookDiagnostics::OPTION, null));
+        if ($status['never_matches']) {
+            return self::check('webhook_signature', self::WARN, 'webhook_signature_never_matches',
+                __('UPayments notifications arrive with a signature that does not match. Check the Secret Key (HMAC) in the gateway settings, the server clock, and any proxy or firewall that changes the address or content of a request. Payments are not affected: SUPCheckout confirms every payment with UPayments directly.', 'supcheckout'),
+                array('last_valid_at' => $status['valid_at'] > 0 ? $status['valid_at'] : null, 'reason' => $status['reason']));
+        }
+        if ($status['valid_at'] === 0) {
+            return self::check('webhook_signature', self::SKIPPED, 'no_signed_notification',
+                __('No signed UPayments notification has been seen yet. Payments are not affected.', 'supcheckout'));
+        }
+        return self::check('webhook_signature', self::PASS, null,
+            /* translators: %s: date and time in UTC, for example 2026-12-23 14:05. */
+            sprintf(__('The last UPayments notification with a valid signature arrived on %s UTC.', 'supcheckout'), gmdate('Y-m-d H:i', $status['valid_at'])),
+            array('last_valid_at' => $status['valid_at']));
     }
 
     /**

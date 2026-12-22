@@ -207,9 +207,16 @@ The security gate must not regress already-reviewed protections:
 
 ### Provider webhook signature/HMAC
 
-The reviewed public UPayments material has not established a complete stable signature-header/canonicalization/key contract. This gate must not invent one. Ordinary webhook/browser callback input remains non-authoritative: paid/failed/cancelled state is derived only after authenticated Get Payment Status and exact local binding.
+UPayments now documents the signature of its notifications (read 2026-12-23): `X-Signature` = Base64(HMAC-SHA256(`X-Timestamp` + `POST` + full notification URL + raw body, Secret Key (HMAC))), valid for 60 seconds. `Provider\WebhookSignature` checks it as defense in depth:
 
-A future first-party signature contract may add webhook-level authentication as defense in depth without replacing authenticated status verification.
+- **It is never payment truth.** Ordinary webhook/browser callback input, signed or not, remains non-authoritative: paid/failed/cancelled state is derived only after authenticated Get Payment Status and exact local binding. A missing, wrong or expired signature changes neither the processing nor the HTTP answer, because UPayments does not send a notification again.
+- **It earns one thing.** The status check of a validly signed notification may use slots 25-27 of the 30 a minute, which unsigned callbacks cannot. A flood of made-up callbacks alone therefore cannot keep it from its check. Slots 28-30 stay with the re-checks. The re-checks may fill the slots signed notifications use, so a flood that also creates many re-checks can still postpone a signed one to its re-check. The limit of three callback checks per order and minute applies to signed notifications too.
+- **The address is the store's own.** The signed URL is rebuilt from the configured addresses (home, site and WC-API URL, and the WPML language domains) and the requested path. `Host` and `X-Forwarded-*` are never trusted. The order ID in the signed address must be the order that is processed.
+- **Replay.** The 60-second window, in both directions, is the only replay limit. A replay inside it can earn a status check of that order and nothing else.
+- **Input handling.** The raw body is read once, at most 64 KB, only when a signature is present and a Secret Key (HMAC) applies, and never logged. The comparison is constant-time. An error during the check never stops the notification.
+- **What the merchant sees** comes from one option without personal data or secrets. A person who knows the routing data of an own order can cause its warning by sending wrong signatures, as long as the store has never received a valid one; the warning has no effect on payments.
+
+Not observed yet: a signed notification from UPayments on a real store. The check is verified against the published example and with locally signed requests.
 
 ### Subscription auto-deduction
 

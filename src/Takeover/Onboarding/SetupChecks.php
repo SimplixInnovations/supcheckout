@@ -57,6 +57,7 @@ final class SetupChecks {
             Checks::currency($this->env),
             Checks::currency_decimals($this->env),
             Checks::callback_reachable($callback),
+            Checks::webhook_signature($this->env),
             Checks::cache_exclusion($callback),
             $this->cache_layers($callback, $probe),
             Checks::multilingual($this->env),
