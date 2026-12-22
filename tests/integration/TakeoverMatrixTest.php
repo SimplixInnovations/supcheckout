@@ -600,8 +600,10 @@ if ($phase === 'finalized') {
     $official_before = supcheckout_matrix_load('official-before-finalize.json');
     supcheckout_cert_assert(supcheckout_matrix_official_left() === $official_before, 'S1: Finalize kept every official option, cron event and user meta: ' . wp_json_encode($official_before));
     if (version_compare($version, '3.1.2', '>=')) {
+        // The official plugin's own update checker removes its cron event when that plugin is
+        // deactivated (PUC UpdateChecker: register_deactivation_hook -> removeUpdaterCron), so the
+        // event is already gone here. TakeoverCliTest proves Finalize keeps one that is still there.
         supcheckout_cert_assert(isset($official_before['options']['external_updates-woocommerce-upayments'])
-            && in_array('puc_cron_check_updates-woocommerce-upayments', $official_before['cron_hooks'], true)
             && $official_before['user_meta']['customer_unique_token'] >= 1, 'the official 3.2 update checker and customer token were there to keep: ' . wp_json_encode($official_before));
         supcheckout_cert_assert(get_user_meta((int) $manifest['user_id'], 'customer_unique_token', true) === '12345678', 'the official customer token is customer data: never read, copied or removed');
     }
@@ -676,7 +678,8 @@ if ($phase === 'pre0b_seed') {
     update_user_meta($user_id, '_simplixpay_upayments_migration_result_v1', array('version' => 1, 'batch_digest' => hash('sha256', 'matrix'), 'position' => 0, 'next_offset' => 1, 'input_count' => 1, 'dry_run' => false, 'mode' => 'test'));
 
     \Simplixi\SUPCheckout\Subscription\Presentation::register_product_class();
-    $product = new \Simplixi\SUPCheckout\Subscription\LegacyProductType();
+    // The class the pre-0b package ships; LegacyProductType replaced it later.
+    $product = new WCProductCustomType();
     $product->set_name('Matrix H12 subscription');
     $product->set_regular_price('10.000');
     $product->set_price('10.000');
