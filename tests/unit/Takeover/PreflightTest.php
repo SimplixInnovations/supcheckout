@@ -838,10 +838,11 @@ final class PreflightTest extends TestCase {
         $query = $db->executed_matching('AS official_user_meta')[0];
         self::assertSame(array('wp_usermeta', 'customer_unique_token'), $query['args']);
         self::assertStringNotContainsString('meta_value', $query['query']);
-        // Neutral wording: kept, never read or deleted; never advice to delete it; the count's scope is stated.
+        // Neutral wording: kept, read only for the personal data export; never advice to delete it; the count's scope is stated.
         self::assertStringContainsString('customer_unique_token', $fact['message']);
         self::assertStringContainsString('written by the official UPayments plugin 3.2+', $fact['message']);
-        self::assertStringContainsString('is kept; SUPCheckout never reads or deletes it', $fact['message']);
+        self::assertStringContainsString('is kept. SUPCheckout reads it only to include it, masked, in a shopper\'s personal data export, and never changes or deletes it.', $fact['message']);
+        self::assertStringNotContainsString('never reads', $fact['message']);
         self::assertStringContainsString('network', $fact['message']);
         self::assertStringNotContainsString('delete it yourself', $fact['message']);
         self::assertStringNotContainsString('if you no longer need', $fact['message']);

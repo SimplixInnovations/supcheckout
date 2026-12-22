@@ -48,4 +48,10 @@ interface PersonalDataStore {
 
     /** @return int The current site's ID. */
     public function blog_id();
+
+    /**
+     * @return bool Whether the store shows other evidence of the official UPayments plugin
+     *              (the gate Preflight and Finalize use, Preflight::official_evidence()).
+     */
+    public function official_plugin_evidence();
 }

@@ -246,8 +246,9 @@ final class Keys {
      *
      * The user meta is customer data, not plumbing: official 3.2 stores a KFAST customer
      * token derived from the billing phone in `customer_unique_token`. SUPCheckout never
-     * reads, copies or deletes it: Finalize keeps it (like the tables), because removing it
-     * would destroy the only copy of data the merchant may still need. The key is not
+     * copies, changes or deletes it, and reads it only for a shopper's personal data export
+     * (masked): Finalize keeps it (like the tables), because removing it would destroy the
+     * only copy of data the merchant may still need. The key is not
      * namespaced, so Preflight and Finalize report the number of users holding it (never a
      * value) only when other evidence of the official plugin exists.
      *
