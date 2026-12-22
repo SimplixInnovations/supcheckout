@@ -1613,9 +1613,7 @@ class CheckoutOrchestrator {
                 // Require data to be an array.
                     if (!isset($result['data']) || !is_array($result['data'])) {
                         $gateway->log('Charge response: status=true but data missing/invalid.', 'warning');
-                        WC()->session->set("refresh_totals", true);
-                        wc_add_notice(__("Payment request could not be completed. Please try again.", 'supcheckout'), "error");
-                        return ["result" => "failure", "redirect" => wc_get_checkout_url()];
+                        $result['data'] = array();
                     }
 
                     // E. Determine redirect URL: prefer data.link, fallback to data.transactionData.redirect_url.
@@ -1638,15 +1636,15 @@ class CheckoutOrchestrator {
                         $redirect_url = CheckoutPayload::normalize_upayments_redirect_url($result['data']['transactionData']['redirect_url'], $live_mode);
                     }
 
-                    // Require a valid redirect URL.
+                    // Without a usable link the checkout fails, but UPayments accepted the
+                    // Charge and may capture it (a saved card can be captured already), so the
+                    // attempt is still recorded: its webhook then matches this order.
                     if ($redirect_url === null) {
                         $gateway->log('Charge response: no valid redirect URL found.', 'warning');
                         WC()->session->set("refresh_totals", true);
-                        wc_add_notice(__("Payment request could not be completed. Please try again.", 'supcheckout'), "error");
-                        return ["result" => "failure", "redirect" => wc_get_checkout_url()];
                     }
 
-                    // Valid success path. Another request (a double submit, or a callback
+                    // Another request (a double submit, or a callback
                     // completing an earlier attempt) may have changed this order while the
                     // Charge was in flight, so the attempt rotation runs under the same
                     // per-order lock as callbacks, on a fresh read, and never on a paid order.
@@ -1663,13 +1661,13 @@ class CheckoutOrchestrator {
         }
 
         /**
-         * Record the provider order identity of a successful Charge.
+         * Record the provider order identity of a Charge that UPayments accepted.
          *
          * @param int         $order_id              WooCommerce order ID.
          * @param string      $unique_order_id       Provider order identity of this Charge.
          * @param string|null $subscription_plan     Selected plan.
          * @param mixed       $subscription_interval Selected interval.
-         * @param string      $redirect_url          Provider payment page.
+         * @param string|null $redirect_url          Provider payment page; null when the response had no usable link.
          * @param string      $amount_str            The exact amount token sent as order.amount.
          * @param string      $currency              The currency sent with it.
          * @return array WooCommerce process_payment result.
@@ -1737,6 +1735,10 @@ class CheckoutOrchestrator {
                 $order->delete_meta_data('_supcheckout_sweep_parked_v1');
                 $order->save_meta_data();
 
+                if ($redirect_url === null) {
+                    wc_add_notice(__("Payment request could not be completed. Please try again.", 'supcheckout'), "error");
+                    return ["result" => "failure", "redirect" => wc_get_checkout_url()];
+                }
                 return ["result" => "success", "redirect" => $redirect_url];
             } finally {
                 OrderLock::release($order_id, $lock_token);

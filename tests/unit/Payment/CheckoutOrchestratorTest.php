@@ -331,7 +331,7 @@ final class CheckoutOrchestratorTest extends TestCase {
         return array($orchestrator->process(42), $order, $gateway);
     }
 
-    public function test_a2_02_live_mode_rejects_a_foreign_http_payment_link_without_recording_an_attempt(): void {
+    public function test_a2_02_live_mode_rejects_a_foreign_http_payment_link_but_records_the_attempt(): void {
         $links = array(
             'link'         => array('link' => 'http://evil.example/pay/attempt-a'),
             'redirect_url' => array('transactionData' => array('redirect_url' => 'http://upayments.com.evil.example/pay/attempt-a')),
@@ -341,10 +341,56 @@ final class CheckoutOrchestratorTest extends TestCase {
 
             self::assertSame('failure', $result['result'], $label);
             self::assertStringNotContainsString('evil.example', $result['redirect'], $label);
-            self::assertSame('attempt-p0', $order->get_meta('UPayments_order_id'), $label);
-            self::assertSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META), $label);
             self::assertContains(array('warning', 'Charge response: no valid redirect URL found.'), $gateway->logs, $label);
+            $this->assert_accepted_charge_recorded($order, $label);
         }
+    }
+
+    /**
+     * UPayments accepted the Charge (status true), so it may capture money. Without the
+     * attempt on the order, a later authenticated webhook could never be matched to it.
+     */
+    public function test_an_accepted_charge_without_a_usable_link_is_recorded_so_its_webhook_still_matches(): void {
+        foreach (array(
+            'no link'       => array('trackId' => 'track-1'),
+            'link too long' => array('link' => str_pad('https://pay.example/hosted?data=', 2049, 'a')),
+            'captured'      => array('transactionData' => array('result' => 'CAPTURED')),
+        ) as $label => $data) {
+            list($result, $order) = $this->process_with_charge_response('no', $data);
+
+            self::assertSame('failure', $result['result'], $label);
+            self::assertFalse($order->is_paid(), $label);
+            $this->assert_accepted_charge_recorded($order, $label);
+        }
+    }
+
+    public function test_an_accepted_charge_without_a_usable_link_on_an_order_paid_meanwhile_goes_to_the_order(): void {
+        \supcheckout_test_reset_wp_options();
+        $order = $this->stateful_order(array('UPayments_order_id' => 'attempt-p0'));
+        $GLOBALS['supcheckout_test_status_orders'][42] = $order;
+        $orchestrator = new CheckoutOrchestrator(
+            new CheckoutOrchestratorGateway(),
+            static function () { return ''; },
+            static function ($route) use ($order) {
+                if ($route !== 'charge') {
+                    return array();
+                }
+                $order->paid = true;
+                return array('transport_ok' => true, 'http_status' => 201, 'curl_errno' => 0, 'body' => '{"status":true,"data":{}}');
+            },
+            supcheckout_test_callback_url_resolver()
+        );
+
+        self::assertSame('success', $orchestrator->process(42)['result']);
+        self::assertSame('attempt-p0', $order->get_meta('UPayments_order_id'), 'a paid order is never rotated');
+    }
+
+    private function assert_accepted_charge_recorded(\WC_Order $order, string $label): void {
+        $recorded = $order->get_meta('UPayments_order_id');
+        self::assertNotSame('attempt-p0', $recorded, $label);
+        self::assertNotSame('', $recorded, $label);
+        self::assertSame(array('attempt-p0'), $order->get_meta('_simplixpay_upayments_prior_requested_v1'), $label);
+        self::assertNotSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META), $label);
     }
 
     public function test_a2_02_live_mode_upgrades_an_http_upayments_wallet_link(): void {

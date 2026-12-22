@@ -159,10 +159,25 @@ final class CheckoutPayloadTest extends TestCase {
         ) as $link) {
             self::assertNull(CheckoutPayload::normalize_upayments_redirect_url($link, true), $link);
         }
-        // An upgrade never lets the URL past the 250-character production cap.
-        $long = 'http://x.upayments.com/' . str_repeat('a', 250 - strlen('http://x.upayments.com/'));
-        self::assertSame(250, strlen($long));
+        // An upgrade never lets the URL past the length cap.
+        $long = 'http://x.upayments.com/' . str_repeat('a', 2048 - strlen('http://x.upayments.com/'));
+        self::assertSame(2048, strlen($long));
         self::assertNull(CheckoutPayload::normalize_upayments_redirect_url($long, true));
+    }
+
+    /**
+     * The lengths of the links in the UPayments white-label examples: Google Pay, Samsung
+     * Pay, Apple Pay, Apple Pay KNET, saved card and KNET. The 250 characters UPayments
+     * documents limit the URLs a store sends, not the link it returns.
+     */
+    public function test_payment_links_as_long_as_the_documented_white_label_ones_are_accepted(): void {
+        foreach (array(251, 252, 268, 269, 337, 467, 932, 2048) as $length) {
+            $link = str_pad('https://pay.example/hosted?data=', $length, 'a');
+            self::assertSame($length, strlen($link));
+            self::assertSame($link, CheckoutPayload::normalize_upayments_redirect_url($link, true), (string) $length);
+            self::assertSame($link, CheckoutPayload::normalize_upayments_redirect_url($link, false), (string) $length);
+        }
+        self::assertNull(CheckoutPayload::normalize_upayments_redirect_url(str_pad('https://pay.example/hosted?data=', 2049, 'a'), true));
     }
 
     public function test_a2_02_sandbox_keeps_http_payment_links(): void {

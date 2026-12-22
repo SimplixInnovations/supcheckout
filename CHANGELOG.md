@@ -6,6 +6,11 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### Long UPayments payment links
+
+- **Payment links up to 2048 characters are accepted.** SUPCheckout refused any link over 250 characters, but the UPayments white-label examples for KNET, Apple Pay, Google Pay, Samsung Pay and saved cards are longer, so those checkouts would fail after UPayments had accepted the payment request. The 250-character limit still applies to the URLs SUPCheckout sends. The hosted payment page uses short links and was not affected.
+- **An accepted payment request is always recorded on the order,** even when its response has no usable payment link. The checkout still fails, but a later UPayments webhook now matches the order. Only the authenticated payment status can mark it paid.
+
 ### WordPress.org readiness: directory compliance (B2, B4, S2-S11, R2)
 
 - **The transitional `UPayments.php` shim and its basename migration are removed (S2).** No public release ever carried the shim. A pre-release install still active as `supcheckout/UPayments.php` ends deactivated when it takes this package, with its data unchanged; one activation of `supcheckout/supcheckout.php` recovers it. `Identity::LEGACY_MAIN_FILE` stays as history and the official plugin's own `UPayments.php` is still detected.

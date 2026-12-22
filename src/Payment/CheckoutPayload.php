@@ -16,6 +16,13 @@ class CheckoutPayload {
     private const PROVIDER_PAYMENT_DOMAIN = 'upayments.com';
 
     /**
+     * Longest payment link accepted from a Charge response. UPayments documents white-label
+     * links of up to 932 characters and no limit; its 250-character limit is for the URLs a
+     * store sends (CheckoutOrchestrator checks those).
+     */
+    private const MAX_PAYMENT_LINK_LENGTH = 2048;
+
+    /**
      * Static allowlist of plugin-supported whitelabel payment sources.
      * Does NOT include 'create-invoice' — this plugin does not expose
      * invoice creation as a checkout method.
@@ -579,8 +586,7 @@ class CheckoutPayload {
         if (strpos($url, "\n") !== false || strpos($url, "\r") !== false) {
             return null;
         }
-        // Length guard — production caps at 250 chars.
-        if (strlen($url) > 250) {
+        if (strlen($url) > self::MAX_PAYMENT_LINK_LENGTH) {
             return null;
         }
         $parts = wp_parse_url($url);
@@ -621,7 +627,7 @@ class CheckoutPayload {
             return null;
         }
         $upgraded = 'https' . substr($url, 4);
-        return strlen($upgraded) > 250 ? null : $upgraded;
+        return strlen($upgraded) > self::MAX_PAYMENT_LINK_LENGTH ? null : $upgraded;
     }
 
     /**
