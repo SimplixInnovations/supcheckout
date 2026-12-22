@@ -1748,14 +1748,6 @@
         "function": "as_has_scheduled_action",
         "hook": "supcheckout_reconciliation_sweep",
         "group": "supcheckout",
-        "args": "[0:mixed]",
-        "contexts": "static"
-    },
-    {
-        "kind": "schedule_reference",
-        "function": "as_has_scheduled_action",
-        "hook": "supcheckout_reconciliation_sweep",
-        "group": "supcheckout",
         "args": "[]",
         "contexts": "static"
     },

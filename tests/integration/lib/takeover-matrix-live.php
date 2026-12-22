@@ -359,17 +359,84 @@ function supcheckout_matrix_live_no_key() {
     do_action(ReconciliationSweep::HOOK);
     $pending = supcheckout_matrix_live_pending();
     supcheckout_cert_assert($pending->get_meta('_supcheckout_sweep_checked_at_v1') === '', 'an hourly check without a key does not count as a check of the order');
+    supcheckout_matrix_live_assert_held($pending->get_id());
+    supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'get-payment-status/' . SUPCHECKOUT_MATRIX_LIVE_TRACK) === 0, 'no unsigned request was sent');
+    supcheckout_matrix_assert_no_denied_provider_call();
+}
+
+/**
+ * WooCommerce's own unpaid-order job, twice, an hour after the order was last changed. A
+ * second order without a notification shows that the job did cancel.
+ *
+ * @param int $order_id Order whose notification got no answer.
+ * @return void
+ */
+function supcheckout_matrix_live_assert_held($order_id) {
+    global $wpdb;
+    supcheckout_cert_assert(get_option('woocommerce_manage_stock') === 'yes' && (int) get_option('woocommerce_hold_stock_minutes', 60) === 60, 'WooCommerce cancels unpaid orders after 60 minutes');
+    $other = supcheckout_matrix_live_checkout_order('matrix-never-notified');
     foreach (array('first', 'second') as $time) {
-        supcheckout_cert_assert(apply_filters('woocommerce_cancel_unpaid_order', true, supcheckout_matrix_live_pending()) === false, 'WooCommerce is told to keep the order, ' . $time . ' time');
+        foreach (array($order_id, $other->get_id()) as $id) {
+            $wpdb->update($wpdb->prefix . 'wc_orders', array('date_updated_gmt' => gmdate('Y-m-d H:i:s', time() - 61 * MINUTE_IN_SECONDS)), array('id' => $id));
+        }
+        supcheckout_matrix_flush();
+        wc_cancel_unpaid_orders();
+        supcheckout_matrix_flush();
+        supcheckout_cert_assert(wc_get_order($order_id)->get_status() === 'pending', 'WooCommerce keeps the order whose notification got no answer, ' . $time . ' time');
+        supcheckout_cert_assert(wc_get_order($other->get_id())->get_status() === 'cancelled', 'the same job cancelled an unpaid order without a notification');
     }
+    $other->delete(true);
     $held = 0;
-    foreach (wc_get_order_notes(array('order_id' => $pending->get_id())) as $note) {
+    foreach (wc_get_order_notes(array('order_id' => $order_id)) as $note) {
         supcheckout_cert_note('ADMIN SEES (order note): ' . $note->content);
         $held += strpos($note->content, 'could not check it with UPayments yet') !== false ? 1 : 0;
     }
     supcheckout_cert_assert($held === 1, 'one order note says why the order is still pending');
-    supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, 'get-payment-status/' . SUPCHECKOUT_MATRIX_LIVE_TRACK) === 0, 'no unsigned request was sent');
-    supcheckout_matrix_assert_no_denied_provider_call();
+}
+
+/**
+ * @param string $requested Provider order ID of its payment attempt.
+ * @return WC_Order A pending UPayments order from checkout. The caller deletes it.
+ */
+function supcheckout_matrix_live_checkout_order($requested) {
+    $order = wc_create_order(array('created_via' => 'checkout', 'status' => 'pending'));
+    $fee = new WC_Order_Item_Fee();
+    $fee->set_name('Matrix');
+    $fee->set_total('5.000');
+    $order->add_item($fee);
+    $order->set_currency('KWD');
+    $order->set_payment_method('upayments');
+    $order->calculate_totals(false);
+    $order->update_meta_data('UPayments_order_id', md5($requested));
+    $order->save();
+    return $order;
+}
+
+/**
+ * The same with a wrong API key: UPayments answers the check of the notification with a plain
+ * HTTP 401, and with the payment once the key is right.
+ *
+ * @return void
+ */
+function supcheckout_matrix_live_wrong_api_key() {
+    $track = 'matrix-wrong-key-track';
+    $route = 'get-payment-status/' . $track;
+    $order = supcheckout_matrix_live_checkout_order('matrix-wrong-key');
+    $id = $order->get_id();
+    supcheckout_matrix_fixtures(array($route => array('code' => 401, 'body' => '{"status":false,"message":"Unauthenticated."}')));
+    supcheckout_cert_assert(supcheckout_matrix_live_callback($order, $track)['code'] === 200, 'the notification is answered although UPayments refuses the API key');
+    supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, $route) === 1, 'UPayments was asked once and refused the key');
+    supcheckout_matrix_flush();
+    // The few re-checks after a refusal end within minutes, long before the unpaid-order job.
+    wp_clear_scheduled_hook(Keys::cron_hook('simplixpay_upayments_reconcile_order'), array($id));
+    supcheckout_matrix_live_assert_held($id);
+
+    supcheckout_matrix_fixtures(array($route => supcheckout_matrix_captured_status(wc_get_order($id), $track, 'matrix-wrong-key-pay')));
+    do_action(ReconciliationSweep::HOOK, 'credentials');
+    supcheckout_matrix_flush();
+    $paid = wc_get_order($id);
+    supcheckout_cert_assert($paid->is_paid() && $paid->get_transaction_id() === 'matrix-wrong-key-pay' && supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_PAYMENT_COMPLETE, (string) $id) === 1, 'with the right key the check paid the order exactly once: ' . $paid->get_status());
+    $paid->delete(true);
 }
 
 /**
@@ -426,6 +493,7 @@ function supcheckout_matrix_live_key_saved() {
     $paid = supcheckout_matrix_live_pending();
     supcheckout_cert_assert($paid->is_paid() && $paid->get_transaction_id() === 'matrix-no-key-pay', 'the check after the save paid the order whose notification came without a key: ' . $paid->get_status());
     supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_PAYMENT_COMPLETE, (string) $paid->get_id()) === 1, 'it was paid exactly once');
+    supcheckout_matrix_live_wrong_api_key();
     supcheckout_matrix_live_first_charge();
 }
 

@@ -22,6 +22,8 @@ function supcheckout_sweep_test_reset() {
         'follow_ups' => array(),
         // Times of the pending checks after a credential change.
         'credential_checks' => array(),
+        // Arguments of the runs in progress ('lookups', 'credentials').
+        'running' => array(),
         // Action Scheduler initialises at init:1; WooCommerce fires woocommerce_init at init:0.
         'as_initialized' => true,
     );
@@ -48,13 +50,26 @@ if (!function_exists('wp_doing_cron')) {
     }
 }
 
-if (!function_exists('as_has_scheduled_action')) {
-    function as_has_scheduled_action($hook, $args = null, $group = '') {
-        if ($args === array('lookups')) {
-            return $GLOBALS['supcheckout_sweep_test']['follow_ups'] !== array();
+if (!function_exists('as_get_scheduled_actions')) {
+    /** The real one filters by status; without a status it returns finished actions too. */
+    function as_get_scheduled_actions($args = array(), $return_format = OBJECT) {
+        if ($args['hook'] !== 'supcheckout_reconciliation_sweep' || $args['group'] !== 'supcheckout' || $return_format !== 'ids') {
+            throw new LogicException('unexpected query');
         }
-        if ($args === array('credentials')) {
-            return $GLOBALS['supcheckout_sweep_test']['credential_checks'] !== array();
+        $test = $GLOBALS['supcheckout_sweep_test'];
+        $waiting = $args['args'] === array('lookups') ? $test['follow_ups'] : $test['credential_checks'];
+        $running = array_intersect($test['running'], $args['args']);
+        $status = isset($args['status']) ? $args['status'] : '';
+        return array_keys($status === 'pending' ? $waiting : ($status === 'in-progress' ? $running : array_merge($waiting, $running)));
+    }
+}
+
+if (!function_exists('as_has_scheduled_action')) {
+    /** Like the real one, true for a waiting action and for one in progress. */
+    function as_has_scheduled_action($hook, $args = null, $group = '') {
+        if ($args === array('lookups') || $args === array('credentials')) {
+            $waiting = $GLOBALS['supcheckout_sweep_test'][$args[0] === 'lookups' ? 'follow_ups' : 'credential_checks'];
+            return $waiting !== array() || in_array($args[0], $GLOBALS['supcheckout_sweep_test']['running'], true);
         }
         $GLOBALS['supcheckout_sweep_test']['has_calls']++;
         return (bool) $GLOBALS['supcheckout_sweep_test']['has_result'];

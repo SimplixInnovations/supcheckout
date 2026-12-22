@@ -253,6 +253,21 @@ final class PaymentLifecycle {
     }
 
     /**
+     * Whether a payment can be checked at all now. WooCommerce loads every plugin's gateway for
+     * this, and a broken one must not fail the scheduled action.
+     *
+     * @return bool
+     */
+    public static function can_ask() {
+        try {
+            return CredentialRecheck::gateway_can_ask(self::gateway());
+        } catch (\Throwable $e) {
+            self::log('sweep_gateway_exception', 'warning');
+            return false;
+        }
+    }
+
+    /**
      * The order's current payment attempt, when its notification is kept and UPayments has
      * given no answer bound to it (UnpaidOrderHold).
      *
@@ -930,7 +945,7 @@ final class PaymentLifecycle {
         // it separately lets a bounded reconciliation survive a transient failure
         // of the first authenticated status lookup. A provider-bound cursor, once
         // established, cannot be replaced by unverified callback input.
-        if (!self::remember_unverified_cursor($order, $track_id, $requested_order_id)) {
+        if (!self::remember_unverified_cursor($order, $track_id, $requested_order_id, CredentialRecheck::gateway_can_ask($gateway))) {
             // A different track for an attempt that already has a trusted cursor
             // may still be a capture: a retry inside the same hosted session.
             // Only CAPTURED is ever applied on that path.
@@ -1339,7 +1354,7 @@ final class PaymentLifecycle {
         return is_string($local_requested) && $local_requested !== '';
     }
 
-    private static function remember_unverified_cursor($order, $track_id, $requested_order_id) {
+    private static function remember_unverified_cursor($order, $track_id, $requested_order_id, $can_ask = true) {
         if (!is_object($order)
             || !method_exists($order, 'get_meta')
             || !method_exists($order, 'update_meta_data')
@@ -1390,6 +1405,9 @@ final class PaymentLifecycle {
         // A callback has arrived for this order: the sweep's "no callback received"
         // note must never be added later, even after the cursor is reset or cleared.
         self::settle_callback_note($order);
+        if (!$can_ask) {
+            UnpaidOrderHold::mark($order, $current_requested);
+        }
         $saved = $order->save();
         if ($saved === false || $saved === null || $saved === 0) {
             return false;
@@ -2698,8 +2716,7 @@ final class PaymentLifecycle {
         return $value;
     }
 
-    /** @return object|null The loaded gateway, under either name. */
-    public static function gateway() {
+    private static function gateway() {
         $woocommerce = WC();
         if (!is_object($woocommerce) || !method_exists($woocommerce, 'payment_gateways')) {
             return null;

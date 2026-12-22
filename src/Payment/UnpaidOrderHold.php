@@ -10,9 +10,10 @@ defined('ABSPATH') || exit;
  *
  * A notification is not authenticated: anyone can send one about their own order. So an order
  * is only ever held for a failure that stops new payment requests too (a missing or refused
- * API key or Secret Key, or UPayments out of reach). An order gets its provider order ID only
- * from an accepted payment request, so while such a failure lasts nobody can add orders to
- * hold; and the first real answer about a made-up track ends the hold.
+ * API key or Secret Key, or UPayments out of reach). An HTTP 401 refuses the API key, and a
+ * payment request needs the same key. An order gets its provider order ID only from an accepted
+ * payment request, so while such a failure lasts nobody can add orders to hold; and the first
+ * real answer about a made-up track ends the hold.
  */
 final class UnpaidOrderHold {
     // The payment attempt (provider order ID) whose notification got no answer.
@@ -22,6 +23,18 @@ final class UnpaidOrderHold {
     /** @return void */
     public static function register() {
         add_filter('woocommerce_cancel_unpaid_order', array(self::class, 'filter'), 10, 2);
+    }
+
+    /**
+     * Without usable credentials no check can be answered. The caller saves this together with
+     * the notification, so a process that ends right after that save leaves the hold.
+     *
+     * @param object $order     Order that keeps the notification.
+     * @param string $requested Its current payment attempt.
+     * @return void
+     */
+    public static function mark($order, $requested) {
+        $order->update_meta_data(self::UNANSWERED_META, $requested);
     }
 
     /**
@@ -37,7 +50,8 @@ final class UnpaidOrderHold {
             return;
         }
         $stored = (string) $order->get_meta(self::UNANSWERED_META);
-        if ($reason === 'network_error' || in_array($reason, CredentialRecheck::REASONS, true)) {
+        // A 401 is not in REASONS: one track that UPayments always answers with it would stop every sweep.
+        if (in_array($reason, array_merge(array('network_error', 'unexpected_http_401'), CredentialRecheck::REASONS), true)) {
             if ($stored !== $requested) {
                 $order->update_meta_data(self::UNANSWERED_META, $requested);
                 $order->save();
@@ -51,7 +65,7 @@ final class UnpaidOrderHold {
     /** Neither starts nor ends a hold: nothing was asked, or the answer is about the service. */
     private static function says_nothing($reason) {
         return in_array($reason, array('status_rate_limited', 'callback_rate_limited'), true)
-            || preg_match('/^unexpected_http_(401|408|425|429|5[0-9]{2})\z/', $reason) === 1;
+            || preg_match('/^unexpected_http_(408|425|429|5[0-9]{2})\z/', $reason) === 1;
     }
 
     /**

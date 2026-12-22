@@ -318,6 +318,37 @@ final class KeptNotificationTest extends TestCase {
         self::assertCount(1, $GLOBALS['supcheckout_sweep_test']['credential_checks']);
     }
 
+    public function test_a_change_during_a_running_check_schedules_another_one(): void {
+        // Action Scheduler reports a run in progress as scheduled too, but it may have asked
+        // with the old key already.
+        $GLOBALS['supcheckout_sweep_test']['running'] = array('credentials');
+        self::assertTrue(as_has_scheduled_action(ReconciliationSweep::HOOK, array('credentials'), 'supcheckout'));
+
+        CredentialRecheck::settings_updated(array(), self::settings(), self::LEGACY_SETTINGS);
+        self::assertSame(array(self::START + 60), $GLOBALS['supcheckout_sweep_test']['credential_checks']);
+
+        CredentialRecheck::settings_updated(self::settings(), self::settings(array('api_key' => 'key-2')), self::LEGACY_SETTINGS);
+        self::assertCount(1, $GLOBALS['supcheckout_sweep_test']['credential_checks'], 'the one that waits is enough');
+    }
+
+    /** @return array<string,array{0:string}> */
+    public static function kinds_of_run(): array {
+        return array('hourly' => array(''), 'lookups' => array('lookups'), 'credentials' => array('credentials'));
+    }
+
+    #[DataProvider('kinds_of_run')]
+    public function test_another_plugins_broken_gateway_never_fails_the_scheduled_action(string $only): void {
+        $this->kept_order(1);
+        $this->charged_without_callback(2);
+        \SUPCheckout_Test_Lost_Callback_Order::create(3, 'attempt-3', array('created' => self::START - 7200));
+        \WC()->gateways_throw = true;
+
+        ReconciliationSweep::run($only);
+
+        self::assertSame(0, $this->requests());
+        self::assertArrayNotHasKey(self::SWEPT, $this->saved(1)['meta']);
+    }
+
     public function test_only_the_settings_the_gateway_reads_count(): void {
         CredentialRecheck::settings_added(self::NEW_SETTINGS, self::settings());
         self::assertSame(array(), $GLOBALS['supcheckout_sweep_test']['credential_checks'], 'the takeover copies the settings before it switches');
@@ -458,12 +489,14 @@ final class KeptNotificationTest extends TestCase {
 
     /** @return array<string,array{0:int}> */
     public static function answers_about_a_made_up_track(): array {
-        return array('unknown' => array(404), 'bad request' => array(400), 'forbidden' => array(403), 'server error' => array(500), 'too many requests' => array(429), 'the API key is refused' => array(401));
+        return array('unknown' => array(404), 'bad request' => array(400), 'forbidden' => array(403), 'server error' => array(500), 'too many requests' => array(429));
     }
 
     /**
      * A callback is not authenticated. With working credentials a made-up track ID gains
      * nothing: once UPayments was asked, or the few re-checks are used up, WooCommerce decides.
+     * A 401 is not in the list: it refuses the saved API key, and a Charge needs the same key,
+     * so while it lasts nobody can create an order to hold.
      */
     #[DataProvider('answers_about_a_made_up_track')]
     public function test_a_forged_notification_holds_nothing_while_the_credentials_work(int $code): void {
@@ -499,6 +532,89 @@ final class KeptNotificationTest extends TestCase {
         $this->notify();
 
         self::assertFalse(UnpaidOrderHold::filter(true, $this->order()));
+    }
+
+    /** @return array<string,array{0:string,1:list<string>}> The wrong credential and what happens. */
+    public static function wrong_credentials(): array {
+        $orders = array(
+            'the unpaid-order job, then the key' => array('notify', 'job', 'save', 'check'),
+            'an hourly check, the job, then the key' => array('notify', 'hourly', 'job', 'save', 'check'),
+            'the job, an hourly check, the job again' => array('notify', 'job', 'hourly', 'job', 'save', 'check'),
+            'the key in time, but the job before its check' => array('notify', 'save', 'job', 'check'),
+            'an hourly check, the key, the job, its check' => array('notify', 'hourly', 'save', 'job', 'check'),
+            'the key, its check, then the job' => array('notify', 'save', 'check', 'job'),
+            'the key, then the hourly check instead' => array('notify', 'job', 'save', 'job', 'hourly'),
+            'a second notification' => array('notify', 'job', 'notify', 'job', 'save', 'check'),
+        );
+        $cases = array();
+        foreach (array('the API key is wrong', 'test mode is wrong') as $wrong) {
+            foreach ($orders as $name => $steps) {
+                $cases[$wrong . ': ' . $name] = array($wrong, $steps);
+            }
+        }
+        return $cases;
+    }
+
+    /** Every step is an hour after the last, so WP-Cron's few re-checks are over by then. */
+    #[DataProvider('wrong_credentials')]
+    public function test_a_payment_whose_check_was_refused_with_401_is_paid_once_after_the_correction(string $wrong, array $steps): void {
+        \SUPCheckout_Test_Lost_Callback_Order::create(42, 'attempt-42', array('created' => self::START - 600));
+        $gateway = \WC()->gateway;
+        $gateway->apiKey = $wrong === 'the API key is wrong' ? 'wrong-key' : 'right-key';
+        $gateway->sandbox = $wrong === 'test mode is wrong';
+        $this->answer_captured();
+        $captured = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($gateway, $captured) {
+            return $gateway->apiKey === 'right-key' && !$gateway->sandbox
+                ? $captured($url)
+                : array('response' => array('code' => 401), 'body' => '{"status":false,"message":"Unauthenticated."}');
+        };
+        foreach ($steps as $hour => $step) {
+            $this->at(60 * $hour);
+            $GLOBALS['supcheckout_test_cron'] = array();
+            if ($step === 'notify') {
+                $this->notify();
+            } elseif ($step === 'save') {
+                $gateway->apiKey = 'right-key';
+                $gateway->sandbox = false;
+            } elseif ($step === 'job') {
+                $this->run_unpaid_order_job();
+            } else {
+                ReconciliationSweep::run($step === 'check' ? 'credentials' : '');
+            }
+        }
+
+        $this->assert_paid_once();
+    }
+
+    /** What wc_cancel_unpaid_orders() does with a pending order that is old enough. */
+    private function run_unpaid_order_job(): void {
+        $order = $this->order();
+        if ($order->get_status() === 'pending' && UnpaidOrderHold::filter(true, $order)) {
+            $order->update_status('cancelled', 'Unpaid order cancelled - time limit reached.');
+        }
+    }
+
+    #[DataProvider('unusable_credentials')]
+    public function test_a_process_killed_right_after_keeping_the_notification_still_leaves_the_hold(string $api_key, string $secret): void {
+        \SUPCheckout_Test_Lost_Callback_Order::create(42, 'attempt-42', array('created' => self::START - 600));
+        \WC()->gateway->apiKey = $api_key;
+        $this->secret($secret);
+        \SUPCheckout_Test_Lost_Callback_Order::$saves_left = 1;
+        $this->notify();
+        \SUPCheckout_Test_Lost_Callback_Order::$saves_left = null;
+
+        self::assertSame('track-42', $this->saved()['meta'][self::TRACK]);
+        self::assertFalse(UnpaidOrderHold::filter(true, $this->order()));
+    }
+
+    public function test_with_usable_credentials_keeping_a_notification_records_no_hold(): void {
+        \SUPCheckout_Test_Lost_Callback_Order::create(42, 'attempt-42', array('created' => self::START - 600));
+        \SUPCheckout_Test_Lost_Callback_Order::$saves_left = 1;
+        $this->notify();
+
+        self::assertSame('track-42', $this->saved()['meta'][self::TRACK]);
+        self::assertArrayNotHasKey('_supcheckout_notice_unanswered_v1', $this->saved()['meta']);
     }
 
     /** @return array<string,array{0:int}> */

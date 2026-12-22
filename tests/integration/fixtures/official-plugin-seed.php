@@ -355,6 +355,9 @@ function supcheckout_matrix_seed_live() {
     update_option('woocommerce_upayments_settings', supcheckout_matrix_live_settings());
     $item = current(wc_get_order((int) $manifest['roles']['pending_open_link'])->get_items());
     $pending = supcheckout_matrix_order(array('customer_id' => (int) $manifest['user_id']), 'pending', array('UPayments_order_id' => md5('matrix-no-key-link')), array($item->get_product()));
+    // As at checkout: WooCommerce cancels only such orders as unpaid.
+    $pending->set_created_via('checkout');
+    $pending->save();
     $manifest['roles']['pending_no_key'] = $pending->get_id();
     $manifest['orders'][] = $pending->get_id();
     update_option(SUPCHECKOUT_MATRIX_MANIFEST, $manifest, false);

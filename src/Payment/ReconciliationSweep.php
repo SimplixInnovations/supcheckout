@@ -147,14 +147,14 @@ final class ReconciliationSweep {
      */
     public static function run($only = '') {
         $started = time();
-        $can_ask = CredentialRecheck::gateway_can_ask(PaymentLifecycle::gateway());
+        $can_ask = PaymentLifecycle::can_ask();
         if ($only !== self::LOOKUPS_ONLY) {
             $can_ask = $can_ask && self::recheck_orders($started, $only === self::CREDENTIALS_CHANGED);
             self::note_missing_callbacks();
         }
         $left = $can_ask && self::look_up_charges($started + self::REQUESTS_UNTIL_SECONDS);
         if (self::tidy_charges($started + self::UPKEEP_UNTIL_SECONDS) || $left) {
-            self::schedule_follow_up($only === self::LOOKUPS_ONLY);
+            self::schedule_once(self::LOOKUPS_ONLY, self::FOLLOW_UP_SECONDS);
         }
     }
 
@@ -231,32 +231,29 @@ final class ReconciliationSweep {
         return count($order_ids) >= self::SCAN;
     }
 
-    /**
-     * One follow-up at a time. The follow-up that is running still counts as scheduled, so it
-     * does not look before it schedules the next one.
-     *
-     * @param bool $is_follow_up Whether this run is a follow-up itself.
-     * @return void
-     */
-    private static function schedule_follow_up($is_follow_up) {
-        self::schedule_once(self::LOOKUPS_ONLY, self::FOLLOW_UP_SECONDS, $is_follow_up);
-    }
-
     /** Checks open orders a minute after the credentials changed. */
     public static function schedule_credential_check() {
-        self::schedule_once(self::CREDENTIALS_CHANGED, self::CREDENTIAL_CHECK_SECONDS, false);
+        self::schedule_once(self::CREDENTIALS_CHANGED, self::CREDENTIAL_CHECK_SECONDS);
     }
 
-    /** @param bool $is_running Whether the run of this kind that counts as scheduled is this one. */
-    private static function schedule_once($kind, $delay, $is_running) {
+    /**
+     * One waiting run of each kind at a time. Only the status "pending" counts: as_has_scheduled_action()
+     * is also true for a run in progress, which may be this one, or one that has already asked
+     * with the old credentials.
+     */
+    private static function schedule_once($kind, $delay) {
         $args = array($kind);
-        if (!function_exists('as_schedule_single_action') || !function_exists('as_has_scheduled_action')
+        if (!function_exists('as_schedule_single_action') || !function_exists('as_get_scheduled_actions')
             || (class_exists('ActionScheduler') && !\ActionScheduler::is_initialized())
         ) {
             return;
         }
         try {
-            if ($is_running || !as_has_scheduled_action(self::HOOK, $args, self::GROUP)) {
+            $waiting = as_get_scheduled_actions(
+                array('hook' => self::HOOK, 'args' => $args, 'group' => self::GROUP, 'status' => 'pending', 'per_page' => 1),
+                'ids'
+            );
+            if ($waiting === array()) {
                 as_schedule_single_action(time() + $delay, self::HOOK, $args, self::GROUP);
             }
         } catch (\Throwable $e) {
