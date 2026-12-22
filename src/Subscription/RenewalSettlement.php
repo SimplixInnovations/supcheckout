@@ -267,18 +267,9 @@ final class RenewalSettlement {
     private static function record_payment(array $claim, $gateway, array $transaction): string {
         $payment_id = (string) $transaction['payment_id'];
         $order_id = (int) $claim['renewal_order_id'];
-        $orders = wc_get_orders(array(
-            'limit' => 2,
-            'return' => 'ids',
-            'type' => 'shop_order',
-            'payment_method' => Keys::payment_method_query(),
-            'transaction_id' => $payment_id,
-        ));
-        if (!is_array($orders)) {
-            return self::NOT_FINAL;
-        }
-        if (array_diff(array_map('intval', $orders), array($order_id)) !== array()) {
-            return OpenCycles::OTHER_PAYMENT;
+        $is_used = RenewalOrder::is_payment_used($payment_id, $order_id);
+        if ($is_used !== false) {
+            return $is_used === null ? self::NOT_FINAL : OpenCycles::OTHER_PAYMENT;
         }
 
         $order = self::order($order_id);

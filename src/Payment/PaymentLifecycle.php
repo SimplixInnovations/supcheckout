@@ -1207,6 +1207,11 @@ final class PaymentLifecycle {
                 }
                 return self::outcome('unchanged', 'binding_changed_under_lock');
             }
+            $refusal = RenewalOrder::capture_refusal($fresh_order, $rebound);
+            if ($refusal !== null) {
+                self::clear_reconciliation($fresh_order);
+                return self::outcome('unchanged', $refusal);
+            }
 
             $current_requested = self::parse_generic_identifier(Keys::read_order_meta($fresh_order, 'UPayments_order_id'), 255);
             if ($current_requested === null) {
@@ -1237,7 +1242,8 @@ final class PaymentLifecycle {
             $transaction = $rebound['transaction'];
             $classification = (string) $rebound['classification'];
             // UPayments documents a captured payment as final, so CAPTURED needs no flag:
-            // an unexpected false must not leave real money on an unpaid order.
+            // an unexpected false must not leave real money on an unpaid order. (A renewal
+            // order that waits for its settlement needs it: RenewalOrder::capture_refusal().)
             $is_final = $classification === ProviderResult::CAPTURED || !empty($rebound['terminal']);
             if (!$is_final && self::stored_result_is_final($fresh_order)) {
                 return self::keep_final_result($fresh_order, $track_id);
@@ -1249,6 +1255,12 @@ final class PaymentLifecycle {
             // Promotion to trusted occurs only after authenticated status response
             // + exact fresh-order rebound. Pair the track with provider order identity
             // so a later Charge attempt on the same Woo order can be distinguished.
+            if (RenewalOrder::is_renewal($fresh_order)) {
+                // The posts storage writes row by row, and a track without its provider order
+                // ID is refused for good. A renewal has one attempt, so both rows are new and
+                // the ID comes first. (Rows of an earlier attempt keep their places.)
+                Keys::update_order_meta($fresh_order, self::TRUSTED_REQUESTED_META, $current_requested);
+            }
             Keys::update_order_meta($fresh_order, self::TRUSTED_TRACK_META, $track_id);
             Keys::update_order_meta($fresh_order, self::TRUSTED_REQUESTED_META, $current_requested);
             Keys::delete_order_meta($fresh_order, self::UNVERIFIED_TRACK_META);
@@ -1753,6 +1765,10 @@ final class PaymentLifecycle {
                 $unreadable = isset($rebound['reason']) && $rebound['reason'] === 'binding_persisted_total_unreadable';
                 return self::outcome('unchanged', $unreadable ? 'binding_persisted_total_unreadable' : 'binding_changed_under_lock');
             }
+            $refusal = RenewalOrder::capture_refusal($fresh_order, $rebound);
+            if ($refusal !== null) {
+                return self::outcome('unchanged', $refusal);
+            }
             $transaction = $rebound['transaction'];
             $payment_id = (string) $transaction['payment_id'];
             $existing_payment_id = (string) $fresh_order->get_transaction_id();
@@ -1805,6 +1821,7 @@ final class PaymentLifecycle {
         // MAX_SECONDARY_CYCLE_RUNS), then notes the merchant once per track.
         return $reason === 'order_lock_contention'
             || $reason === 'secondary_pending'
+            || $reason === 'renewal_not_final'
             || $reason === 'payment_complete_failed'
             || $reason === 'lifecycle_exception'
             || self::is_retryable_verification_reason($reason);

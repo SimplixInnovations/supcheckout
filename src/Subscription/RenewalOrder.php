@@ -5,7 +5,9 @@ namespace Simplixi\SUPCheckout\Subscription;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
+use Simplixi\SUPCheckout\Payment\ProviderResult;
 use Simplixi\SUPCheckout\Payment\StatusVerifier;
+use Simplixi\SUPCheckout\Subscription\Cron\CycleHistory;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
@@ -187,6 +189,65 @@ final class RenewalOrder {
      */
     public static function can_be_paid($order) {
         return self::is_waiting($order) || self::is_closed($order) || (self::is_renewal($order) && $order->has_status('pending'));
+    }
+
+    /**
+     * Why a capture must not pay this order now. The saved card was charged without the
+     * customer, so nobody waits for the result: it has to be final beyond doubt, and the
+     * payment must belong to no other order. The order stays as it is; RenewalSettlement asks
+     * UPayments again and tells the merchant.
+     *
+     * Once the cycle has ended nobody asks again. A payment that UPayments reports then is
+     * recorded as on any other order, so that it is not lost.
+     *
+     * @param mixed                $order  Order, read under its lock.
+     * @param array<string, mixed> $result A bound StatusVerifier result.
+     * @return string|null Reason code. Null for every order that waits for no settlement.
+     */
+    public static function capture_refusal($order, array $result) {
+        if ($result['classification'] !== ProviderResult::CAPTURED || !self::is_renewal($order) || !self::has_open_cycle($order)) {
+            return null;
+        }
+        if ($result['terminal'] !== true) {
+            return 'renewal_not_final';
+        }
+        $is_used = self::is_payment_used($result['transaction']['payment_id'], $order->get_id());
+        if ($is_used === null) {
+            return 'renewal_not_final';
+        }
+        return $is_used ? 'renewal_other_payment' : null;
+    }
+
+    /**
+     * @param \WC_Order $order Renewal order.
+     * @return bool True while the charge of this order can still be settled.
+     */
+    private static function has_open_cycle($order) {
+        if (!self::can_be_paid($order)) {
+            return false;
+        }
+        foreach (CycleHistory::of((int) Keys::read_order_meta($order, 'UPayments_ParentOrderID'))->open as $claim) {
+            if ((int) $claim['renewal_order_id'] === $order->get_id()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param string $payment_id UPayments payment ID.
+     * @param int    $order_id   The renewal order it should belong to.
+     * @return bool|null True when another order has it. Null when the search gave no answer.
+     */
+    public static function is_payment_used($payment_id, $order_id) {
+        $ids = wc_get_orders(array(
+            'limit' => 2,
+            'return' => 'ids',
+            'type' => 'shop_order',
+            'payment_method' => Keys::payment_method_query(),
+            'transaction_id' => $payment_id,
+        ));
+        return is_array($ids) ? array_diff(array_map('intval', $ids), array($order_id)) !== array() : null;
     }
 
     /** @return string A new provider order ID, unique to one charge. */
