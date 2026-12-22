@@ -288,7 +288,7 @@ tranches:
     wporg_readiness_package_files: 149
     wporg_readiness_package_sha256: 0d4e2b32a06c3a50cde7c5feac5b3b17891311a2bd28b27d2380738cfd77d416
     payment_link_length_branch: fix/payment-link-length
-    payment_link_length_merged_main: MERGE251SHA
+    payment_link_length_merged_main: 5bb86839aa1cc93fde0d76ab21750488ae1b6822
     payment_link_length_package_files: 149
     payment_link_length_package_sha256: 6db6fa7095bc5eaa0ad5f24d913279781756172e0fb75297812f16459e3a8e49
     nonterminal_results_branch: fix/nonterminal-results

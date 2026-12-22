@@ -49,8 +49,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const PAYMENT_LINK_PACKAGE_FILES = 149;
     private const PAYMENT_LINK_PACKAGE_SHA256 = '6db6fa7095bc5eaa0ad5f24d913279781756172e0fb75297812f16459e3a8e49';
     /** PR #251 squash-merged the long payment link fix to main. */
-    private const PAYMENT_LINK_MERGED_MAIN = 'MERGE251SHA';
-    private const PAYMENT_LINK_MERGED_MAIN_SHORT = 'MERGE251SHORT';
+    private const PAYMENT_LINK_MERGED_MAIN = '5bb86839aa1cc93fde0d76ab21750488ae1b6822';
+    private const PAYMENT_LINK_MERGED_MAIN_SHORT = '5bb8683';
     /** The WordPress.org readiness package (#250); history once the long payment link fix changed distributable bytes. */
     private const READINESS_PACKAGE_FILES = 149;
     private const READINESS_PACKAGE_SHA256 = '0d4e2b32a06c3a50cde7c5feac5b3b17891311a2bd28b27d2380738cfd77d416';
