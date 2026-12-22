@@ -284,8 +284,12 @@ tranches:
     hmac_package_files: 236
     hmac_package_sha256: 5c77291b8aec51588e5133e393edcb7d561a24cae4d423a3894a50a73cdce115
     wporg_readiness_branch: feat/wporg-readiness
+    wporg_readiness_merged_main: 1c41845149b27d65964faa2db8d0607d910995c5
+    wporg_readiness_package_files: 149
+    wporg_readiness_package_sha256: 0d4e2b32a06c3a50cde7c5feac5b3b17891311a2bd28b27d2380738cfd77d416
+    payment_link_length_branch: fix/payment-link-length
     current_package_files: 149
-    current_package_sha256: 0d4e2b32a06c3a50cde7c5feac5b3b17891311a2bd28b27d2380738cfd77d416
+    current_package_sha256: 6db6fa7095bc5eaa0ad5f24d913279781756172e0fb75297812f16459e3a8e49
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package
