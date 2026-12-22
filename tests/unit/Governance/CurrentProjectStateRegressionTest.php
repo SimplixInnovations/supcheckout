@@ -49,8 +49,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const LOOKUP_PACKAGE_FILES = 151;
     private const LOOKUP_PACKAGE_SHA256 = '726ff62a774a15ec2c35a1d160cd94c1d8a9b244ebe6005fe2f1f189c47e1617';
     /** PR #253 squash-merged the lost-notification lookup to main. */
-    private const LOOKUP_MERGED_MAIN = 'MERGE253SHA';
-    private const LOOKUP_MERGED_MAIN_SHORT = 'MERGE253SHORT';
+    private const LOOKUP_MERGED_MAIN = '0b1b7900af5f26645a1913c131be215b6fd8ad92';
+    private const LOOKUP_MERGED_MAIN_SHORT = '0b1b790';
     /** The pending-payment results package (#252); history once the lost-notification lookup changed distributable bytes. */
     private const NONTERMINAL_PACKAGE_FILES = 150;
     private const NONTERMINAL_PACKAGE_SHA256 = '44309ab6570efea9658858296f961c5b2ccb29c3466985246277db357f9f6e2b';

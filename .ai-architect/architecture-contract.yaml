@@ -296,7 +296,7 @@ tranches:
     nonterminal_results_package_files: 150
     nonterminal_results_package_sha256: 44309ab6570efea9658858296f961c5b2ccb29c3466985246277db357f9f6e2b
     lost_callback_lookup_branch: fix/lost-callback-lookup
-    lost_callback_lookup_merged_main: MERGE253SHA
+    lost_callback_lookup_merged_main: 0b1b7900af5f26645a1913c131be215b6fd8ad92
     lost_callback_lookup_package_files: 151
     lost_callback_lookup_package_sha256: 726ff62a774a15ec2c35a1d160cd94c1d8a9b244ebe6005fe2f1f189c47e1617
     renewal_card_branch: fix/renewal-card
