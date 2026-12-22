@@ -14,6 +14,7 @@ require_once dirname(__DIR__) . '/support/php-input.php';
 use Automattic\WooCommerce\Utilities\OrderUtil;
 use Simplixi\SUPCheckout\Payment\StatusRateGate;
 use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
+use Simplixi\SUPCheckout\Provider\WebhookSignature;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Checks;
@@ -32,8 +33,9 @@ supcheckout_cert_note('order storage=' . ($sig_hpos ? 'hpos' : 'posts') . ' data
 supcheckout_cert_identity();
 $sig_gateway = Keys::find_gateway(WC()->payment_gateways()->payment_gateways());
 supcheckout_cert_assert(is_object($sig_gateway), 'the gateway is registered');
-$sig_saved = array($sig_gateway->apiKey, $sig_gateway->hmacSecret, $_SERVER, $_GET, $_POST);
-$sig_gateway->apiKey = 'webhook-signature-certification-key';
+$sig_saved = array($sig_gateway->apiKey, $sig_gateway->hmacSecret, $_SERVER, $_GET, $_POST, $_REQUEST);
+// A key of its own per run: the status-check slots of a minute are counted per key.
+$sig_gateway->apiKey = 'webhook-signature-certification-key-' . wp_generate_password(8, false);
 $sig_gateway->hmacSecret = SUPCHECKOUT_SIG_SECRET;
 delete_option(WebhookDiagnostics::OPTION);
 
@@ -82,38 +84,54 @@ function supcheckout_sig_order() {
  * One notification, exactly as the web server hands it to WordPress.
  *
  * @param int    $order_id Order.
- * @param string $route    WC-API route.
- * @param string $form     none, valid, wrong, expired, malformed, other_order or body_changed.
+ * @param string $route    WC-API route, or 'adapter' for the gateway's web_hook_handler().
+ * @param string $form     none, valid, wrong, expired, malformed, no_signature, other_order or body_changed.
  * @return array<string, mixed> Everything the notification could change, without IDs and times.
  */
 function supcheckout_sig_deliver($order_id, $route, $form, callable $answer) {
     // The address checkout sends: CheckoutOrchestrator adds wc_order_id to WooCommerce's URL.
-    $url = add_query_arg('wc_order_id', (string) $order_id, WC()->api_request_url($route));
-    $signed_url = $form === 'other_order' ? add_query_arg('wc_order_id', (string) ($order_id + 1), WC()->api_request_url($route)) : $url;
-    $body = 'track_id=track-sig&requested_order_id=sig-attempt&result=CAPTURED&gateway_response={"result":"CAPTURED"}&trn_udf=طلب a+b 100%&isTerminalStatus=1';
+    $address = WC()->api_request_url($route === 'adapter' ? Keys::CALLBACK_ROUTE_LEGACY : $route);
+    $url = add_query_arg('wc_order_id', (string) $order_id, $address);
+    if ($form === 'other_order') {
+        // Correctly signed, but the signed address names no order: the order comes from the body.
+        $url = $address;
+    }
+    $body = ($form === 'other_order' ? 'wc_order_id=' . $order_id . '&' : '') . 'track_id=track-sig&requested_order_id=sig-attempt&result=CAPTURED&gateway_response={"result":"CAPTURED"}&trn_udf=طلب a+b 100%&isTerminalStatus=1';
     $time = (string) (time() - ($form === 'expired' ? 61 : 0));
-    $signature = base64_encode(hash_hmac('sha256', $time . 'POST' . $signed_url . $body, SUPCHECKOUT_SIG_SECRET, true));
+    $signature = base64_encode(hash_hmac('sha256', $time . 'POST' . $url . $body, SUPCHECKOUT_SIG_SECRET, true));
 
     $path = (string) preg_replace('~^https?://[^/]+~i', '', $url);
     parse_str((string) wp_parse_url($url, PHP_URL_QUERY), $query);
     parse_str($body, $fields);
     $_GET = wp_slash($query);
     $_POST = wp_slash($fields);
+    $_REQUEST = $_GET + $_POST;
     $_SERVER['REQUEST_METHOD'] = 'POST';
     $_SERVER['REQUEST_URI'] = wp_slash($path);
     $_SERVER['HTTP_HOST'] = 'proxy.invalid';
     unset($_SERVER['HTTP_X_TIMESTAMP'], $_SERVER['HTTP_X_SIGNATURE']);
     if ($form !== 'none') {
         $_SERVER['HTTP_X_TIMESTAMP'] = $time;
+        if ($form === 'no_signature') {
+            unset($_SERVER['HTTP_X_SIGNATURE']);
+        }
+    }
+    if ($form !== 'none' && $form !== 'no_signature') {
         $_SERVER['HTTP_X_SIGNATURE'] = $form === 'wrong' ? base64_encode(str_repeat('x', 32)) : ($form === 'malformed' ? "it's not a signature" : $signature);
     }
 
     $GLOBALS['supcheckout_sig'] = array('order' => $order_id, 'requests' => array());
     SUPCheckout_Test_Php_Input::set($form === 'body_changed' ? str_replace('a+b', 'a b', $body) : $body);
+    // What the check says about this very request; the notification itself is processed below.
+    $GLOBALS['supcheckout_sig_result'] = WebhookSignature::check_request(Keys::find_gateway(WC()->payment_gateways()->payment_gateways()), $order_id);
     add_filter('status_header', $answer, 10, 2);
     $code = 'none';
     try {
-        do_action('woocommerce_api_' . $route);
+        if ($route === 'adapter') {
+            Keys::find_gateway(WC()->payment_gateways()->payment_gateways())->web_hook_handler();
+        } else {
+            do_action('woocommerce_api_' . $route);
+        }
     } catch (Supcheckout_Sig_Answer $e) {
         $code = $e->getMessage();
     } finally {
@@ -178,17 +196,50 @@ foreach ($sig_routes as $sig_route) {
     $sig_unsigned = supcheckout_sig_deliver($sig_order, $sig_route, 'none', $sig_answer);
     supcheckout_cert_assert($sig_unsigned['http'] === '200' && in_array($sig_unsigned['status'], wc_get_is_paid_statuses(), true) && count($sig_unsigned['requests']) === 1, $sig_route . ': an unsigned notification is checked with UPayments, pays its order and is answered 200');
     supcheckout_cert_assert(get_option(WebhookDiagnostics::OPTION) === false, $sig_route . ': an unsigned notification stores nothing about signatures');
-    foreach (array('wrong', 'expired', 'malformed', 'body_changed', 'other_order', 'valid') as $sig_form) {
+    foreach (array(
+        'wrong' => WebhookSignature::MISMATCH,
+        'expired' => WebhookSignature::EXPIRED,
+        'malformed' => WebhookSignature::MALFORMED,
+        'no_signature' => WebhookSignature::UNSIGNED,
+        'body_changed' => WebhookSignature::MISMATCH,
+        'other_order' => WebhookSignature::OTHER_ORDER,
+        'valid' => WebhookSignature::VALID,
+    ) as $sig_form => $sig_expected_result) {
         $sig_orders[] = $sig_order = supcheckout_sig_order();
         $sig_result = supcheckout_sig_deliver($sig_order, $sig_route, $sig_form, $sig_answer);
         supcheckout_cert_assert($sig_result === $sig_unsigned, $sig_route . ': a notification with signature "' . $sig_form . '" gives the same order, notes, metadata, requests, schedule and answer as an unsigned one');
-        $sig_status = WebhookDiagnostics::status(get_option(WebhookDiagnostics::OPTION));
-        supcheckout_cert_assert(($sig_status['valid_at'] > 0) === ($sig_form === 'valid'), $sig_route . ': signature "' . $sig_form . '" ' . ($sig_form === 'valid' ? 'is recognised as valid' : 'is not taken for valid'));
+        supcheckout_cert_assert($GLOBALS['supcheckout_sig_result'] === $sig_expected_result, $sig_route . ': signature "' . $sig_form . '" is recognised as ' . $sig_expected_result);
+        $sig_status = WebhookDiagnostics::status(get_option(WebhookDiagnostics::OPTION), time());
+        supcheckout_cert_assert(($sig_status['valid_at'] > 0) === ($sig_form === 'valid'), $sig_route . ': after signature "' . $sig_form . '" the last valid time is ' . ($sig_form === 'valid' ? 'known' : 'still unknown'));
     }
-    $sig_check = Checks::webhook_signature(Environment::from_wordpress());
+    $sig_check = Checks::webhook_signature(Environment::from_wordpress(), array());
     supcheckout_cert_assert($sig_check['result'] === 'pass' && $sig_check['data']['last_valid_at'] === $sig_status['valid_at'], $sig_route . ': the setup check shows the last valid notification');
     delete_option(WebhookDiagnostics::OPTION);
 }
+
+// --- The legacy adapter is not the notification route: a signature is not even looked at. ---
+$sig_orders[] = $sig_order = supcheckout_sig_order();
+$sig_result = supcheckout_sig_deliver($sig_order, 'adapter', 'valid', $sig_answer);
+supcheckout_cert_assert($sig_result === $sig_unsigned && get_option(WebhookDiagnostics::OPTION) === false, 'the legacy adapter processes a signed notification like an unsigned one and stores nothing');
+
+// --- Only a changed Secret Key (HMAC) ends the warning. ---
+$sig_settings_name = supcheckout_cert_identity()['settings'];
+$sig_settings = get_option($sig_settings_name);
+$sig_warning = array('valid_at' => 0, 'failed_at' => time(), 'failures' => 3, 'reason' => 'mismatch', 'unknown_at' => 0);
+update_option(WebhookDiagnostics::OPTION, $sig_warning, false);
+update_option($sig_settings_name, array('title' => 'Webhook signature certification', 'hmac_signature_key' => 'first') + (array) $sig_settings);
+update_option(WebhookDiagnostics::OPTION, $sig_warning, false);
+update_option($sig_settings_name, array('title' => 'Another title', 'hmac_signature_key' => 'first') + (array) $sig_settings);
+supcheckout_cert_assert(get_option(WebhookDiagnostics::OPTION) === $sig_warning, 'saving other gateway settings keeps the warning');
+supcheckout_cert_assert(Checks::webhook_signature(Environment::from_wordpress(), array())['code'] === 'webhook_signature_unconfirmed', 'the setup check warns');
+update_option($sig_settings_name, array('title' => 'Another title', 'hmac_signature_key' => 'second') + (array) $sig_settings);
+supcheckout_cert_assert(Checks::webhook_signature(Environment::from_wordpress(), array())['code'] === 'no_signed_notification', 'a changed Secret Key (HMAC) ends the warning');
+if ($sig_settings === false) {
+    delete_option($sig_settings_name);
+} else {
+    update_option($sig_settings_name, $sig_settings);
+}
+delete_option(WebhookDiagnostics::OPTION);
 
 // --- A flood of made-up callbacks. ---
 supcheckout_sig_fresh_minute();
@@ -221,7 +272,7 @@ supcheckout_cert_note('orders: wc_orders=' . $sig_in_hpos . ' posts=' . $sig_in_
 supcheckout_cert_assert(($sig_hpos ? $sig_in_hpos : $sig_in_posts) === count($sig_orders), 'every order of this run is in the active order storage');
 
 remove_filter('pre_http_request', $sig_provider, 10);
-list($sig_gateway->apiKey, $sig_gateway->hmacSecret, $_SERVER, $_GET, $_POST) = $sig_saved;
+list($sig_gateway->apiKey, $sig_gateway->hmacSecret, $_SERVER, $_GET, $_POST, $_REQUEST) = $sig_saved;
 delete_option(WebhookDiagnostics::OPTION);
 foreach ($sig_orders as $sig_order) {
     foreach (Keys::cron_hook_names('simplixpay_upayments_reconcile_order') as $sig_hook) {

@@ -13,6 +13,7 @@ use Simplixi\SUPCheckout\Bootstrap\WooCommerceDeclarations;
 use Simplixi\SUPCheckout\Gateway\GatewayRegistration;
 use Simplixi\SUPCheckout\Privacy\PersonalData;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
+use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Release\Identity;
 use Simplixi\SUPCheckout\Rest\Routes as RestRoutes;
 use Simplixi\SUPCheckout\Subscription\Composition as SubscriptionComposition;
@@ -65,6 +66,8 @@ final class Plugin {
         // UPayments request signing: the missing-secret / rejected-signature notice, cleared
         // by any gateway settings write.
         SigningDiagnostics::register();
+        // A changed Secret Key (HMAC) ends a setup-check warning about notification signatures.
+        WebhookDiagnostics::register();
         // WordPress.org readiness: the personal data exporter and eraser for the UPayments
         // tokens SUPCheckout keeps (Tools > Export / Erase Personal Data).
         PersonalData::register();

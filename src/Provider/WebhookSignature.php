@@ -28,11 +28,11 @@ defined('ABSPATH') || exit;
  */
 final class WebhookSignature {
     public const VALID = 'valid';
-    /** Neither header is there. */
+    /** No X-Signature header, whatever else is sent. */
     public const UNSIGNED = 'unsigned';
     /** No Secret Key (HMAC), not a POST request, or a body or address that cannot be used. */
     public const NOT_CHECKED = 'not_checked';
-    /** One header is missing, or a value does not have the documented form. */
+    /** There is a signature, but it or its time does not have the documented form. */
     public const MALFORMED = 'malformed';
     public const MISMATCH = 'mismatch';
     /** The signature is right, but its time is outside the window. */
@@ -45,6 +45,8 @@ final class WebhookSignature {
     /** A notification is about 1 KB; more than this is not read. */
     private const MAX_BODY_BYTES = 65536;
     private const MAX_URI_BYTES = 4096;
+    /** The documented time has 10 characters and the signature 44. */
+    private const MAX_HEADER_BYTES = 100;
     /** WPML has one address per language at most. */
     private const MAX_ORIGINS = 50;
 
@@ -69,16 +71,21 @@ final class WebhookSignature {
             return self::NOT_CHECKED;
         }
         try {
-            // sanitize_text_field() keeps every timestamp and signature of the documented form as it is.
-            $timestamp = isset($_SERVER['HTTP_X_TIMESTAMP']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_X_TIMESTAMP'])) : '';
-            $signature = isset($_SERVER['HTTP_X_SIGNATURE']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_X_SIGNATURE'])) : '';
-            if ($timestamp === '' && $signature === '') {
+            if (!isset($_SERVER['HTTP_X_SIGNATURE']) || $_SERVER['HTTP_X_SIGNATURE'] === '') {
                 return self::UNSIGNED;
             }
             $secret = self::secret($gateway);
-            if ($secret === null) {
+            // An offset that is set means a longer value. The lengths are checked before anything
+            // is cleaned: sanitize_text_field() is slow on a long, hostile value.
+            if ($secret === null || isset($_SERVER['REQUEST_URI'][self::MAX_URI_BYTES])) {
                 return self::NOT_CHECKED;
             }
+            if (isset($_SERVER['HTTP_X_SIGNATURE'][self::MAX_HEADER_BYTES]) || isset($_SERVER['HTTP_X_TIMESTAMP'][self::MAX_HEADER_BYTES])) {
+                return self::MALFORMED;
+            }
+            // sanitize_text_field() keeps every timestamp and signature of the documented form as it is.
+            $timestamp = isset($_SERVER['HTTP_X_TIMESTAMP']) ? sanitize_text_field(wp_unslash($_SERVER['HTTP_X_TIMESTAMP'])) : '';
+            $signature = sanitize_text_field(wp_unslash($_SERVER['HTTP_X_SIGNATURE']));
             // esc_url_raw() keeps every address SUPCheckout sends as it is: WooCommerce already
             // built the callback address with it. An address it would change cannot match.
             $uri = isset($_SERVER['REQUEST_URI']) ? esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'])) : '';
@@ -106,7 +113,7 @@ final class WebhookSignature {
         if (!SigningSecret::has_secret($secret)) {
             return self::NOT_CHECKED;
         }
-        if (self::is_blank($timestamp) && self::is_blank($signature)) {
+        if ($signature === null || (is_string($signature) && trim($signature) === '')) {
             return self::UNSIGNED;
         }
         $timestamp = is_string($timestamp) ? trim($timestamp) : '';
@@ -114,7 +121,7 @@ final class WebhookSignature {
         if (preg_match(self::TIMESTAMP_PATTERN, $timestamp) !== 1 || preg_match(self::SIGNATURE_PATTERN, $signature) !== 1) {
             return self::MALFORMED;
         }
-        if (!is_string($body) || !is_string($uri) || $uri === '' || $uri[0] !== '/' || strlen($uri) > self::MAX_URI_BYTES) {
+        if (!is_string($body) || !is_string($uri) || $uri === '' || $uri[0] !== '/') {
             return self::NOT_CHECKED;
         }
         if (!self::matches(SigningSecret::normalize($secret), $timestamp, $signature, $origins, $uri, $body)) {
@@ -231,14 +238,6 @@ final class WebhookSignature {
     private static function raw_body() {
         $body = file_get_contents('php://input', false, null, 0, self::MAX_BODY_BYTES + 1);
         return is_string($body) && strlen($body) <= self::MAX_BODY_BYTES ? $body : null;
-    }
-
-    /**
-     * @param mixed $value Header value.
-     * @return bool
-     */
-    private static function is_blank($value) {
-        return $value === null || (is_string($value) && trim($value) === '');
     }
 
     private function __construct() {}

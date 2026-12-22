@@ -84,36 +84,87 @@ final class SetupChecksTest extends TestCase {
         }
     }
 
-    public function test_no_signed_notification_yet_is_information_and_never_a_failure(): void {
-        $report = self::run_checks(self::env());
-        $check = self::check($report, 'webhook_signature');
-
-        self::assertSame(array('skipped', 'no_signed_notification', array()), array($check['result'], $check['code'], $check['data']));
-        self::assertTrue($report['ok']);
+    /** @param array<string, mixed> $record @param array<string, mixed> $options @param array<string, mixed> $extra */
+    private static function signature_check(array $record, array $options = array(), array $extra = array(), array $settings = array()): array {
+        $record += array('valid_at' => 0, 'failed_at' => 0, 'failures' => 0, 'reason' => '', 'unknown_at' => 0);
+        $report = self::run_checks(self::env(array(WebhookDiagnostics::OPTION => $record) + $options, $extra, $settings));
+        return self::check($report, 'webhook_signature') + array('report_ok' => $report['ok']);
     }
 
-    public function test_a_few_failed_signatures_are_no_warning_yet(): void {
-        $check = self::check(self::run_checks(self::env(array(WebhookDiagnostics::OPTION => array('valid_at' => 0, 'failed_at' => 1766059200, 'failures' => 2, 'reason' => 'mismatch')))), 'webhook_signature');
+    public function test_no_signed_notification_yet_is_information_and_never_a_failure(): void {
+        $check = self::signature_check(array());
 
-        self::assertSame(array('skipped', 'no_signed_notification'), array($check['result'], $check['code']));
+        self::assertSame(array('skipped', 'no_signed_notification', array(), true), array($check['result'], $check['code'], $check['data'], $check['report_ok']));
+    }
+
+    public function test_a_few_unconfirmed_signatures_and_old_ones_are_no_warning(): void {
+        $now = PreflightFixtures::NOW;
+        foreach (array(array('failed_at' => $now - 60, 'failures' => 2), array('failed_at' => $now - 8 * 86400, 'failures' => 3)) as $record) {
+            $check = self::signature_check($record + array('reason' => 'mismatch'));
+            self::assertSame(array('skipped', 'no_signed_notification'), array($check['result'], $check['code']));
+        }
     }
 
     public function test_the_last_valid_signed_notification_is_shown(): void {
-        $check = self::check(self::run_checks(self::env(array(WebhookDiagnostics::OPTION => array('valid_at' => 1766059200, 'failed_at' => 0, 'failures' => 0, 'reason' => '')))), 'webhook_signature');
+        $check = self::signature_check(array('valid_at' => 1766059200));
 
         self::assertSame(array('pass', null, array('last_valid_at' => 1766059200)), array($check['result'], $check['code'], $check['data']));
         self::assertStringContainsString('2025-12-18 12:00 UTC', $check['message']);
     }
 
-    public function test_signatures_that_never_match_are_a_warning_with_the_possible_causes(): void {
-        $report = self::run_checks(self::env(array(WebhookDiagnostics::OPTION => array('valid_at' => 0, 'failed_at' => 1766059200, 'failures' => 3, 'reason' => 'mismatch'))));
-        $check = self::check($report, 'webhook_signature');
+    /** UPayments accepted our signed status check for these notifications, so the key is right: never send the merchant there. */
+    public function test_unconfirmed_signatures_are_a_warning_that_leaves_the_key_alone(): void {
+        $check = self::signature_check(array('failed_at' => PreflightFixtures::NOW - 60, 'failures' => 3, 'reason' => 'mismatch'));
 
-        self::assertSame(array('warn', 'webhook_signature_never_matches', array('last_valid_at' => null, 'reason' => 'mismatch')), array($check['result'], $check['code'], $check['data']));
-        foreach (array('Secret Key (HMAC)', 'server clock', 'proxy', 'Payments are not affected') as $text) {
-            self::assertStringContainsString($text, $check['message']);
+        self::assertSame(array('warn', 'webhook_signature_unconfirmed', array('last_valid_at' => null, 'reason' => 'mismatch'), true), array($check['result'], $check['code'], $check['data'], $check['report_ok']));
+        self::assertStringContainsString('could not be confirmed', $check['message']);
+        self::assertStringContainsString('saved Secret Key (HMAC) works', $check['message']);
+        self::assertStringContainsString('Nothing needs to be changed', $check['message']);
+        self::assertDoesNotMatchRegularExpression('/check (the|your) secret key|clock|enter/i', $check['message']);
+    }
+
+    public function test_a_format_supcheckout_does_not_know_is_neutral_information(): void {
+        $check = self::signature_check(array('unknown_at' => PreflightFixtures::NOW - 60));
+
+        self::assertSame(array('skipped', 'signature_format_unknown', array(), true), array($check['result'], $check['code'], $check['data'], $check['report_ok']));
+        self::assertStringContainsString('Payments are not affected', $check['message']);
+    }
+
+    /** While UPayments refuses our own requests, payments are affected: no text here may say otherwise. */
+    public function test_a_refused_or_unsigned_request_of_our_own_comes_first(): void {
+        $now = PreflightFixtures::NOW;
+        $refused = array('availability' => static function () {
+            return array('result' => 'failure', 'http_status' => 401, 'provider_unavailable' => false, 'signature_rejected' => true);
+        });
+        $cooldown = array('availability' => static function () {
+            return array('result' => 'cooldown');
+        });
+        $records = array(array(), array('valid_at' => $now - 90), array('unknown_at' => $now - 90), array('failed_at' => $now - 90, 'failures' => 3, 'reason' => 'mismatch'));
+        foreach ($records as $record) {
+            foreach (array(
+                'this run' => self::signature_check($record, array(), $refused),
+                'no key' => self::signature_check($record, array(), array(), array('hmac_signature_key' => '', 'test_mode' => 'no')),
+                'no key and no API key' => self::signature_check($record, array(), array(), array('hmac_signature_key' => '', 'api_key' => '')),
+                'the last status check' => self::signature_check($record, array(SigningDiagnostics::REJECTED_OPTION => array('at' => $now - 30, 'clock_skew' => 0)), $cooldown),
+            ) as $case => $check) {
+                self::assertSame(array('skipped', 'own_requests_first', array()), array($check['result'], $check['code'], $check['data']), $case);
+                self::assertStringNotContainsString('not affected', $check['message']);
+                self::assertStringContainsString('Secret Key (HMAC) check', $check['message']);
+            }
         }
-        self::assertTrue($report['ok'], 'a warning never fails the report');
+    }
+
+    public function test_a_refusal_that_is_over_does_not_hide_the_result(): void {
+        $now = PreflightFixtures::NOW;
+        $cooldown = array('availability' => static function () {
+            return array('result' => 'cooldown');
+        });
+        $record = array('failed_at' => $now - 30, 'failures' => 3, 'reason' => 'mismatch');
+        $refusal = static function (int $at) {
+            return array(SigningDiagnostics::REJECTED_OPTION => array('at' => $at, 'clock_skew' => 0));
+        };
+        self::assertSame('warn', self::signature_check($record, $refusal($now - 90), $cooldown)['result'], 'UPayments accepted a later request');
+        self::assertSame('warn', self::signature_check($record, $refusal($now - 10))['result'], 'UPayments accepted the request of this run');
     }
 
     /** UPayments request signing: the Secret Key (HMAC) every request is signed with. */

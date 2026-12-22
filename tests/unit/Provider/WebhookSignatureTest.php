@@ -77,7 +77,9 @@ final class WebhookSignatureTest extends TestCase {
             'no headers' => array(array('timestamp' => null, 'signature' => null), WebhookSignature::UNSIGNED),
             'empty headers' => array(array('timestamp' => '', 'signature' => ' '), WebhookSignature::UNSIGNED),
             'no timestamp' => array(array('timestamp' => null), WebhookSignature::MALFORMED),
-            'no signature' => array(array('signature' => null), WebhookSignature::MALFORMED),
+            'no signature' => array(array('signature' => null), WebhookSignature::UNSIGNED),
+            'an empty signature' => array(array('signature' => ' '), WebhookSignature::UNSIGNED),
+            'no signature and a time in words' => array(array('signature' => null, 'timestamp' => 'yesterday'), WebhookSignature::UNSIGNED),
             'milliseconds' => array(array('timestamp' => self::NOW . '000'), WebhookSignature::MALFORMED),
             'negative time' => array(array('timestamp' => '-' . self::NOW), WebhookSignature::MALFORMED),
             'time with an exponent' => array(array('timestamp' => '1766059e3'), WebhookSignature::MALFORMED),
@@ -163,10 +165,10 @@ final class WebhookSignatureTest extends TestCase {
     /** @param array<string, mixed> $server */
     private function request(array $server, string $body): void {
         require_once dirname(__DIR__, 2) . '/support/php-input.php';
-        eval('function home_url($path = "", $scheme = null) { return "https://shop.test" . $path; }
+        \function_exists('home_url') || eval('function home_url($path = "", $scheme = null) { return "https://shop.test" . $path; }
             function site_url($path = "", $scheme = null) { return "https://admin.shop.test/wp" . $path; }');
         $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new class() {
-            public function api_request_url($route) { return 'https://api.shop.test:8443/wc-api/' . $route . '/'; }
+            public function api_request_url($route) { return ($route === 'wc_upayments' ? 'https://legacy.shop.test' : 'https://api.shop.test:8443') . '/wc-api/' . $route . '/'; }
         };
         $_SERVER = $server + array('REQUEST_METHOD' => 'POST', 'HTTP_HOST' => 'attacker.test', 'HTTP_X_FORWARDED_HOST' => 'attacker.test', 'REQUEST_URI' => self::URI);
         \SUPCheckout_Test_Php_Input::set($body);
@@ -204,9 +206,57 @@ final class WebhookSignatureTest extends TestCase {
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function test_the_callback_address_of_woocommerce_counts(): void {
+    public function test_the_callback_address_of_woocommerce_counts_on_both_routes(): void {
         $this->request(self::headers('a=1', 'https://api.shop.test:8443'), 'a=1');
         self::assertSame(WebhookSignature::VALID, self::check(self::gateway()));
+        $this->request(self::headers('a=1', 'https://legacy.shop.test'), 'a=1');
+        self::assertSame(WebhookSignature::VALID, self::check(self::gateway()));
+    }
+
+    /** A plugin can filter home_url() and site_url(), for example per language. The saved addresses still count. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_the_saved_addresses_count_next_to_the_filtered_ones(): void {
+        \update_option('home', 'https://saved-home.test');
+        \update_option('siteurl', 'https://saved-site.test/wp');
+        foreach (array('https://saved-home.test', 'https://saved-site.test') as $origin) {
+            $this->request(self::headers('a=1', $origin), 'a=1');
+            self::assertSame(WebhookSignature::VALID, self::check(self::gateway()), $origin);
+        }
+    }
+
+    /** At most 50 addresses are tried; the shop's own ones come first. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_a_long_list_of_language_domains_is_cut(): void {
+        $domains = array();
+        for ($i = 0; $i < 60; $i++) {
+            $domains[] = 'l' . $i . '.shop.test';
+        }
+        \update_option('icl_sitepress_settings', array('language_negotiation_type' => 2, 'language_domains' => $domains));
+        foreach (array('l0' => WebhookSignature::VALID, 'l45' => WebhookSignature::VALID, 'l46' => WebhookSignature::MISMATCH) as $name => $expected) {
+            $this->request(self::headers('a=1', 'https://' . $name . '.shop.test'), 'a=1');
+            self::assertSame($expected, self::check(self::gateway()), $name);
+        }
+    }
+
+    /** Checked on the raw length: the WordPress cleaning functions are slow on a long, hostile value. */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function test_long_headers_and_addresses_are_refused_before_they_are_cleaned(): void {
+        $headers = self::headers('a=1', 'https://shop.test');
+        $this->request(array('HTTP_X_SIGNATURE' => $headers['HTTP_X_SIGNATURE'] . str_repeat(' ', 57)) + $headers, 'a=1');
+        self::assertSame(WebhookSignature::MALFORMED, self::check(self::gateway()), '101 bytes, valid once cleaned');
+        $this->request(array('HTTP_X_SIGNATURE' => $headers['HTTP_X_SIGNATURE'] . str_repeat(' ', 56)) + $headers, 'a=1');
+        self::assertSame(WebhookSignature::VALID, self::check(self::gateway()), '100 bytes');
+        $this->request(array('HTTP_X_TIMESTAMP' => $headers['HTTP_X_TIMESTAMP'] . str_repeat(' ', 91)) + $headers, 'a=1');
+        self::assertSame(WebhookSignature::MALFORMED, self::check(self::gateway()), 'the time');
+
+        foreach (array(4096 => WebhookSignature::VALID, 4097 => WebhookSignature::NOT_CHECKED) as $length => $expected) {
+            $uri = self::URI . '&x=' . str_repeat('a', $length - strlen(self::URI) - 3);
+            $this->request(array('REQUEST_URI' => $uri) + self::headers('a=1', 'https://shop.test', $uri), 'a=1');
+            self::assertSame($expected, self::check(self::gateway()), 'an address of ' . $length . ' bytes');
+        }
     }
 
     #[RunInSeparateProcess]

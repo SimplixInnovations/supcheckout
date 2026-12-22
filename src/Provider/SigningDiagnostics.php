@@ -161,7 +161,6 @@ final class SigningDiagnostics {
     public static function clear_rejection() {
         if (function_exists('delete_option')) {
             delete_option(self::REJECTED_OPTION);
-            WebhookDiagnostics::forget_failures();
         }
     }
 

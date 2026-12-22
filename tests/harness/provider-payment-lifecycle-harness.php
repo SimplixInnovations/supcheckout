@@ -516,8 +516,8 @@ namespace {
                 // The per-minute callback lookup bucket (gmdate('YmdHi')) is the only clock value.
                 $meta[$key] = is_string($value) ? preg_replace('/^[0-9]{12}:/', 'MINUTE:', $value) : $value;
             }
-            $signature = \Simplixi\SUPCheckout\Provider\WebhookDiagnostics::status(get_option(\Simplixi\SUPCheckout\Provider\WebhookDiagnostics::OPTION));
-            echo 'SIGNATURE:' . ($signature['valid_at'] > 0 ? 'valid' : $signature['reason']) . "\n";
+            $signature = \Simplixi\SUPCheckout\Provider\WebhookDiagnostics::status(get_option(\Simplixi\SUPCheckout\Provider\WebhookDiagnostics::OPTION), time());
+            echo 'SIGNATURE:' . ($signature['valid_at'] > 0 ? 'valid' : ($signature['unknown_format'] ? 'unknown_format' : $signature['reason'])) . "\n";
             echo 'REMOTE_CALLS:' . \Simplixi\SUPCheckout\Payment\state()['remote_get_calls'] . "\n";
             echo 'ORDER_STATE:' . json_encode(array(
                 'status' => $order->status,
@@ -1405,7 +1405,7 @@ namespace {
     // number of requests. After a flood of made-up callbacks only a valid one gets its lookup now.
     foreach (array('wc_upayments', 'supcheckout') as $route) {
         same($t1_runs[$route][0]['signature'], '', "SIG {$route} an unsigned notification stores nothing");
-        foreach (array('valid' => 'valid', 'wrong' => 'mismatch', 'expired' => 'expired', 'malformed' => 'malformed') as $form => $recorded) {
+        foreach (array('valid' => 'valid', 'wrong' => 'mismatch', 'expired' => 'expired', 'malformed' => 'unknown_format') as $form => $recorded) {
             $signed = t1_run_route_child($route, 'webhook-' . $form);
             same($signed['stdout'] . $signed['stderr'], $t1_runs[$route][0]['stdout'], "SIG {$route} a notification whose signature is {$form} is processed and answered exactly like an unsigned one");
             same($signed['signature'], $recorded, "SIG {$route} the setup checks learn that a signature was {$form}");

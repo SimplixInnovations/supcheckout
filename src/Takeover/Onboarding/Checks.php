@@ -219,26 +219,62 @@ final class Checks {
 
     /**
      * Signed UPayments notifications (WebhookDiagnostics). Information, never a failure:
-     * payments are confirmed by the authenticated status check, signed or not.
+     * payments are confirmed by the authenticated status check, signed or not. A counted
+     * notification had its status check accepted, so its text never sends the merchant to the
+     * Secret Key. While our own requests are not accepted, payments are affected, and only the
+     * Secret Key (HMAC) check and its notice speak.
      *
-     * @param Environment $env Environment.
+     * @param Environment                                                                         $env      Environment.
+     * @param list<array{severity:string, code:string, message:string, data:array<string,mixed>}> $findings Credential findings of this run.
      * @return array{id:string, result:string, code:string|null, message:string, data:array<string,mixed>}
      */
-    public static function webhook_signature(Environment $env) {
-        $status = WebhookDiagnostics::status($env->option(WebhookDiagnostics::OPTION, null));
-        if ($status['never_matches']) {
-            return self::check('webhook_signature', self::WARN, 'webhook_signature_never_matches',
-                __('UPayments notifications arrive with a signature that does not match. Check the Secret Key (HMAC) in the gateway settings, the server clock, and any proxy or firewall that changes the address or content of a request. Payments are not affected: SUPCheckout confirms every payment with UPayments directly.', 'supcheckout'),
+    public static function webhook_signature(Environment $env, array $findings) {
+        $status = WebhookDiagnostics::status($env->option(WebhookDiagnostics::OPTION, null), $env->now());
+        if (self::own_requests_blocked($env, $findings, $status['last_at'])) {
+            return self::check('webhook_signature', self::SKIPPED, 'own_requests_first',
+                __('Notification signatures can be judged only while UPayments accepts the requests SUPCheckout sends. See the Secret Key (HMAC) check and any notice about a rejected signature.', 'supcheckout'));
+        }
+        if ($status['unconfirmed']) {
+            return self::check('webhook_signature', self::WARN, 'webhook_signature_unconfirmed',
+                __('The signature of recent UPayments notifications could not be confirmed. The saved Secret Key (HMAC) works: UPayments accepted it when SUPCheckout checked these payments. Nothing needs to be changed for payments to work. A proxy or firewall that changes the address or content of a request can be the cause.', 'supcheckout'),
                 array('last_valid_at' => $status['valid_at'] > 0 ? $status['valid_at'] : null, 'reason' => $status['reason']));
+        }
+        if ($status['unknown_format']) {
+            return self::check('webhook_signature', self::SKIPPED, 'signature_format_unknown',
+                __('UPayments sent a signature in a format SUPCheckout does not know yet. Payments are not affected.', 'supcheckout'));
         }
         if ($status['valid_at'] === 0) {
             return self::check('webhook_signature', self::SKIPPED, 'no_signed_notification',
-                __('No signed UPayments notification has been seen yet. Payments are not affected.', 'supcheckout'));
+                __('No UPayments notification with a confirmed signature has been seen yet. This is only information; there is nothing to do.', 'supcheckout'));
         }
         return self::check('webhook_signature', self::PASS, null,
             /* translators: %s: date and time in UTC, for example 2026-12-23 14:05. */
             sprintf(__('The last UPayments notification with a valid signature arrived on %s UTC.', 'supcheckout'), gmdate('Y-m-d H:i', $status['valid_at'])),
             array('last_valid_at' => $status['valid_at']));
+    }
+
+    /**
+     * Whether SUPCheckout's own requests are unsigned or refused. The probe of this run decides;
+     * when it reached no verdict, a refusal later than the last recorded notification does.
+     *
+     * @param Environment                                                                         $env      Environment.
+     * @param list<array{severity:string, code:string, message:string, data:array<string,mixed>}> $findings Credential findings of this run.
+     * @param int                                                                                 $last_at  Time of the last recorded notification, or 0.
+     * @return bool
+     */
+    private static function own_requests_blocked(Environment $env, array $findings, $last_at) {
+        if (self::finding($findings, Preflight::HMAC_SECRET_MISSING) !== null) {
+            return true;
+        }
+        $unverified = self::finding($findings, Preflight::CREDENTIAL_UNVERIFIED);
+        if ($unverified === null) {
+            return false;
+        }
+        if (isset($unverified['data']['reason']) && $unverified['data']['reason'] === SigningDiagnostics::REASON_SIGNATURE_REJECTED) {
+            return true;
+        }
+        $refusal = $env->option(SigningDiagnostics::REJECTED_OPTION, null);
+        return is_array($refusal) && isset($refusal['at']) && is_int($refusal['at']) && $refusal['at'] > $last_at;
     }
 
     /**
