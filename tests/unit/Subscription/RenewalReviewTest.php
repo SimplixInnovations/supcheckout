@@ -299,6 +299,17 @@ final class RenewalReviewTest extends TestCase {
         self::assertStringNotContainsString('was closed', implode(' ', \supcheckout_test_notes(self::PARENT)));
     }
 
+    /** Paid at the counter, for example: only a payment that UPayments confirmed is one of this charge. */
+    public function test_an_order_that_a_person_marked_as_paid_is_no_payment_of_this_charge(): void {
+        self::held();
+        \WC_Order::$saved[self::RENEWAL] = array('status' => 'completed', 'transaction' => 'receipt-7', 'paid' => new \DateTime('2026-02-03')) + \WC_Order::$saved[self::RENEWAL];
+
+        self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
+
+        self::assertSame(array('resolved', null, 'completed'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['payment_id'], self::renewal_status()));
+        self::assertSame('', (string) \WC_Order::meta(self::PARENT, '_upay_last_billed_at'));
+    }
+
     public static function second_answers(): array {
         return array('UPayments says it again' => array(true), 'UPayments does not answer' => array(false));
     }
