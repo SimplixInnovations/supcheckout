@@ -561,7 +561,7 @@ final class StatusVerifierTest extends TestCase {
         }
     }
 
-    public function test_not_captured_with_status_pending_is_not_paid_yet_and_never_final(): void {
+    public function test_not_captured_with_status_pending_is_not_paid_yet_unless_it_is_final(): void {
         $gateway = new StatusVerifierGateway();
         $order = new StatusVerifierOrder(42, 'merchant-42');
         $classify = function ($provider_result, array $fields) use ($gateway, $order) {
@@ -572,7 +572,12 @@ final class StatusVerifierTest extends TestCase {
         $waiting = array(true, ProviderResult::PENDING, false, 'pending');
         foreach (array('PENDING', 'pending', 'Pending', " PENDING\n") as $status) {
             self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => $status, 'error_message' => 'Not Processed')), var_export($status, true));
-            self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => $status, 'isTerminalStatus' => true)), 'a contradictory final flag');
+            self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => $status, 'isTerminalStatus' => false)), var_export($status, true) . ', not final');
+            // Only the flag says that a result is final, and then it always wins.
+            self::assertSame(array(true, ProviderResult::FAILED, true, 'failed'), $classify('NOT CAPTURED', array('status' => $status, 'isTerminalStatus' => true)), var_export($status, true) . ', final');
+        }
+        foreach (array(1, '1', 'true', null) as $flag) {
+            self::assertSame($waiting, $classify('NOT CAPTURED', array('status' => 'PENDING', 'isTerminalStatus' => $flag)), 'only JSON true is final');
         }
         // A real decline: any other status, or none.
         foreach (array(array(), array('status' => 'done'), array('status' => 'error'), array('status' => null), array('status' => array('PENDING')), array('status' => 'PENDING REVIEW')) as $fields) {

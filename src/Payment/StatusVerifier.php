@@ -373,8 +373,14 @@ final class StatusVerifier {
             return $result;
         }
 
-        $not_processed = ProviderResult::is_not_processed($transaction);
-        $classification = $not_processed ? ProviderResult::PENDING : ProviderResult::classify($transaction['result']);
+        // UPayments documents a result as final only with a JSON true here. A missing or
+        // differently typed flag is never read as final.
+        $terminal = array_key_exists('isTerminalStatus', $transaction) && $transaction['isTerminalStatus'] === true;
+        // A final NOT CAPTURED (the link has expired, or a white-label KNET result) is a
+        // decline whatever its status says.
+        $classification = !$terminal && ProviderResult::is_not_processed($transaction)
+            ? ProviderResult::PENDING
+            : ProviderResult::classify($transaction['result']);
         if ($classification === ProviderResult::CAPTURED) {
             if (!array_key_exists('payment_id', $transaction)
                 || !is_scalar($transaction['payment_id'])
@@ -387,10 +393,7 @@ final class StatusVerifier {
 
         $result['bound'] = true;
         $result['classification'] = $classification;
-        // UPayments documents a result as final only with a JSON true here. A missing or
-        // differently typed flag is never read as final, nor is a payment nobody has made yet.
-        $result['terminal'] = !$not_processed && array_key_exists('isTerminalStatus', $transaction)
-            && $transaction['isTerminalStatus'] === true;
+        $result['terminal'] = $terminal;
         $result['transaction'] = $transaction;
         $result['reason'] = strtolower($classification);
         return $result;
