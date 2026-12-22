@@ -15,6 +15,12 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * (parent_order_id, billing_cycle) pair. It is NOT a payment lease, NOT a
  * provider idempotency key, and NOT an expiring lock.
  *
+ * A cycle is the parent's next one after its resolved cycles, counted, never
+ * its due date: a due date moves with the site timezone, an edited paid date
+ * or a changed interval, and the same period would then get a second claim.
+ * A parent has at most one claim that is not resolved; the INSERT itself
+ * refuses a second one.
+ *
  * The journal enforces the rule:
  *
  *   AT MOST ONE automatic POST /auto-deduct may BEGIN until that billing
@@ -53,7 +59,8 @@ class CycleClaim
      * `expected_amount` / `expected_currency` are the v2 immutable economic
      * snapshot. `provider_order_id`, `track_id`, `verify_runs` and
      * `next_verify_gmt` (v3) tie one charge to its own renewal order and say
-     * when UPayments is asked about it. The remaining columns are the durable
+     * when UPayments is asked about it; `period_end_gmt` (v3) is the end of
+     * the period it pays for. The remaining columns are the durable
      * claim identity and state machine required by every journal mutation.
      *
      * @return string[]
@@ -75,6 +82,7 @@ class CycleClaim
             'track_id',
             'verify_runs',
             'next_verify_gmt',
+            'period_end_gmt',
         );
     }
 
@@ -214,6 +222,7 @@ class CycleClaim
             track_id         varchar(255)    NULL,
             verify_runs      int             NOT NULL DEFAULT 0,
             next_verify_gmt  datetime        NULL,
+            period_end_gmt   datetime        NULL,
             PRIMARY KEY  (cycle_key),
             KEY idx_parent (parent_order_id),
             KEY idx_state  (state)
@@ -285,10 +294,20 @@ class CycleClaim
     }
 
     /**
-     * Deterministic LOCAL cycle identity. Computed only from values that
-     * exist before any POST is sent. NEVER sent to UPayments.
+     * Deterministic LOCAL cycle identity. NEVER sent to UPayments.
+     *
+     * @param int $number 1 for the first automatic renewal of the parent, and one more for
+     *                    every resolved cycle.
      */
-    public static function make_cycle_key(
+    public static function make_cycle_key(int $parent_order_id, int $number): string
+    {
+        return hash('sha256', implode('|', ['upay-cycle-v2', (string) $parent_order_id, (string) $number]));
+    }
+
+    /**
+     * The key an earlier version gave a cycle. Only to read what such a row was charged for.
+     */
+    public static function old_cycle_key(
         int $parent_order_id,
         int $next_billing_utc_timestamp,
         string $subscription_plan,
@@ -306,7 +325,8 @@ class CycleClaim
 
     /**
      * Atomic INSERT-ONLY acquisition. Uses INSERT IGNORE so the UNIQUE
-     * (primary) cycle_key rejects a duplicate.
+     * (primary) cycle_key rejects a duplicate, and inserts nothing while the
+     * parent has another claim that is not resolved.
      *
      * IMPORTANT: this method does NOT use INSERT ... ON DUPLICATE KEY UPDATE.
      * Re-acquisition after a stale `claimed` is performed by reclaim_stale_claimed()
@@ -325,7 +345,8 @@ class CycleClaim
         string $cycle_key,
         int $parent_order_id,
         string $owner_token,
-        string $cycle_due_gmt
+        string $cycle_due_gmt,
+        string $period_end_gmt = ''
     ): bool {
         global $wpdb;
         // A claim starts a cycle: re-read the takeover state so a long-running queue
@@ -343,8 +364,9 @@ class CycleClaim
             $wpdb->prepare(
                 "INSERT IGNORE INTO %i (
                     cycle_key, parent_order_id, owner_token, state,
-                    cycle_due_gmt, created_gmt, updated_gmt
-                ) VALUES (%s, %d, %s, %s, %s, %s, %s)",
+                    cycle_due_gmt, created_gmt, updated_gmt, period_end_gmt
+                ) SELECT %s, %d, %s, %s, %s, %s, %s, NULLIF(%s, '') FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM %i WHERE parent_order_id = %d AND state <> %s)",
                 $table,
                 $cycle_key,
                 $parent_order_id,
@@ -352,7 +374,11 @@ class CycleClaim
                 self::STATE_CLAIMED,
                 $cycle_due_gmt,
                 $now_gmt,
-                $now_gmt
+                $now_gmt,
+                $period_end_gmt,
+                $table,
+                $parent_order_id,
+                self::STATE_RESOLVED
             )
         );
 
@@ -434,7 +460,8 @@ class CycleClaim
         string $owner_token,
         string $cycle_due_gmt,
         string $expected_amount,
-        string $expected_currency
+        string $expected_currency,
+        string $period_end_gmt = ''
     ): bool {
         global $wpdb;
         // A claim starts a cycle: re-read the takeover state so a long-running queue
@@ -462,8 +489,9 @@ class CycleClaim
                 "INSERT IGNORE INTO %i (
                     cycle_key, parent_order_id, owner_token, state,
                     cycle_due_gmt, created_gmt, updated_gmt,
-                    expected_amount, expected_currency
-                ) VALUES (%s, %d, %s, %s, %s, %s, %s, %s, %s)",
+                    expected_amount, expected_currency, period_end_gmt
+                ) SELECT %s, %d, %s, %s, %s, %s, %s, %s, %s, NULLIF(%s, '') FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM %i WHERE parent_order_id = %d AND state <> %s)",
                 $table,
                 $cycle_key,
                 $parent_order_id,
@@ -473,7 +501,11 @@ class CycleClaim
                 $now_gmt,
                 $now_gmt,
                 $expected_amount,
-                $expected_currency
+                $expected_currency,
+                $period_end_gmt,
+                $table,
+                $parent_order_id,
+                self::STATE_RESOLVED
             )
         );
 
@@ -588,6 +620,18 @@ class CycleClaim
         }
         $value = strtoupper(trim($value));
         return preg_match('/^[A-Z]{3}$/', $value) === 1 ? $value : null;
+    }
+
+    /**
+     * Whether a claimed row is old enough for reclaim_stale_claimed(). Before that, its
+     * worker may still be running.
+     *
+     * @param array<string, mixed> $row Claim row.
+     */
+    public static function is_stale_claimed(array $row): bool
+    {
+        return (string) $row['state'] === self::STATE_CLAIMED
+            && strcmp((string) $row['updated_gmt'], gmdate('Y-m-d H:i:s', time() - self::STALE_CLAIMED_THRESHOLD_SECONDS)) < 0;
     }
 
     /**

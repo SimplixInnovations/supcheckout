@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Subscription\Scheduling;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
+use Simplixi\SUPCheckout\Subscription\BillingDates;
 use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -258,6 +259,8 @@ final class HistoricalEnrollment
 
     /**
      * Next legitimate due run timestamp, or null when not schedulable.
+     *
+     * @throws \UnexpectedValueException When the billing dates or the plan cannot be read.
      */
     public static function next_run_at(\WC_Order $order): ?int
     {
@@ -270,20 +273,7 @@ final class HistoricalEnrollment
             return null;
         }
 
-        $start_date = Keys::read_order_meta($order, '_upay_last_billed_at')
-            ?: $order->get_date_paid()
-            ?: $order->get_date_completed()
-            ?: $order->get_date_created();
-        if (!$start_date) {
-            return null;
-        }
-        if (is_string($start_date)) {
-            $start_date = new \DateTime($start_date);
-        } elseif ($start_date instanceof \DateTimeInterface) {
-            $start_date = new \DateTime($start_date->format('Y-m-d H:i:s'), $start_date->getTimezone());
-        }
-
-        $next = \Simplixi\SUPCheckout\Subscription\Cron\Scheduler::getNextBillingDate($start_date, (string) $plan, $interval);
+        $next = BillingDates::next_due($order, (string) $plan, $interval);
         if (!$next) {
             return null;
         }

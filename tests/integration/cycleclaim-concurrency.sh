@@ -84,6 +84,22 @@ currency="$("$wp_cli" db query "SELECT expected_currency FROM ${journal_table} W
 pass "Scenario A: snapshot exact 10.000 KWD"
 
 # ---------------------------------------------------------------------------
+# Scenario A2 — one parent, two different cycle keys at once: one open claim
+# ---------------------------------------------------------------------------
+pids=()
+for n in 5 6 7; do
+  cycle_n="$(printf "$n%.0s" {1..64})"
+  "$php_bin" "$worker" acquire "owner-p$n" "$cycle_n" 15 10.000 KWD >"$workdir/a2-$n.json" &
+  pids+=($!)
+done
+for pid in "${pids[@]}"; do
+  wait "$pid" || true
+done
+a2_rows="$("$wp_cli" db query "SELECT COUNT(*) FROM ${journal_table} WHERE parent_order_id=15" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
+[[ "$a2_rows" == "1" ]] || fail "Scenario A2 expected exactly 1 open claim for the parent, got $a2_rows"
+pass "Scenario A2: three cycle keys of one parent, one open claim"
+
+# ---------------------------------------------------------------------------
 # Scenario B — stale reclaim race: owners B and C concurrently
 # ---------------------------------------------------------------------------
 cycle_b="$(printf 'b%.0s' {1..64})"

@@ -80,10 +80,12 @@ parameters:
         - src/Security/PublicOrderStatus.php
         - src/Subscription/AutoDeductPayload.php
         - src/Subscription/AutoDeductResultVerifier.php
+        - src/Subscription/BillingDates.php
         - src/Subscription/BillingStateDivergence.php
         - src/Subscription/Checkout/Fields.php
         - src/Subscription/Composition.php
         - src/Subscription/Cron/CycleClaim.php
+        - src/Subscription/Cron/CycleHistory.php
         - src/Subscription/Cron/Scheduler.php
         - src/Subscription/CycleEconomics.php
         - src/Subscription/Helpers/Utils.php

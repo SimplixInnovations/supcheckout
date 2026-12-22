@@ -23,7 +23,7 @@ final class CycleClaimSchemaContractTest extends TestCase
         'dispatched_gmt', 'resolved_gmt', 'renewal_order_id', 'payment_id', 'curl_errno', 'http_status',
         'expected_amount', 'expected_currency',
     );
-    private const ADDED_IN_V3 = array('provider_order_id' => null, 'track_id' => null, 'verify_runs' => '0', 'next_verify_gmt' => null);
+    private const ADDED_IN_V3 = array('provider_order_id' => null, 'track_id' => null, 'verify_runs' => '0', 'next_verify_gmt' => null, 'period_end_gmt' => null);
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]

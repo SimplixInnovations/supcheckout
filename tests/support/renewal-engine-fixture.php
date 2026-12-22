@@ -29,9 +29,13 @@ final class SUPCheckout_Test_Order_Item {
     public $type;
     public $product_type;
     public $meta;
-    public function __construct($id, $type, $product_type = null, array $meta = array()) {
+    /** @var array<string, mixed> What WC_Order_Item::get_data() gives beside the IDs and the meta. */
+    public $data;
+    public function __construct($id, $type, $product_type = null, array $meta = array(), array $data = array()) {
         list($this->id, $this->type, $this->product_type, $this->meta) = array($id, $type, $product_type, $meta);
+        $this->data = $data + array('name' => $type . ' ' . $id, 'total' => '5.000', 'taxes' => array('total' => array(1 => '0.250')));
     }
+    public function get_data() { return array('id' => $this->id, 'order_id' => 0, 'meta_data' => $this->meta) + $this->data; }
     public function get_id() { return $this->id; }
     public function set_id($id) { $this->id = $id; }
     public function get_type() { return $this->type; }
@@ -63,10 +67,15 @@ class WC_Order {
     public static $after_insert = null;
     /** @var bool */
     public static $refuse_delete = false;
+    /** @var bool WC_Order::save() caught an exception from a hook: the order is stored without its lines. */
+    public static $lose_items = false;
+    /** @var bool */
+    public static $refuse_notes = false;
 
     private $state = array(
         'id' => 0, 'status' => 'pending', 'method' => '', 'title' => '', 'total' => '0', 'currency' => 'KWD', 'customer' => 0, 'via' => '',
         'transaction' => '', 'address' => array('billing' => array(), 'shipping' => array()), 'props' => array(), 'meta' => array(), 'items' => array(),
+        'paid' => null,
     );
     private $object_read = true;
     private $transition = null;
@@ -101,12 +110,14 @@ class WC_Order {
     public function get_transaction_id() { return $this->state['transaction']; }
     public function get_created_via() { return $this->state['via']; }
     public function get_address($type) { return $this->state['address'][$type]; }
-    public function get_billing_phone() { return '+965 5000 0001'; }
-    public function get_billing_first_name() { return 'Test'; }
-    public function get_billing_last_name() { return 'Customer'; }
-    public function get_billing_email() { return 'customer@example.test'; }
+    private function billing($field, $default) { return isset($this->state['address']['billing'][$field]) ? $this->state['address']['billing'][$field] : $default; }
+    public function get_billing_phone() { return $this->billing('phone', '+965 5000 0001'); }
+    public function get_billing_first_name() { return $this->billing('first_name', 'Test'); }
+    public function get_billing_last_name() { return $this->billing('last_name', 'Customer'); }
+    public function get_billing_email() { return $this->billing('email', 'customer@example.test'); }
     public function get_date_created() { return new DateTime('2026-01-01 00:00:00', new DateTimeZone('UTC')); }
-    public function get_date_paid() { return $this->get_date_created(); }
+    public function get_date_paid() { return $this->state['paid'] === null ? $this->get_date_created() : $this->state['paid']; }
+    public function get_edit_order_url() { return ''; }
     public function get_date_completed() { return null; }
     public function needs_payment() { return in_array($this->state['status'], array('pending', 'failed'), true) && $this->state['total'] > 0; }
     public function get_items($types = 'line_item') {
@@ -150,7 +161,12 @@ class WC_Order {
         $this->state['props'][$prop[2]] = $arguments[0];
         return null;
     }
-    public function add_order_note($note) { self::$saved[$this->state['id']]['notes'][] = $note; }
+    public function add_order_note($note) {
+        if (self::$refuse_notes) {
+            throw new RuntimeException('no notes');
+        }
+        self::$saved[$this->state['id']]['notes'][] = $note;
+    }
 
     public function save() {
         $insert = $this->state['id'] === 0;
@@ -161,7 +177,7 @@ class WC_Order {
             $this->state['id'] = self::$next_id++;
         }
         $notes = isset(self::$saved[$this->state['id']]['notes']) ? self::$saved[$this->state['id']]['notes'] : array();
-        self::$saved[$this->state['id']] = array('notes' => $notes) + $this->state;
+        self::$saved[$this->state['id']] = array('notes' => $notes) + ($insert && self::$lose_items ? array('items' => array()) : array()) + $this->state;
         if ($this->transition !== null) {
             self::$transitions[] = $this->state['id'] . ' ' . $this->transition;
             $this->transition = null;
@@ -241,6 +257,8 @@ function supcheckout_test_reset_renewal_engine() {
     WC_Order::$before_insert = null;
     WC_Order::$after_insert = null;
     WC_Order::$refuse_delete = false;
+    WC_Order::$lose_items = false;
+    WC_Order::$refuse_notes = false;
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Engine_Orders();
     $GLOBALS['supcheckout_test_engine_logs'] = array();
     $GLOBALS['supcheckout_test_order_queries'] = array();
@@ -286,6 +304,15 @@ function supcheckout_test_renew_gate_open(int $parent_id): string {
     $outcome->setValue(null, Scheduler::OUTCOME_NOT_ELIGIBLE);
     $engine->invoke(null, wc_get_order($parent_id), new DateTime('now', wp_timezone()), array('source' => 'upayments-cron'));
     return (string) $outcome->getValue();
+}
+
+/** What happens to a parent's open claims when its subscription ends, with the gate forced open. */
+function supcheckout_test_close_ended(int $parent_id): void {
+    $close = new ReflectionMethod(\Simplixi\SUPCheckout\Subscription\Cron\OpenCycles::class, 'close_unsent');
+    if (PHP_VERSION_ID < 80100) {
+        $close->setAccessible(true);
+    }
+    $close->invoke(null, wc_get_order($parent_id));
 }
 
 /** @return list<array<string, mixed>> The auto-deduct POSTs sent. */

@@ -4,7 +4,7 @@
  * Load it from a test that runs in a separate process.
  *
  * It runs the journal's own statements (INSERT IGNORE, UPDATE and DELETE with compare-and-set
- * conditions, SELECT by key) against real rows, and it knows which columns the table has: a
+ * conditions, SELECT by key or parent) against real rows, and it knows which columns the table has: a
  * statement that names a missing column fails, as it does in MySQL. dbDelta() adds missing
  * columns and never drops one, as WordPress does. Any other statement goes to the option-row
  * store.
@@ -27,6 +27,8 @@ final class SUPCheckout_Test_Billing_WPDB {
     public $deltas = 0;
     /** @var callable|null function (string $sql, array $args): void, before a journal write. */
     public $before_write = null;
+    /** @var bool A read of the parent's rows fails, as wpdb reports it. */
+    public $fail_reads = false;
     /** @var SUPCheckout_Test_WPDB */
     public $store;
 
@@ -72,8 +74,34 @@ final class SUPCheckout_Test_Billing_WPDB {
         return isset($this->tables[$args[0]]) ? array_keys($this->tables[$args[0]]['columns']) : array();
     }
 
+    /** The rows of one parent that are not resolved, or that recorded no period. */
+    public function get_results($prepared, $output = null) {
+        $this->last_error = $this->fail_reads ? 'gone away' : '';
+        if ($this->fail_reads) {
+            return array();
+        }
+        list($sql, $args) = $this->read($prepared);
+        if (preg_match('/^SELECT \* FROM %i WHERE parent_order_id = %d AND \(state <> %s OR period_end_gmt IS NULL\) ORDER BY created_gmt ASC, cycle_key ASC$/', $sql) !== 1) {
+            throw new LogicException('Unexpected get_results: ' . $sql);
+        }
+        $rows = array_filter($this->rows($args[0]), static function ($row) use ($args) {
+            return (int) $row['parent_order_id'] === $args[1] && ($row['state'] !== $args[2] || $row['period_end_gmt'] === null);
+        });
+        uasort($rows, static function ($a, $b) {
+            return array($a['created_gmt'], $a['cycle_key']) <=> array($b['created_gmt'], $b['cycle_key']);
+        });
+        return array_values($rows);
+    }
+
     public function get_row($prepared, $output = null) {
         list($sql, $args) = $this->read($prepared);
+        if ($sql === 'SELECT COUNT(*) AS cycles, MAX(period_end_gmt) AS paid_until FROM %i WHERE parent_order_id = %d AND state = %s') {
+            $rows = array_filter($this->rows($args[0]), static function ($row) use ($args) {
+                return (int) $row['parent_order_id'] === $args[1] && $row['state'] === $args[2];
+            });
+            $ends = array_filter(array_column($rows, 'period_end_gmt'));
+            return array('cycles' => (string) count($rows), 'paid_until' => $ends === array() ? null : max($ends));
+        }
         if (preg_match('/^SELECT \* FROM %i WHERE cycle_key = %s$/', $sql) !== 1) {
             throw new LogicException('Unexpected get_row: ' . $sql);
         }
@@ -144,8 +172,22 @@ final class SUPCheckout_Test_Billing_WPDB {
     }
 
     private function insert($table, $sql, array $args) {
-        preg_match('/\(([^)]*)\) VALUES/', $sql, $names);
-        $row = array_combine(array_map('trim', explode(',', $names[1])), $args);
+        if (preg_match('/^INSERT IGNORE INTO %i \(([^)]*)\) SELECT (.*) FROM DUAL WHERE NOT EXISTS \(SELECT 1 FROM %i WHERE parent_order_id = %d AND state <> %s\)$/', $sql, $names) === 1) {
+            $guard = array_splice($args, -3);
+            foreach ($this->rows($guard[0]) as $other) {
+                if ((int) $other['parent_order_id'] === $guard[1] && $other['state'] !== $guard[2]) {
+                    return 0;
+                }
+            }
+        } else {
+            preg_match('/\(([^)]*)\) VALUES/', $sql, $names);
+        }
+        $columns = array_map('trim', explode(',', $names[1]));
+        $row = array_combine($columns, $args);
+        // NULLIF(%s, ''): only the end of the period may be missing.
+        if (array_key_exists('period_end_gmt', $row) && $row['period_end_gmt'] === '') {
+            $row['period_end_gmt'] = null;
+        }
         if (array_diff_key($row, $this->tables[$table]['columns']) !== array()) {
             return false;
         }
@@ -173,7 +215,7 @@ final class SUPCheckout_Test_Billing_WPDB {
     private function matching($table, $sql, array $args) {
         $keys = array_keys($this->tables[$table]['rows']);
         foreach (explode(' AND ', $sql) as $condition) {
-            preg_match('/^\s*(\w+) (=|<|IN|IS NULL|IS NOT NULL)/', $condition, $found);
+            preg_match('/^\s*(\w+) (=|<>|<|IN|IS NULL|IS NOT NULL)/', $condition, $found);
             if (!array_key_exists($found[1], $this->tables[$table]['columns'])) {
                 return null;
             }
@@ -183,6 +225,7 @@ final class SUPCheckout_Test_Billing_WPDB {
                 switch ($found[2]) {
                     case 'IS NULL': return $value === null;
                     case 'IS NOT NULL': return $value !== null;
+                    case '<>': return $value !== null && (string) $value !== $values[0];
                     case '<': return $value !== null && strcmp((string) $value, $values[0]) < 0;
                     default: return $value !== null && in_array((string) $value, $values, true);
                 }

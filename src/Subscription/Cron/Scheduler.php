@@ -19,6 +19,8 @@ defined('ABSPATH') || exit;
 // Scheduler references it, independent of any other plugin/theme/global
 // autoloader.
 require_once __DIR__ . '/CycleClaim.php';
+require_once __DIR__ . '/CycleHistory.php';
+require_once dirname(__DIR__, 3) . '/src/Subscription/BillingDates.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalCardAuthority.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/CycleEconomics.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductPayload.php';
@@ -35,6 +37,7 @@ use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Provider\SigningSecret;
 use Simplixi\SUPCheckout\Subscription\AutoDeductPayload;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
+use Simplixi\SUPCheckout\Subscription\BillingDates;
 use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\RenewalCardAuthority;
@@ -355,17 +358,24 @@ class Scheduler
                 return;
             }
 
-            $order_date = $order->get_date_created();
-            $order_paid_date = $order->get_date_paid();
-            $order_completed_date = $order->get_date_completed();
-            $order_last_billed_date = Keys::read_order_meta($order, '_upay_last_billed_at');
+            // Billing gate, part 1:
+            // - parent is initial subscription ('no'), not a renewal child ('yes');
+            // - status is explicitly 'active' (empty defaults to 'active' for compatibility).
+            if ($isAutoDeductionOrder || $subscriptionStatus !== 'active') {
+                self::set_outcome(self::OUTCOME_NOT_DUE);
+                return;
+            }
 
-            $start_date = $order_last_billed_date
-                ?: $order_paid_date
-                ?: $order_completed_date
-                ?: $order_date;
-
-            if (!$start_date) {
+            try {
+                $next_billing_date = BillingDates::next_due($order, (string) $subscriptionPlan, $subscriptionInterval);
+            } catch (\UnexpectedValueException $e) {
+                $logger->warning(
+                    'The billing dates or the plan cannot be read; no auto-deduct POST.',
+                    $context + ['order_id' => $order->get_id(), 'reason' => $e->getMessage()]
+                );
+                return;
+            }
+            if (!$next_billing_date) {
                 $logger->info(
                     'No start date available.',
                     $context + ['order_id' => $order->get_id()]
@@ -373,35 +383,50 @@ class Scheduler
                 return;
             }
 
-            if (is_string($start_date)) {
-                $start_date = new DateTime($start_date);
-            } elseif ($start_date instanceof DateTimeInterface) {
-                $start_date = new DateTime($start_date->format('Y-m-d H:i:s'), $start_date->getTimezone());
-            }
-
-            $next_billing_date = self::getNextBillingDate(
-                $start_date,
-                $subscriptionPlan,
-                $subscriptionInterval
-            );
-            if (!$next_billing_date) {
-                $logger->info(
-                    'Could not compute next billing date.',
+            // ---- One open cycle per parent ----
+            // Checked before the card lookup: a cycle that waits or is held must not
+            // ask UPayments for the cards every hour.
+            $history = null;
+            try {
+                $history = CycleHistory::of((int) $order->get_id());
+            } catch (\RuntimeException $e) {
+                self::set_outcome(self::OUTCOME_PRE_DISPATCH_NO_ATTEMPT);
+                $logger->error(
+                    'The billing history cannot be read; no auto-deduct POST.',
                     $context + ['order_id' => $order->get_id()]
                 );
                 return;
             }
+            $cycle_due_gmt = CycleClaim::format_gmt_datetime($next_billing_date);
+            // next_due() has proven that the plan moves a date forward.
+            $period_end_gmt = CycleClaim::format_gmt_datetime(
+                BillingDates::after($next_billing_date, (string) $subscriptionPlan, $subscriptionInterval) ?: $next_billing_date
+            );
+            $cycle_key = CycleClaim::make_cycle_key((int) $order->get_id(), $history->charged + 1);
+            if (!self::may_open_cycle($order, $history, $cycle_key, $cycle_due_gmt, $period_end_gmt, $context)) {
+                return;
+            }
 
-            // Billing gate:
-            // - parent is initial subscription ('no'), not a renewal child ('yes');
-            // - status is explicitly 'active' (empty defaults to 'active' for compatibility);
-            // - billing date reached.
-            if ($isAutoDeductionOrder
-                || $subscriptionStatus !== 'active'
-                || $now < $next_billing_date
+            // Billing gate, part 2: the billing date is reached, by the parent's own dates
+            // and by the period the last charge paid for. The dates of the parent can be
+            // edited; the recorded period cannot.
+            if ($now < $next_billing_date
+                || ($history->paid_until !== null && $now->getTimestamp() < $history->paid_until)
             ) {
                 self::set_outcome(self::OUTCOME_NOT_DUE);
                 return;
+            }
+
+            if (!$history->is_clear) {
+                self::hold_unsent_cycle(
+                    $order,
+                    $cycle_key,
+                    $cycle_due_gmt,
+                    $period_end_gmt,
+                    'The period of an earlier charge cannot be read; cycle held for reconciliation.',
+                    $context
+                );
+                return; // Zero POSTs: this period may already be paid.
             }
 
             // ---- BLOCKER 7: Legacy ambiguous attempt migration guard ----
@@ -416,9 +441,9 @@ class Scheduler
             if ($legacy_last_attempt !== '') {
                 self::hold_unsent_cycle(
                     $order,
-                    $next_billing_date,
-                    (string) $subscriptionPlan,
-                    $subscriptionInterval,
+                    $cycle_key,
+                    $cycle_due_gmt,
+                    $period_end_gmt,
                     'Legacy unresolved subscription attempt detected; cycle held for reconciliation.',
                     $context
                 );
@@ -429,9 +454,9 @@ class Scheduler
             if (BillingStateDivergence::found($order)) {
                 self::hold_unsent_cycle(
                     $order,
-                    $next_billing_date,
-                    (string) $subscriptionPlan,
-                    $subscriptionInterval,
+                    $cycle_key,
+                    $cycle_due_gmt,
+                    $period_end_gmt,
                     'The takeover copies of the billing dates or status differ; cycle held for reconciliation.',
                     $context
                 );
@@ -498,15 +523,7 @@ class Scheduler
                 return;
             }
 
-            // ---- Compute per-cycle identity and acquire claim ----
-            $cycle_due_gmt = CycleClaim::format_gmt_datetime($next_billing_date);
-            $cycle_key = CycleClaim::make_cycle_key(
-                (int) $order->get_id(),
-                $next_billing_date->getTimestamp(),
-                (string) $subscriptionPlan,
-                (int) $subscriptionInterval
-            );
-
+            // ---- Acquire the claim ----
             $owner_token = CycleClaim::new_owner_token();
 
             $acquired = CycleClaim::acquire_with_snapshot(
@@ -515,7 +532,8 @@ class Scheduler
                 $owner_token,
                 $cycle_due_gmt,
                 $economics['amount'],
-                $proposed_currency
+                $proposed_currency,
+                $period_end_gmt
             );
 
             $from_reclaim = false;
@@ -617,13 +635,7 @@ class Scheduler
             // ---- An earlier attempt ended before its POST ----
             // The row is still `claimed`, so its renewal order was never sent.
             // Remove it; an order that changed since is held for a person.
-            if (isset($claim_row['provider_order_id']) && (string) $claim_row['provider_order_id'] !== ''
-                && !RenewalOrder::discard_unsent(
-                    (int) $order->get_id(),
-                    (string) $claim_row['provider_order_id'],
-                    empty($claim_row['renewal_order_id']) ? null : (int) $claim_row['renewal_order_id']
-                )
-            ) {
+            if (!self::discard_leftover_order((int) $order->get_id(), $claim_row)) {
                 self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
                 $claim_owned = false;
                 $logger->warning(
@@ -814,23 +826,99 @@ class Scheduler
     }
 
     /**
+     * Whether nothing stands in the way of a new claim for this parent.
+     *
+     * A cycle that may have been sent, or that is held, stops the parent until it is
+     * settled. A claim left by a worker that ended before its POST never charged anyone: it
+     * is kept for reclaim_stale_claimed() when it is this same cycle, and removed otherwise,
+     * so the claim that is charged always records the period the customer pays for.
+     */
+    private static function may_open_cycle(
+        WC_Order $order,
+        CycleHistory $history,
+        string $cycle_key,
+        string $cycle_due_gmt,
+        string $period_end_gmt,
+        array $context
+    ): bool {
+        foreach ($history->open as $row) {
+            $state = (string) $row['state'];
+            if ($state === CycleClaim::STATE_CLAIMED && CycleClaim::is_stale_claimed($row)) {
+                $is_this_cycle = (string) $row['cycle_key'] === $cycle_key
+                    && (string) $row['cycle_due_gmt'] === $cycle_due_gmt
+                    && (string) $row['period_end_gmt'] === $period_end_gmt;
+                if ($is_this_cycle || self::remove_unsent_claim($order, $row)) {
+                    continue;
+                }
+            }
+            if ($state === CycleClaim::STATE_HELD) {
+                self::set_outcome(self::OUTCOME_HELD);
+            } elseif ($state === CycleClaim::STATE_DISPATCHING) {
+                self::set_outcome(self::OUTCOME_DISPATCHING_OR_AMBIGUOUS);
+            }
+            wc_get_logger()->info(
+                'The parent has an open cycle; no auto-deduct POST.',
+                $context + ['order_id' => $order->get_id(), 'cycle' => substr((string) $row['cycle_key'], 0, 12), 'state' => $state]
+            );
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Removes a stale `claimed` row with the renewal order it may have made. An order that
+     * cannot be removed holds the cycle.
+     *
+     * @param array<string, mixed> $row Claim row.
+     * @return bool True when nothing of the attempt is left.
+     */
+    private static function remove_unsent_claim(WC_Order $order, array $row): bool
+    {
+        $parent_id = (int) $order->get_id();
+        $cycle_key = (string) $row['cycle_key'];
+        $owner_token = CycleClaim::new_owner_token();
+        if (!CycleClaim::reclaim_stale_claimed($cycle_key, $parent_id, $owner_token)) {
+            return false;
+        }
+        $row = CycleClaim::get($cycle_key);
+        if (is_array($row) && self::discard_leftover_order($parent_id, $row)) {
+            return CycleClaim::release_claimed($cycle_key, $owner_token);
+        }
+        self::set_outcome(self::OUTCOME_HELD);
+        CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $row A claim that was never sent.
+     * @return bool True when it has no renewal order any more.
+     */
+    private static function discard_leftover_order(int $parent_id, array $row): bool
+    {
+        return empty($row['provider_order_id']) || RenewalOrder::discard_unsent(
+            $parent_id,
+            (string) $row['provider_order_id'],
+            empty($row['renewal_order_id']) ? null : (int) $row['renewal_order_id']
+        );
+    }
+
+    /**
      * Holds a due cycle without a request: it may already have been charged somewhere else.
      * A cycle that already has a claim row keeps it.
      */
     private static function hold_unsent_cycle(
         WC_Order $order,
-        DateTime $next_billing_date,
-        string $plan,
-        int $interval,
+        string $cycle_key,
+        string $cycle_due_gmt,
+        string $period_end_gmt,
         string $reason,
         array $context
     ): void {
         $parent_id = (int) $order->get_id();
-        $cycle_key = CycleClaim::make_cycle_key($parent_id, $next_billing_date->getTimestamp(), $plan, $interval);
         $owner_token = CycleClaim::new_owner_token();
         // Stale reclaim is the only allowed second chance. Reclaim never
         // rewrites immutable cycle intent.
-        if (CycleClaim::acquire($cycle_key, $parent_id, $owner_token, CycleClaim::format_gmt_datetime($next_billing_date))
+        if (CycleClaim::acquire($cycle_key, $parent_id, $owner_token, $cycle_due_gmt, $period_end_gmt)
             || CycleClaim::reclaim_stale_claimed($cycle_key, $parent_id, $owner_token)
         ) {
             // The documented claimed→held path.
