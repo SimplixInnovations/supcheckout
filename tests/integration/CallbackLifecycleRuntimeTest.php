@@ -274,10 +274,12 @@ $r5_old = array('track' => '_simplixpay_upayments_status_track_v1', 'unverified'
 $r5_new = array('track' => '_supcheckout_status_track_v1', 'unverified' => '_supcheckout_unverified_track_v1', 'requested' => '_supcheckout_provider_order_id', 'token' => \Simplixi\SUPCheckout\Takeover\Keys::meta_names('_upay_customer_unique_token')[0], 'subscription' => \Simplixi\SUPCheckout\Takeover\Keys::meta_names('_upay_subscription_status')[0]);
 $r5_cut_over = new ReflectionProperty(\Simplixi\SUPCheckout\Takeover\TakeoverState::class, 'cut_over');
 $r5_missing = new ReflectionMethod(\Simplixi\SUPCheckout\Payment\ReconciliationSweep::class, 'query');
+$r5_lookups = new ReflectionMethod(\Simplixi\SUPCheckout\Payment\ReconciliationSweep::class, 'lookups_due');
 $r5_scan = new ReflectionMethod(\Simplixi\SUPCheckout\Migration\MigrationPreflight::class, 'scanCrossUserOrders');
 if (PHP_VERSION_ID < 80100) {
     $r5_cut_over->setAccessible(true);
     $r5_missing->setAccessible(true);
+    $r5_lookups->setAccessible(true);
     $r5_scan->setAccessible(true);
 }
 $r5_hour = HOUR_IN_SECONDS;
@@ -301,6 +303,11 @@ foreach (array('legacy' => $r5_old, 'new' => $r5_new) as $r5_names => $n) {
     $r5_query_order($p . 'quiet-noted', 'pending', array($n['requested'] => 'm11', '_supcheckout_no_callback_noted_v1' => 1), $method, $user_id);
     $r5_query_order($p . 'token-mine', 'on-hold', array($n['token'] => $p . 'token-a', $n['subscription'] => 'paused'), $method, $user_id);
     $r5_query_order($p . 'token-other', 'on-hold', array($n['token'] => $p . 'token-b', $n['subscription'] => 'paused'), $method, $other_user_id);
+    // Lost-callback lookups: any status, longest due first, never one that is not due yet.
+    $r5_due = \Simplixi\SUPCheckout\Payment\ChargeLookup::DUE_META;
+    $r5_query_order($p . 'lookup-second', 'cancelled', array($n['requested'] => 'm14', $r5_due => time() - 60), $method, $user_id);
+    $r5_query_order($p . 'lookup-first', 'processing', array($n['requested'] => 'm15', $r5_due => time() - $r5_hour), $method, $user_id);
+    $r5_query_order($p . 'lookup-later', 'cancelled', array($n['requested'] => 'm16', $r5_due => time() + $r5_hour), $method, $user_id);
 
     // Set for both rounds: a fresh install already uses the new names.
     $r5_cut_over->setValue(null, $r5_is_new);
@@ -325,6 +332,8 @@ foreach (array('legacy' => $r5_old, 'new' => $r5_new) as $r5_names => $n) {
         'failed declined, swept before' => $r5_labels(supcheckout_r5_sweep_query('failed_declined', $r5_before)),
         'no callback' => $r5_labels($r5_missing->invoke(null, array('pending'), '>' . (time() - DAY_IN_SECONDS), PaymentLifecycle::missing_callback_meta_query(), 100)),
     );
+    $r5_lookup_ids = array_map('intval', $r5_lookups->invoke(null));
+    $r5_found['lookups due'] = $r5_labels($r5_lookup_ids);
     $r5_scan_result = $r5_scan->invoke(null, $user_id, $p . 'token-a');
     $_GET['subscription_filter'] = 'paused';
     $r5_account = wc_get_orders(\Simplixi\SUPCheckout\Subscription\Presentation::filter_account_orders_query(array('customer' => $user_id, 'page' => 1, 'limit' => 1, 'paginate' => true, 'return' => 'ids', 'status' => 'on-hold')));
@@ -341,10 +350,15 @@ foreach (array('legacy' => $r5_old, 'new' => $r5_new) as $r5_names => $n) {
         'failed declined' => array('failed-settled', 'failed-unknown'),
         'failed declined, swept before' => array(),
         'no callback' => array('quiet'),
+        'lookups due' => array('lookup-first', 'lookup-second'),
     );
     foreach ($r5_expected as $r5_label => $r5_orders) {
         supcheckout_cert_assert($r5_found[$r5_label] === $r5_orders, "{$r5_names} names: the '{$r5_label}' query selects exactly " . wp_json_encode($r5_orders));
     }
+    supcheckout_cert_assert(
+        array_search((int) $r5_query_orders[$p . 'lookup-first']->get_id(), $r5_lookup_ids, true) < array_search((int) $r5_query_orders[$p . 'lookup-second']->get_id(), $r5_lookup_ids, true),
+        "{$r5_names} names: the lost-callback lookups start with the longest due"
+    );
     supcheckout_cert_assert($r5_scan_result['reason'] === 'cross_user_orders_clear', "{$r5_names} names: the migration scan sees only orders with the customer's token (" . $r5_scan_result['reason'] . ')');
     // The first round's paused order is still there in the second, under its legacy name.
     $r5_paused = $r5_is_new ? 2 : 1;
