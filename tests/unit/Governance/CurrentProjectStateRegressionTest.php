@@ -43,8 +43,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
     /** The current development package: the rollback-safety change, on top of the renewal card and the complete Arabic, built twice, byte-identical. */
-    private const CURRENT_PACKAGE_FILES = 155;
-    private const CURRENT_PACKAGE_SHA256 = '260fc4877de7664b31692d75d3f5c3f14f1bc252d04eca64188119d4d8719f47';
+    private const CURRENT_PACKAGE_FILES = 156;
+    private const CURRENT_PACKAGE_SHA256 = '47a8a9fe824d6ca49cff47398c2c1f34d8997a683a208b5294094c1e104d2fd1';
     /** The renewal-card and Arabic package (#254); history once the rollback-safety change changed distributable bytes. */
     private const RENEWAL_CARD_PACKAGE_FILES = 154;
     private const RENEWAL_CARD_PACKAGE_SHA256 = 'c62eab4904eb1b92c54773e9ff02df20112a0d8128ff7adbcd5dfc7af72122cb';

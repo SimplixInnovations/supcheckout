@@ -23,11 +23,11 @@ Sections below labeled Historical are retained audit evidence and are not curren
 **Accepted package:** `supcheckout-0.1.0.zip` — **62 files**, SHA-256 `8ef8869421807d0370089c03a3766964274da44213cec3a2a9729119f30bc156`
 **Historical Approach 3 (superseded):** `146d65a1c182630c1acc651cacafe30cff5f6b79` / 62 files / `0f9c4b6004b31c80b837bd1adca8cf0226abc67fc2c87d6bc3da937b1552d1dd`
 **Historical Approach 2 (superseded):** `0c883d609906676966002eb022a82a9656eeacc5` / 51 files / `58eba75019416f39a09211c87e7ccbcbb635834fb20bc890e9efbd5fec859655`
-**Revamp development package (NOT owner accepted):** A rollback that meets an order it cannot save: **155 files**, SHA-256 `260fc4877de7664b31692d75d3f5c3f14f1bc252d04eca64188119d4d8719f47` (on top of the renewal-card and Arabic package of #254; see `CHANGELOG.md`, "A rollback that meets an order it cannot save").
+**Revamp development package (NOT owner accepted):** A rollback that meets an order it cannot save: **156 files**, SHA-256 `47a8a9fe824d6ca49cff47398c2c1f34d8997a683a208b5294094c1e104d2fd1` (on top of the renewal-card and Arabic package of #254; see `CHANGELOG.md`, "A rollback that meets an order it cannot save").
 
 - **Build (rollback safety):** `scripts/build-release.sh`, run twice at the `fix/rollback-safety` head (on top of #254); the two archives are byte-identical, and `scripts/verify-release.sh` verified the archive.
 - **Last change that changes distributable bytes:** the rollback-safety change (a rollback names an order it cannot save, records payments on it, and never drops an unproven value).
-- **Against the renewal-card and Arabic package:** 155 files against 154 (`src/Takeover/BlockedObjects.php` added); the manifest otherwise differs only in `languages/` (`supcheckout.pot`, `supcheckout-ar.po`, `supcheckout-ar.mo`) and files under `src/`.
+- **Against the renewal-card and Arabic package:** 156 files against 154 (`src/Takeover/BlockedObjects.php` and `src/Takeover/StoredObject.php` added); the manifest otherwise differs only in `languages/` (`supcheckout.pot`, `supcheckout-ar.po`, `supcheckout-ar.mo`) and files under `src/`.
 
 Historical renewal-card and Arabic package (#254, superseded by the rollback-safety package; merged to `main` as `e744a08`): **154 files**, SHA-256 `c62eab4904eb1b92c54773e9ff02df20112a0d8128ff7adbcd5dfc7af72122cb` (on top of the lost-notification lookup package of #253; see `CHANGELOG.md`, "The renewal card of a subscription bought with a new card (A1-08)" and "Arabic").
 
