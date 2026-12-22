@@ -18,6 +18,11 @@ The project is still in pre-release engineering hardening. Entries below are eng
 - **Pause, resume and unsubscribe take their turn with the card check.** They are decided on the latest saved state, so an unsubscribe is never overwritten. If the order stays busy, the customer is asked to try again.
 - **What is stored.** Until the question is settled, the order keeps keyed digests of the customer's cards and of each attempt's plan and chosen card (`_supcheckout_card_baseline_v1`, `_supcheckout_attempt_plans_v1`). It keeps the time of each payment request with a customer token, under the user who paid, the captured attempt and the result (`_supcheckout_token_charge_v1_{user ID}`, `_supcheckout_captured_attempt_v1`, `_supcheckout_renewal_card_state_v1`). No card token or card number is in any of them or in the logs, and the Erase Personal Data tool removes the digests and the shopper's payment times older than a week, also on orders of other people. It reports the newer times as kept. The digests also go when the order is cancelled or refunded before or during the check.
 
+### Arabic
+
+- **Every text has an Arabic translation**, including the store admin, the setup and switch screens, the privacy tools and the error messages; 179 texts still showed in English. One subscription cart message said the opposite of the English and is corrected, and the words for "switch" and "WordPress" are now the same everywhere. The translation is machine-drafted; the owner's review is pending.
+- `Special Feature` stays in English: WooCommerce stores that label on the order item.
+
 ### Payments whose notification and return never arrived
 
 - **SUPCheckout looks for the payment itself.** If neither the UPayments notification nor the customer's return reaches the store, the hourly sweep asks UPayments which track the payment session of the accepted Charge has, from 45 minutes after the Charge. That track then goes through the same authenticated status check as every callback. The lookup answer itself never marks an order paid or failed. A verified capture can complete an order that WooCommerce cancelled in the meantime, as a late UPayments notification already does.
