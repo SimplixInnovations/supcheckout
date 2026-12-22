@@ -4,6 +4,8 @@ namespace Simplixi\SUPCheckout\Subscription;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
+
 /**
  * Which cards UPayments held for the customer just before a new-card subscription Charge.
  *
@@ -136,6 +138,46 @@ final class RenewalCardBaseline
     }
 
     /**
+     * The orders with a Charge time of this user before or from a moment on, whatever their
+     * status and whoever they belong to now.
+     *
+     * The paying user is part of the meta key, so both order storages start from the few rows
+     * of that user on the meta-key index: one query, one join.
+     *
+     * @param int    $user_id Paying user.
+     * @param string $compare '<' or '>='.
+     * @param int    $time    Unix time.
+     * @param int    $limit   Most orders to return.
+     * @return list<int>|null Lowest order IDs first; null for an unusable answer.
+     */
+    public static function charged_order_ids(int $user_id, string $compare, int $time, int $limit): ?array
+    {
+        $charged = array(array(
+            'key'     => self::charge_key($user_id),
+            'value'   => $time,
+            'compare' => $compare,
+            'type'    => 'NUMERIC',
+        ));
+        $found = wc_get_orders(array(
+            'type'       => 'shop_order',
+            'status'     => array_merge(array_keys(wc_get_order_statuses()), array('trash', 'auto-draft', 'checkout-draft')),
+            'limit'      => $limit,
+            'orderby'    => 'ID',
+            'order'      => 'ASC',
+            'return'     => 'ids',
+            'meta_query' => OrderMetaQuery::hpos($charged),
+            OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($charged),
+        ));
+        return is_array($found) ? array_values(array_map('intval', $found)) : null;
+    }
+
+    /** From when on an open card check can still need a Charge time. */
+    public static function needed_since(): int
+    {
+        return time() - self::KEEP_SECONDS;
+    }
+
+    /**
      * Remove Charge times that no open card check can need any more (privacy eraser). The
      * caller saves the order.
      *
@@ -146,7 +188,7 @@ final class RenewalCardBaseline
     public static function forget_old_charges($order, int $user_id): bool
     {
         $all = self::charges_since($order, $user_id, 0);
-        $old = array_diff($all, self::charges_since($order, $user_id, time() - self::KEEP_SECONDS));
+        $old = array_diff($all, self::charges_since($order, $user_id, self::needed_since()));
         foreach ($old as $charge) {
             $order->delete_meta_data_value(self::charge_key($user_id), $charge);
         }

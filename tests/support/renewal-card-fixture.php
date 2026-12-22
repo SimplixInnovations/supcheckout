@@ -62,6 +62,8 @@ namespace {
         public static $lost_key = null;
         /** @var int|null The save() call that the process does not survive. */
         public static $crash_at_save = null;
+        /** @var bool Whether that save() ends before it writes anything. */
+        public static $crash_writes_nothing = false;
 
         private $state;
 
@@ -107,7 +109,7 @@ namespace {
             if (self::$saves === self::$crash_at_save) {
                 // WooCommerce writes changed rows before new ones.
                 $stored = &self::$saved[$this->state['id']]['meta'];
-                $stored = array_intersect_key($this->state['meta'], $stored);
+                $stored = self::$crash_writes_nothing ? $stored : array_intersect_key($this->state['meta'], $stored);
                 throw new RuntimeException('the process ends here');
             }
             $notes = self::$saved[$this->state['id']]['notes'];
@@ -160,6 +162,7 @@ namespace {
         SUPCheckout_Test_Renewal_Order::$saves = 0;
         SUPCheckout_Test_Renewal_Order::$lost_key = null;
         SUPCheckout_Test_Renewal_Order::$crash_at_save = null;
+        SUPCheckout_Test_Renewal_Order::$crash_writes_nothing = false;
         $gateway = new SUPCheckout_Test_Renewal_Gateway();
         $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Renewal_Store();
         $GLOBALS['supcheckout_test_renewal_now'] = \time();

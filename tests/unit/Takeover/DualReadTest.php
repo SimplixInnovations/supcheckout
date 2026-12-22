@@ -121,8 +121,8 @@ final class DualReadTest extends TestCase {
             // The privacy exporter and eraser's customer orders (WordPress.org readiness).
             'src/Privacy/WordPressPersonalDataStore.php' => 1,
             'src/Subscription/Cron/Scheduler.php' => 1,
-            // Save-card Charges of the customer that overlap the new card (A1-08).
-            'src/Subscription/RenewalCardCapture.php' => 1,
+            // Orders with a Charge time of one paying user: card check and eraser (A1-08).
+            'src/Subscription/RenewalCardBaseline.php' => 1,
             'src/Subscription/Scheduling/HistoricalEnrollment.php' => 1,
             // Preflight's pending-order count and HPOS sample (0b Task 4).
             'src/Takeover/Environment.php' => 2,
@@ -133,7 +133,7 @@ final class DualReadTest extends TestCase {
         // The two sweep sites without the filter: the lost-callback lookups and their upkeep select by
         // SUPCheckout's own keys, which have one name in every state, and an order the customer
         // has since moved to another payment method must stay in them.
-        $unfiltered = array('src/Payment/ReconciliationSweep.php' => 2, 'src/Subscription/RenewalCardCapture.php' => 1);
+        $unfiltered = array('src/Payment/ReconciliationSweep.php' => 2, 'src/Subscription/RenewalCardBaseline.php' => 1);
         $sweep = (string) file_get_contents($root . '/src/Payment/ReconciliationSweep.php');
         self::assertSame(1, substr_count($sweep, 'ChargeLookup::due_meta_query('));
         self::assertSame(1, substr_count($sweep, "'orderby' => array(key(\$due) => 'DESC'),"));

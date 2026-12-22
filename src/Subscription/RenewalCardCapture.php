@@ -5,7 +5,6 @@ namespace Simplixi\SUPCheckout\Subscription;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Payment\OrderLock;
-use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
 use Simplixi\SUPCheckout\Payment\StatusRateGate;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
 use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
@@ -168,7 +167,7 @@ final class RenewalCardCapture
             return;
         }
         if (!self::is_pending($order)) {
-            self::drop_baseline($order_id);
+            self::clean_up($order_id, $run);
             return;
         }
         $gateway = self::gateway();
@@ -237,6 +236,7 @@ final class RenewalCardCapture
         try {
             $order = self::load($order_id);
             if (!self::is_pending($order)) {
+                self::drop_digests($order);
                 return;
             }
             $doubt = self::doubt($order, $gateway);
@@ -274,13 +274,33 @@ final class RenewalCardCapture
     {
         $lock = OrderLock::acquire($order_id);
         if ($lock === null) {
-            self::queue($order_id, max(self::closing_run(), $run + 1), self::CLOSING_DELAY);
+            self::queue_closing($order_id, $run);
             return;
         }
         try {
             $order = self::load($order_id);
             if (self::is_pending($order) || self::is_half_paused($order)) {
                 self::pause($order, $reason);
+            } else {
+                self::drop_digests($order);
+            }
+        } finally {
+            OrderLock::release($order_id, $lock);
+        }
+    }
+
+    /** Drop the card digests of an order that closed before the check, in a later run if it is busy. */
+    private static function clean_up(int $order_id, int $run): void
+    {
+        $lock = OrderLock::acquire($order_id);
+        if ($lock === null) {
+            self::queue_closing($order_id, $run);
+            return;
+        }
+        try {
+            $order = self::load($order_id);
+            if (!self::is_pending($order)) {
+                self::drop_digests($order);
             }
         } finally {
             OrderLock::release($order_id, $lock);
@@ -290,28 +310,21 @@ final class RenewalCardCapture
     /**
      * An order cancelled or refunded before the check needs no card digests any more. Those
      * of a newer payment attempt stay.
+     *
+     * @param object|null $order Fresh order under its lock.
      */
-    private static function drop_baseline(int $order_id): void
+    private static function drop_digests($order): void
     {
-        $lock = OrderLock::acquire($order_id);
-        if ($lock === null) {
+        if ($order === null) {
             return;
         }
-        try {
-            $order = self::load($order_id);
-            if ($order === null || self::is_pending($order)) {
-                return;
-            }
-            $captured = $order->get_meta(self::CAPTURED_META);
-            $baseline = $order->get_meta(RenewalCardBaseline::META);
-            if (is_array($captured) && is_array($baseline)
-                && isset($captured['requested'], $baseline['requested']) && $captured['requested'] === $baseline['requested']
-            ) {
-                $order->delete_meta_data(RenewalCardBaseline::META);
-                $order->save();
-            }
-        } finally {
-            OrderLock::release($order_id, $lock);
+        $captured = $order->get_meta(self::CAPTURED_META);
+        $baseline = $order->get_meta(RenewalCardBaseline::META);
+        if (is_array($captured) && is_array($baseline)
+            && isset($captured['requested'], $baseline['requested']) && $captured['requested'] === $baseline['requested']
+        ) {
+            $order->delete_meta_data(RenewalCardBaseline::META);
+            $order->save();
         }
     }
 
@@ -320,17 +333,24 @@ final class RenewalCardCapture
      * order that already says "Card needed" and that is_half_paused() finds again, never one
      * that looks like the customer's own pause and could be resumed.
      *
+     * The saved state also stands for the note: an order that already has it gets no second
+     * one, also when somebody set the subscription back to `active` and it is paused again. A
+     * process that ends just before the note loses it; the order screen shows the same text.
+     *
      * `paused` is the existing status value: nothing is enrolled, and after a rollback the
      * official plugin does not charge the customer's first saved card.
      */
     private static function pause($order, string $reason): void
     {
+        $decided = $order->get_meta(self::STATE_META) === self::NEEDS_REAUTH;
         $order->update_meta_data(self::STATE_META, self::NEEDS_REAUTH);
         $order->delete_meta_data(RenewalCardBaseline::META);
         $order->save();
         self::log($reason, (int) $order->get_id(), 'warning');
-        /* translators: %s: explanation for the merchant. */
-        $order->add_order_note(sprintf(__('Card needed: %s', 'supcheckout'), self::merchant_text()));
+        if (!$decided) {
+            /* translators: %s: explanation for the merchant. */
+            $order->add_order_note(sprintf(__('Card needed: %s', 'supcheckout'), self::merchant_text()));
+        }
         Keys::update_order_meta($order, '_upay_subscription_status', 'paused');
         $order->save();
         if ($order instanceof \WC_Order) {
@@ -338,7 +358,7 @@ final class RenewalCardCapture
         }
     }
 
-    /** Whether pause() did not get to its last write. */
+    /** Whether pause() did not get to its last write, or somebody set the status back. */
     private static function is_half_paused($order): bool
     {
         return self::needs_card($order)
@@ -434,33 +454,23 @@ final class RenewalCardCapture
      * order's payment page can still be paid. The search must find this order itself; any
      * other answer counts as an overlap.
      *
-     * The paying user is part of the meta key, so both order storages start from the few rows
-     * of that user on the meta-key index: one join, one query per checked card.
-     *
      * @param int                                $order_id Order.
      * @param array{user: int, charge: string} $baseline RenewalCardBaseline::read() result.
      */
     private static function has_overlapping_charge(int $order_id, array $baseline): bool
     {
-        $since = array(array(
-            'key'     => RenewalCardBaseline::charge_key($baseline['user']),
-            'value'   => RenewalCardBaseline::window_start($baseline['charge']),
-            'compare' => '>=',
-            'type'    => 'NUMERIC',
-        ));
         try {
-            $found = wc_get_orders(array(
-                'type'        => 'shop_order',
-                'status'      => array_merge(array_keys(wc_get_order_statuses()), array('trash', 'auto-draft', 'checkout-draft')),
-                'limit'       => 2,
-                'return'      => 'ids',
-                'meta_query'  => OrderMetaQuery::hpos($since),
-                OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($since),
-            ));
+            $found = RenewalCardBaseline::charged_order_ids($baseline['user'], '>=', RenewalCardBaseline::window_start($baseline['charge']), 2);
         } catch (\Throwable $e) {
             return true;
         }
-        return !is_array($found) || array_map('intval', array_values($found)) !== array($order_id);
+        return $found !== array($order_id);
+    }
+
+    /** Queue the next run that only settles. */
+    private static function queue_closing(int $order_id, int $run): void
+    {
+        self::queue($order_id, max(self::closing_run(), $run + 1), self::CLOSING_DELAY);
     }
 
     /** Queue the next run; the last one only settles. */

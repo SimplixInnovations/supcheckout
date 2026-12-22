@@ -560,6 +560,84 @@ final class RenewalCardCaptureTest extends TestCase {
         $this->assert_needs_card(0);
     }
 
+    public function test_a_subscription_set_back_to_active_is_paused_again_without_another_note(): void {
+        $this->captured_subscription(null);
+        $this->run_all();
+        $GLOBALS['supcheckout_test_renewal_now'] += 86401;
+
+        for ($i = 0; $i < 2; $i++) {
+            // By hand, or by the official plugin after a rollback.
+            \SUPCheckout_Test_Renewal_Order::$saved[self::ORDER]['meta']['_upay_subscription_status'] = array('active');
+            RenewalCardCapture::settle_overdue(wc_get_order(self::ORDER));
+            $this->run_all();
+        }
+
+        $this->assert_needs_card(0);
+    }
+
+    public function test_a_crash_between_the_note_and_the_status_adds_no_second_note(): void {
+        $this->captured_subscription(null);
+        \SUPCheckout_Test_Renewal_Order::$crash_at_save = 2;
+        \SUPCheckout_Test_Renewal_Order::$crash_writes_nothing = true;
+
+        $this->run_all();
+
+        $this->assert_needs_card(0);
+    }
+
+    public function test_an_order_closed_during_the_card_read_keeps_no_digests(): void {
+        // Exactly one new card, or several: both ways end under the order lock.
+        foreach (array(array(self::OLD_CARD, self::NEW_CARD), array(self::OLD_CARD, self::NEW_CARD, 'card-token-third')) as $cards) {
+            $this->captured_subscription();
+            $this->gateway->cards = $cards;
+            $this->gateway->during_read = static function () {
+                \SUPCheckout_Test_Renewal_Order::$saved[self::ORDER]['meta']['_upay_subscription_status'] = array('cancelled');
+            };
+
+            $this->run_all();
+
+            self::assertNull($this->meta('_supcheckout_card_baseline_v1'), count($cards) . ' cards');
+            self::assertNull($this->meta('_supcheckout_renewal_card_state_v1'));
+            $this->setUp();
+        }
+    }
+
+    public function test_the_digests_of_a_closed_order_that_is_busy_go_with_the_next_run(): void {
+        $this->captured_subscription();
+        \SUPCheckout_Test_Renewal_Order::$saved[self::ORDER]['meta']['_upay_subscription_status'] = array('cancelled');
+        $lock = OrderLock::acquire(self::ORDER);
+        $this->run_next();
+        self::assertNotNull($this->meta('_supcheckout_card_baseline_v1'));
+        OrderLock::release(self::ORDER, $lock);
+
+        self::assertSame(1, $this->run_all());
+
+        self::assertNull($this->meta('_supcheckout_card_baseline_v1'));
+        self::assertSame(0, $this->gateway->reads);
+    }
+
+    public function test_an_order_that_stays_busy_ends_the_cleanup(): void {
+        $this->captured_subscription();
+        \SUPCheckout_Test_Renewal_Order::$saved[self::ORDER]['meta']['_upay_subscription_status'] = array('cancelled');
+        OrderLock::acquire(self::ORDER);
+
+        $runs = 0;
+        while ($this->run_next()) {
+            self::assertLessThan(10, ++$runs, 'the job ends');
+        }
+        self::assertSame(6, $runs);
+    }
+
+    public function test_old_payment_times_are_found_by_the_paying_user(): void {
+        $now = $GLOBALS['supcheckout_test_renewal_now'];
+        \SUPCheckout_Test_Renewal_Order::create(601, array(self::CHARGE_KEY => ($now - 8 * 86400) . '.000001'), array('customer' => 0));
+        \SUPCheckout_Test_Renewal_Order::create(602, array(self::CHARGE_KEY => ($now - 6 * 86400) . '.000001'));
+        \SUPCheckout_Test_Renewal_Order::create(603, array('_supcheckout_token_charge_v1_8' => ($now - 8 * 86400) . '.000001'));
+
+        self::assertSame(array(601), RenewalCardBaseline::charged_order_ids(7, '<', $now - 7 * 86400, 10));
+        self::assertSame(array(602), RenewalCardBaseline::charged_order_ids(7, '>=', $now - 7 * 86400, 10));
+    }
+
     public function test_a_subscription_cancelled_during_the_card_read_stays_cancelled(): void {
         $this->captured_subscription();
         $this->gateway->during_read = static function () {
@@ -628,7 +706,7 @@ final class RenewalCardCaptureTest extends TestCase {
         RenewalCardCapture::settle_overdue(wc_get_order(self::ORDER));
         $this->run_all();
 
-        $this->assert_needs_card(0);
+        self::assertSame('paused', $this->meta('_upay_subscription_status'));
     }
 
     public function test_a_refused_charge_never_replaces_the_card_list_of_a_newer_one(): void {
