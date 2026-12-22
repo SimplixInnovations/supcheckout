@@ -514,6 +514,9 @@ jobs:
       - name: Verify the renewal order before a charge (emails, stock, customer actions)
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/RenewalOrderRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
+      - name: Verify how a renewal charge ends (paid, declined, held, closed by the merchant)
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/RenewalSettlementRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
+
       - name: Verify the hold after a rollback that removes a different billing copy
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/RollbackBillingHoldRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
@@ -525,6 +528,7 @@ jobs:
           "${wp[@]}" option update woocommerce_custom_orders_table_enabled no
           "${wp[@]}" eval-file "$GITHUB_WORKSPACE/tests/integration/SchedulingEnrollmentRuntimeTest.php"
           "${wp[@]}" eval-file "$GITHUB_WORKSPACE/tests/integration/RenewalOrderRuntimeTest.php"
+          "${wp[@]}" eval-file "$GITHUB_WORKSPACE/tests/integration/RenewalSettlementRuntimeTest.php"
           "${wp[@]}" eval-file "$GITHUB_WORKSPACE/tests/integration/RollbackBillingHoldRuntimeTest.php"
           "${wp[@]}" option update woocommerce_custom_orders_table_enabled yes
 

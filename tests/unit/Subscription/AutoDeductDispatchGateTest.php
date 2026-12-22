@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 use Simplixi\SUPCheckout\Subscription\Cron\Scheduler;
+use Simplixi\SUPCheckout\Subscription\RenewalOrder;
+use Simplixi\SUPCheckout\Subscription\RenewalSettlement;
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
 use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
@@ -109,6 +111,26 @@ final class AutoDeductDispatchGateTest extends TestCase {
         self::assertSame(array(), array_filter($GLOBALS['supcheckout_test_wpdb_queries'], static function ($statement) {
             return strpos($statement, 'query ') === 0 && strpos($statement, 'billing_attempts') !== false;
         }), 'no claim is written');
+    }
+
+    /** No charge is sent, so nothing listens for one, looks for a lost one or changes a report. */
+    public function test_settlement_and_reports_stay_out_of_the_store_while_the_gate_is_closed(): void {
+        $hooks_before = count($GLOBALS['supcheckout_test_hook_calls']);
+        RenewalSettlement::register();
+        RenewalOrder::register();
+        $hooks = array_column(array_slice($GLOBALS['supcheckout_test_hook_calls'], $hooks_before), 1);
+        self::assertContains(RenewalSettlement::JOB, $hooks);
+        self::assertNotContains('woocommerce_payment_complete', $hooks);
+        self::assertNotContains('woocommerce_reports_get_order_report_query', $hooks);
+
+        self::parent(self::PARENT_ID, self::legacy_meta());
+        $GLOBALS['supcheckout_test_wpdb_queries'] = array();
+        Scheduler::process();
+
+        self::assertSame(array(), array_values(array_filter($GLOBALS['supcheckout_test_wpdb_queries'], static function ($statement) {
+            return strpos($statement, 'next_verify_gmt') !== false;
+        })), 'the hourly tick does not search for lost checks');
+        self::assertSame(array(), $GLOBALS['supcheckout_as_calls']['scheduled']);
     }
 
     /** The switch is a literal: no filter, option, constant or setting can open it. */

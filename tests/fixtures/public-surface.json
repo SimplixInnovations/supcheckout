@@ -33,31 +33,7 @@
     },
     {
         "kind": "action",
-        "hook": "add_option_woocommerce_supcheckout_settings",
-        "priority": 10,
-        "accepted_args": 2,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
         "hook": "add_option_woocommerce_upayments_settings",
-        "priority": 10,
-        "accepted_args": 0,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
-        "hook": "add_option_woocommerce_upayments_settings",
-        "priority": 10,
-        "accepted_args": 2,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
-        "hook": "add_option_woocommerce_your_gateway_id_settings",
         "priority": 10,
         "accepted_args": 0,
         "registered_in": "load",
@@ -67,7 +43,7 @@
         "kind": "action",
         "hook": "add_option_woocommerce_your_gateway_id_settings",
         "priority": 10,
-        "accepted_args": 2,
+        "accepted_args": 0,
         "registered_in": "load",
         "contexts": "admin cli frontend no_woocommerce"
     },
@@ -233,6 +209,14 @@
     },
     {
         "kind": "action",
+        "hook": "supcheckout_renewal_settlement",
+        "priority": 10,
+        "accepted_args": 1,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "action",
         "hook": "upay_process_subscriptions",
         "priority": 10,
         "accepted_args": 1,
@@ -249,22 +233,6 @@
     },
     {
         "kind": "action",
-        "hook": "update_option_woocommerce_supcheckout_settings",
-        "priority": 10,
-        "accepted_args": 3,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
-        "hook": "update_option_woocommerce_supcheckout_settings",
-        "priority": 10,
-        "accepted_args": 3,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
         "hook": "update_option_woocommerce_upayments_settings",
         "priority": 10,
         "accepted_args": 0,
@@ -273,41 +241,9 @@
     },
     {
         "kind": "action",
-        "hook": "update_option_woocommerce_upayments_settings",
-        "priority": 10,
-        "accepted_args": 3,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
-        "hook": "update_option_woocommerce_upayments_settings",
-        "priority": 10,
-        "accepted_args": 3,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
         "hook": "update_option_woocommerce_your_gateway_id_settings",
         "priority": 10,
         "accepted_args": 0,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
-        "hook": "update_option_woocommerce_your_gateway_id_settings",
-        "priority": 10,
-        "accepted_args": 3,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "action",
-        "hook": "update_option_woocommerce_your_gateway_id_settings",
-        "priority": 10,
-        "accepted_args": 3,
         "registered_in": "load",
         "contexts": "admin cli frontend no_woocommerce"
     },
@@ -481,6 +417,22 @@
     },
     {
         "kind": "action",
+        "hook": "woocommerce_order_status_on-hold_to_completed",
+        "priority": 20,
+        "accepted_args": 2,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "action",
+        "hook": "woocommerce_order_status_on-hold_to_processing",
+        "priority": 20,
+        "accepted_args": 2,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "action",
         "hook": "woocommerce_order_status_processing",
         "priority": 20,
         "accepted_args": 1,
@@ -636,14 +588,6 @@
         "hook": "woocommerce_available_payment_gateways",
         "priority": 10,
         "accepted_args": 1,
-        "registered_in": "load",
-        "contexts": "admin cli frontend no_woocommerce"
-    },
-    {
-        "kind": "filter",
-        "hook": "woocommerce_cancel_unpaid_order",
-        "priority": 10,
-        "accepted_args": 2,
         "registered_in": "load",
         "contexts": "admin cli frontend no_woocommerce"
     },
@@ -958,9 +902,9 @@
     {
         "kind": "hook_reference",
         "type": "action",
-        "hook": "<dynamic:'add_option_'.$option>",
+        "hook": "<dynamic:'admin_post_'.self::ACTION>",
         "priority": 10,
-        "accepted_args": 2,
+        "accepted_args": 1,
         "contexts": "static"
     },
     {
@@ -969,22 +913,6 @@
         "hook": "<dynamic:'update_option_'.$option>",
         "priority": 10,
         "accepted_args": 0,
-        "contexts": "static"
-    },
-    {
-        "kind": "hook_reference",
-        "type": "action",
-        "hook": "<dynamic:'update_option_'.$option>",
-        "priority": 10,
-        "accepted_args": 3,
-        "contexts": "static"
-    },
-    {
-        "kind": "hook_reference",
-        "type": "action",
-        "hook": "<dynamic:'update_option_'.$option>",
-        "priority": 10,
-        "accepted_args": 3,
         "contexts": "static"
     },
     {
@@ -1079,6 +1007,14 @@
         "kind": "hook_reference",
         "type": "action",
         "hook": "admin_enqueue_scripts",
+        "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
+        "hook": "admin_footer",
         "priority": 10,
         "accepted_args": 1,
         "contexts": "static"
@@ -1238,6 +1174,14 @@
     {
         "kind": "hook_reference",
         "type": "action",
+        "hook": "supcheckout_renewal_settlement",
+        "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
         "hook": "supcheckout_takeover_copy_batch",
         "priority": 10,
         "accepted_args": 1,
@@ -1256,6 +1200,14 @@
         "type": "action",
         "hook": "woocommerce_admin_order_data_after_billing_address",
         "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
+        "hook": "woocommerce_admin_order_data_after_billing_address",
+        "priority": 20,
         "accepted_args": 1,
         "contexts": "static"
     },
@@ -1406,7 +1358,31 @@
     {
         "kind": "hook_reference",
         "type": "action",
+        "hook": "woocommerce_order_status_on-hold_to_completed",
+        "priority": 20,
+        "accepted_args": 2,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
+        "hook": "woocommerce_order_status_on-hold_to_processing",
+        "priority": 20,
+        "accepted_args": 2,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
         "hook": "woocommerce_order_status_processing",
+        "priority": 20,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
+        "hook": "woocommerce_payment_complete",
         "priority": 20,
         "accepted_args": 1,
         "contexts": "static"
@@ -1558,14 +1534,6 @@
     {
         "kind": "hook_reference",
         "type": "filter",
-        "hook": "woocommerce_cancel_unpaid_order",
-        "priority": 10,
-        "accepted_args": 2,
-        "contexts": "static"
-    },
-    {
-        "kind": "hook_reference",
-        "type": "filter",
         "hook": "woocommerce_checkout_fields",
         "priority": 10,
         "accepted_args": 1,
@@ -1678,6 +1646,14 @@
     {
         "kind": "hook_reference",
         "type": "filter",
+        "hook": "woocommerce_reports_get_order_report_query",
+        "priority": 10,
+        "accepted_args": 1,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
         "hook": "woocommerce_rest_prepare_payment_gateway",
         "priority": 10,
         "accepted_args": 2,
@@ -1780,6 +1756,14 @@
         "function": "as_has_scheduled_action",
         "hook": "supcheckout_reconciliation_sweep",
         "group": "supcheckout",
+        "args": "[0:expr(self::LOOKUPS_ONLY)]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_has_scheduled_action",
+        "hook": "supcheckout_reconciliation_sweep",
+        "group": "supcheckout",
         "args": "[]",
         "contexts": "static"
     },
@@ -1789,6 +1773,14 @@
         "hook": "supcheckout_renewal_card_capture",
         "group": "supcheckout",
         "args": "[order_id:int,run:int,wait:int]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_has_scheduled_action",
+        "hook": "supcheckout_renewal_settlement",
+        "group": "supcheckout",
+        "args": "[cycle_key:string]",
         "contexts": "static"
     },
     {
@@ -1839,7 +1831,7 @@
         "function": "as_schedule_single_action",
         "hook": "supcheckout_reconciliation_sweep",
         "group": "supcheckout",
-        "args": "[0:mixed]",
+        "args": "[0:expr(self::LOOKUPS_ONLY)]",
         "contexts": "static"
     },
     {
@@ -1848,6 +1840,14 @@
         "hook": "supcheckout_renewal_card_capture",
         "group": "supcheckout",
         "args": "[order_id:int,run:int,wait:int]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_schedule_single_action",
+        "hook": "supcheckout_renewal_settlement",
+        "group": "supcheckout",
+        "args": "[cycle_key:string]",
         "contexts": "static"
     },
     {
@@ -1889,14 +1889,6 @@
         "hook": "supcheckout_process_due_parent",
         "group": "supcheckout",
         "args": "[parent_order_id:int,cycle_due_gmt:int,retry_attempt:int]",
-        "contexts": "static"
-    },
-    {
-        "kind": "schedule_reference",
-        "function": "as_unschedule_all_actions",
-        "hook": "supcheckout_reconciliation_sweep",
-        "group": "supcheckout",
-        "args": "[0:expr(self::CREDENTIALS_CHANGED)]",
         "contexts": "static"
     },
     {

@@ -8,7 +8,8 @@ use Simplixi\SUPCheckout\Subscription\BillingDates;
 
 /**
  * What the billing table already says about one parent: the cycles that are still open, how
- * many were charged, and until when those charges paid. Read-only.
+ * many have ended, and until when those reach. A cycle that ended without a payment counts
+ * too: its period is not charged again. Read-only.
  */
 final class CycleHistory {
     private const PLANS = array('monthly', 'yearly', 'weekly', 'daily', 'quarterly');
@@ -19,7 +20,7 @@ final class CycleHistory {
     public $open = array();
     /** @var int Resolved claims. */
     public $charged = 0;
-    /** @var int|null The end of the last period a charge paid for (Unix time). */
+    /** @var int|null The end of the last period that is paid or closed (Unix time). */
     public $paid_until = null;
     /** @var bool False when an earlier charge does not say which period it paid for. */
     public $is_clear = true;
