@@ -29,9 +29,10 @@ if (!class_exists('SUPCheckout_Test_WPDB')) {
             ));
         }
 
-        /** Only the enrollment query reads a column; tests/support/action-scheduler-stubs.php answers it. */
+        /** The enrollment query is answered by tests/support/action-scheduler-stubs.php; the cutover's option-name scan finds nothing. */
         public function get_col($prepared) {
-            return supcheckout_test_enrollment_ids(unserialize($prepared));
+            $statement = unserialize($prepared);
+            return strpos($statement['query'], 'SELECT option_name FROM %i') === 0 ? array() : supcheckout_test_enrollment_ids($statement);
         }
 
         public function query($prepared) {

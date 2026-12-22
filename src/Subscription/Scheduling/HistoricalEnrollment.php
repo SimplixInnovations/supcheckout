@@ -59,6 +59,7 @@ final class HistoricalEnrollment
             'post__in' => $ids,
             'type'     => 'shop_order',
             'status'   => self::paid_statuses(),
+            'payment_method' => Keys::payment_method_query(),
             'limit'    => self::BATCH_SIZE,
             'orderby'  => 'ID',
             'order'    => 'ASC',
