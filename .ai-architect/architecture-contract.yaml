@@ -292,7 +292,7 @@ tranches:
     payment_link_length_package_files: 149
     payment_link_length_package_sha256: 6db6fa7095bc5eaa0ad5f24d913279781756172e0fb75297812f16459e3a8e49
     nonterminal_results_branch: fix/nonterminal-results
-    nonterminal_results_merged_main: MERGE252SHA
+    nonterminal_results_merged_main: b36a8cb638e8ba25c40483e7e84d42d8ec691e4c
     nonterminal_results_package_files: 150
     nonterminal_results_package_sha256: 44309ab6570efea9658858296f961c5b2ccb29c3466985246277db357f9f6e2b
     lost_callback_lookup_branch: fix/lost-callback-lookup

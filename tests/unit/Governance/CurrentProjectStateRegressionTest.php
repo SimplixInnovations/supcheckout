@@ -49,8 +49,8 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const NONTERMINAL_PACKAGE_FILES = 150;
     private const NONTERMINAL_PACKAGE_SHA256 = '44309ab6570efea9658858296f961c5b2ccb29c3466985246277db357f9f6e2b';
     /** PR #252 squash-merged the pending-payment results fix to main. */
-    private const NONTERMINAL_MERGED_MAIN = 'MERGE252SHA';
-    private const NONTERMINAL_MERGED_MAIN_SHORT = 'MERGE252SHORT';
+    private const NONTERMINAL_MERGED_MAIN = 'b36a8cb638e8ba25c40483e7e84d42d8ec691e4c';
+    private const NONTERMINAL_MERGED_MAIN_SHORT = 'b36a8cb';
     /** The long payment link package (#251); history once the pending-payment results fix changed distributable bytes. */
     private const PAYMENT_LINK_PACKAGE_FILES = 149;
     private const PAYMENT_LINK_PACKAGE_SHA256 = '6db6fa7095bc5eaa0ad5f24d913279781756172e0fb75297812f16459e3a8e49';
