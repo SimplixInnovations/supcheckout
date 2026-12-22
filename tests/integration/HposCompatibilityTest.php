@@ -124,6 +124,39 @@ if ('hpos' === $mode) {
     supcheckout_cert_assert('certification-order-identity' === $meta_row, 'legacy authoritative postmeta contains protected metadata');
 }
 
+// A1-08: the renewal-card check must see every other save-card Charge of the customer, in
+// trash too, and only those. Its query is built differently for each order store.
+$card_customer = wp_insert_user(array(
+    'user_login' => 'a108-' . wp_generate_password(8, false, false),
+    'user_pass'  => wp_generate_password(16, true, true),
+));
+supcheckout_cert_assert(is_int($card_customer), 'renewal-card customer created');
+$save_card_order = static function ($customer_id, $charged_at) {
+    $charged = wc_create_order(array('customer_id' => $customer_id));
+    $charged->update_meta_data(\Simplixi\SUPCheckout\Subscription\RenewalCardBaseline::CHARGE_META, (string) $charged_at);
+    $charged->save();
+    return $charged;
+};
+$overlaps = new ReflectionMethod(\Simplixi\SUPCheckout\Subscription\RenewalCardCapture::class, 'has_overlapping_charge');
+if (PHP_VERSION_ID < 80100) {
+    $overlaps->setAccessible(true);
+}
+$card_now = time();
+$card_order = $save_card_order($card_customer, $card_now);
+$card_others = array(
+    $save_card_order(0, $card_now),
+    $save_card_order($card_customer, $card_now - 2 * DAY_IN_SECONDS),
+    wc_create_order(array('customer_id' => $card_customer)),
+);
+supcheckout_cert_assert(false === $overlaps->invoke(null, $card_order), 'a single save-card Charge has no overlap');
+$card_overlap = $save_card_order($card_customer, $card_now - HOUR_IN_SECONDS);
+supcheckout_cert_assert(true === $overlaps->invoke(null, $card_order), 'an earlier open save-card Charge overlaps');
+$card_overlap->delete(false);
+supcheckout_cert_assert(true === $overlaps->invoke(null, $card_order), 'a trashed order still overlaps');
+foreach (array_merge($card_others, array($card_overlap, $card_order)) as $card_row) {
+    $card_row->delete(true);
+}
+
 $foreign_order->delete(true);
 $reloaded->delete(true);
 wp_delete_post($product_id, true);
