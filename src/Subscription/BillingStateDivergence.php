@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Subscription;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Takeover\BackSync;
 use Simplixi\SUPCheckout\Takeover\CopyRemoval;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\OrderCopier;
@@ -47,6 +48,18 @@ final class BillingStateDivergence {
      */
     public static function found($order) {
         return self::is_recorded($order) || self::differing($order) !== array();
+    }
+
+    /**
+     * After a rollback SUPCheckout reads only the old names. On an order the rollback could not
+     * save, a value may be left under its new name, for example that the customer pays by hand.
+     * The clean-up names the order and moves the value once the order can be saved.
+     *
+     * @param \WC_Order $order Subscription parent.
+     * @return bool True while the store is rolled back and the order has such a value.
+     */
+    public static function has_value_left_behind($order) {
+        return TakeoverState::get()['status'] === TakeoverState::ROLLED_BACK && BackSync::is_unfilled($order, Keys::order_meta());
     }
 
     /**

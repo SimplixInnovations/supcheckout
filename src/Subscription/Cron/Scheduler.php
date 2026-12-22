@@ -339,6 +339,17 @@ class Scheduler
         };
 
         try {
+            // Before any other value is read: one of them may be missing here. No claim is made,
+            // because the clean-up of the rollback names the order and moves the value.
+            if (BillingStateDivergence::has_value_left_behind($order)) {
+                self::set_outcome(self::OUTCOME_HELD);
+                $logger->warning(
+                    'The rollback could not finish this order yet, so no renewal is charged.',
+                    $context + ['order_id' => $order->get_id()]
+                );
+                return;
+            }
+
             $isAutoDeductionOrder = Keys::read_order_meta($order, 'UPayments_AutoDeduction') === 'yes' ? true : false;
             // Preserve historical empty status as 'active' for compatibility.
             $subscriptionStatus = Keys::read_order_meta($order, '_upay_subscription_status') ?: 'active';
@@ -1068,7 +1079,9 @@ class Scheduler
             return false;
         }
 
-        if (Keys::read_order_meta($fresh, 'UPayments_AutoDeduction') === 'yes') {
+        if (BillingStateDivergence::has_value_left_behind($fresh)
+            || Keys::read_order_meta($fresh, 'UPayments_AutoDeduction') === 'yes'
+        ) {
             return false;
         }
 

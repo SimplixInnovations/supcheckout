@@ -95,11 +95,14 @@ final class AutoDeductResultVerifier
      * - A held cycle has one merchant note, and is released by itself only when it certainly sent
      *   nothing (OpenCycles). Missing customer details hold until they are added. Differing
      *   takeover copies (A5-01) hold until both exist and are the same again. When a rollback
-     *   runs first, due or not, it writes the difference it reads on the order in the save that
-     *   removes the copy, and no takeover step ends that hold. A difference that arises after it
-     *   read the order counts only when the copy it removes has the later billing date. A new
-     *   takeover records only a later billing date that it writes an older one over
-     *   (BillingStateDivergence).
+     *   runs first, due or not, it saves the difference on the order and reads it back before
+     *   it removes the copy in a second save, and no takeover step ends that hold. A difference
+     *   that arises after it read the order counts only when the copy it removes has the later
+     *   billing date. A new takeover records only a later billing date that it writes an older
+     *   one over (BillingStateDivergence).
+     * - While the store is rolled back, a subscription that has a value only under its new name
+     *   is not charged, because the engine reads the old names there and would miss it
+     *   (BillingStateDivergence::has_value_left_behind).
      * - One subscription that cannot be read never stops the others, and the search for them is
      *   bounded (A3-04, HistoricalEnrollment).
      * - A takeover waits for a charge that has a track, and an answer that comes later is written
