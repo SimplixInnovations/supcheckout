@@ -50,6 +50,7 @@ parameters:
         - src/Payment/ChargeLookup.php
         - src/Payment/CheckoutOrchestrator.php
         - src/Payment/CheckoutPayload.php
+        - src/Payment/CredentialRecheck.php
         - src/Payment/OrderLock.php
         - src/Payment/OrderMetaQuery.php
         - src/Payment/PaymentLifecycle.php
@@ -61,6 +62,7 @@ parameters:
         - src/Payment/SavedCardSelection.php
         - src/Payment/StatusRateGate.php
         - src/Payment/StatusVerifier.php
+        - src/Payment/UnpaidOrderHold.php
         - src/Plugin.php
         - src/Provider/EndpointResolver.php
         - src/Provider/MultiMerchantContract.php
