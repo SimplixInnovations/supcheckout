@@ -8,11 +8,11 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-22T12:03:39+00:00\n"
+"PO-Revision-Date: 2026-12-22T17:39:41+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
-"X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
+"X-Generator: WP-CLI 2.12.0\n"
 
 #. Plugin Name of the plugin
 #: supcheckout.php:3
@@ -1413,6 +1413,54 @@ msgstr "عمليات الخصم التلقائي للتجديد متوقفة م�
 msgid "SUPCheckout cannot read the billing data of this subscription, so it sends no automatic charge for it. Check the plan, the interval and the date of the last renewal. Another plugin that changes this order can also be the cause. Until then, collect the renewals manually or send the customer a payment link."
 msgstr "لا يستطيع SUPCheckout قراءة بيانات فوترة هذا الاشتراك، لذلك لا يرسل أي خصم تلقائي له. تحقق من الخطة والفترة وتاريخ آخر تجديد. قد يكون السبب أيضًا إضافة أخرى تغيّر هذا الطلب. حتى يُحل ذلك، حصّل مبالغ التجديد يدويًا أو أرسل إلى العميل رابط دفع."
 
+#: src/Takeover/BlockedObjects.php:74
+msgid "The store is back on the UPayments gateway settings; only the clean-up is still open."
+msgstr "عاد المتجر إلى إعدادات بوابة UPayments؛ ولم يبقَ إلا التنظيف."
+
+#. translators: %d: how many orders.
+#: src/Takeover/BlockedObjects.php:77
+#, php-format
+msgid "The store is back on the UPayments gateway settings; %d order still needs cleaning up."
+msgid_plural "The store is back on the UPayments gateway settings; %d orders still need cleaning up."
+msgstr[0] "عاد المتجر إلى إعدادات بوابة UPayments؛ بقي %d طلب يحتاج إلى التنظيف."
+msgstr[1] "عاد المتجر إلى إعدادات بوابة UPayments؛ بقي طلب واحد يحتاج إلى التنظيف."
+msgstr[2] "عاد المتجر إلى إعدادات بوابة UPayments؛ بقي طلبان يحتاجان إلى التنظيف."
+msgstr[3] "عاد المتجر إلى إعدادات بوابة UPayments؛ بقيت %d طلبات تحتاج إلى التنظيف."
+msgstr[4] "عاد المتجر إلى إعدادات بوابة UPayments؛ بقي %d طلبًا يحتاج إلى التنظيف."
+msgstr[5] "عاد المتجر إلى إعدادات بوابة UPayments؛ بقي %d طلب يحتاج إلى التنظيف."
+
+#. translators: 1: list of order IDs, 2: how many orders.
+#: src/Takeover/BlockedObjects.php:154
+#, php-format
+msgid "Orders that could not be saved: %1$s (%2$d in total)."
+msgstr "طلبات تعذّر حفظها: %1$s (الإجمالي: %2$d)."
+
+#. translators: 1: list of product IDs, 2: how many products.
+#: src/Takeover/BlockedObjects.php:158
+#, php-format
+msgid "Products that could not be saved: %1$s (%2$d in total)."
+msgstr "منتجات تعذّر حفظها: %1$s (الإجمالي: %2$d)."
+
+#: src/Takeover/BlockedObjects.php:163
+msgid "The order notes and WooCommerce > Status > Logs show the error."
+msgstr "يظهر الخطأ في ملاحظات الطلب وفي WooCommerce > الحالة > السجلات."
+
+#. translators: %s: PHP error class names, for example TypeError.
+#: src/Takeover/BlockedObjects.php:165
+#, php-format
+msgid "Error type: %s."
+msgstr "نوع الخطأ: %s."
+
+#: src/Takeover/BlockedObjects.php:166
+msgid "Another plugin is the usual cause: fix or deactivate it, then run this step again. The store keeps working meanwhile."
+msgstr "السبب المعتاد إضافة أخرى: أصلحها أو عطّلها، ثم شغّل هذه الخطوة مرة أخرى. يستمر المتجر في العمل في هذه الأثناء."
+
+#. translators: 1: list of order IDs, 2: how many orders.
+#: src/Takeover/BlockedObjects.php:170
+#, php-format
+msgid "Orders held by a payment in progress: %1$s (%2$d in total). Let the payment finish, then run this step again."
+msgstr "طلبات تشغلها عملية دفع جارية: %1$s (الإجمالي: %2$d). انتظر حتى تنتهي عملية الدفع، ثم شغّل هذه الخطوة مرة أخرى."
+
 #: src/Takeover/Onboarding/Checks.php:109
 msgid "UPayments accepted the saved API key."
 msgstr "قبلت UPayments مفتاح API المحفوظ."
@@ -1497,19 +1545,19 @@ msgid "No multilingual gateway setting needs attention."
 msgstr "لا يحتاج أي إعداد متعدد اللغات لبوابة الدفع إلى إجراء."
 
 #. translators: %s: the official plugin's basename, e.g. upayments/UPayments.php.
-#: src/Takeover/Onboarding/Onboarding.php:330
+#: src/Takeover/Onboarding/Onboarding.php:339
 #, php-format
 msgid "the official UPayments plugin (%s) is active; the copy is verified but the store was not switched."
 msgstr "إضافة UPayments الرسمية (%s) مفعّلة؛ تم التحقق من النسخة لكن المتجر لم يُنقل."
 
 #. translators: %s: the official plugin's basename, e.g. upayments/UPayments.php.
-#: src/Takeover/Onboarding/Onboarding.php:332
+#: src/Takeover/Onboarding/Onboarding.php:341
 #, php-format
 msgid "the official UPayments plugin (%s) is active; nothing was rolled back."
 msgstr "إضافة UPayments الرسمية (%s) مفعّلة؛ لم يُتراجع عن أي شيء."
 
 #. translators: %s: the official plugin's basename, e.g. upayments/UPayments.php.
-#: src/Takeover/Onboarding/Onboarding.php:354
+#: src/Takeover/Onboarding/Onboarding.php:363
 #, php-format
 msgid "Deactivate the plugin named \"UPayments\" (by UPayments Company), not \"SUPCheckout for UPayments\", on the Plugins screen (or run `wp plugin deactivate %s`), then rerun"
 msgstr "عطّل الإضافة المسماة \"UPayments\" (من UPayments Company)، وليس \"SUPCheckout for UPayments\"، من شاشة الإضافات (أو شغّل `wp plugin deactivate %s`)، ثم أعد التشغيل"

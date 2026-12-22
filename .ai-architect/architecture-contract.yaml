@@ -303,9 +303,9 @@ tranches:
     renewal_card_merged_main: e744a088f24675b7c258940830c977b44e5e5cc7
     renewal_card_package_files: 154
     renewal_card_package_sha256: c62eab4904eb1b92c54773e9ff02df20112a0d8128ff7adbcd5dfc7af72122cb
-    renewal_verification_branch: feat/renewal-verification
-    current_package_files: 160
-    current_package_sha256: c8f641cd9fd03e46a0c03cc94cc383591eb00220b3672c6ec05b77bc7e962be5
+    rollback_safety_branch: fix/rollback-safety
+    current_package_files: 156
+    current_package_sha256: 47a8a9fe824d6ca49cff47398c2c1f34d8997a683a208b5294094c1e104d2fd1
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

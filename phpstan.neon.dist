@@ -105,6 +105,7 @@ parameters:
         - src/Subscription/LegacyProductType.php
         - src/Takeover/BackSync.php
         - src/Takeover/BillingTableCopier.php
+        - src/Takeover/BlockedObjects.php
         - src/Takeover/BudgetedSystem.php
         - src/Takeover/CachePurger.php
         - src/Takeover/Cli.php
@@ -153,6 +154,7 @@ parameters:
         - src/Takeover/StaleClaimStore.php
         - src/Takeover/StaleClaims.php
         - src/Takeover/StaleGatewayChoice.php
+        - src/Takeover/StoredObject.php
         - src/Takeover/TakeoverState.php
         - src/Takeover/ThirdPartyTranslator.php
         - src/Takeover/UserMetaCopier.php

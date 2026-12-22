@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Subscription;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Takeover\CopyRemoval;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\OrderCopier;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -17,9 +18,9 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  *
  * A rollback leaves only one of the two copies. It lists every order that has a copy to remove
  * and whose billing values differ in its own progress before it switches (Rollback, TakeoverState::ROLLBACK_DIFFERED), and the clean-up
- * writes the record (RECORD_META, which no takeover step copies or removes) in the same save
- * that removes the copy. An order that cannot be saved keeps both copies and stays on the list
- * while the clean-up is open. found() is true for a listed or recorded order until a person
+ * writes the record (RECORD_META, which no takeover step copies or removes) and reads it back
+ * before it removes the copy. An order that cannot be saved keeps both copies and stays on the
+ * list while the clean-up is open. found() is true for a listed or recorded order until a person
  * settles it: no later state of its copies proves anything.
  *
  * Once the rollback has read an order, SUPCheckout itself may change the old name, so from then
@@ -58,23 +59,30 @@ final class BillingStateDivergence {
     }
 
     /**
-     * Adds the record in memory; the caller saves it together with the removal of the copy.
+     * Adds the record in memory; the caller saves it before it removes a copy.
      *
      * @param \WC_Order $order Order, under its lock.
-     * @return bool Whether it changed. False when there is a record already and no other difference.
+     * @return bool Whether it changed.
      */
     public static function add_record($order) {
-        $record = self::json(self::copies($order));
+        if (!self::needs_record($order)) {
+            return false;
+        }
+        $order->add_meta_data(self::RECORD_META, self::json(self::copies($order)));
+        return true;
+    }
+
+    /**
+     * @param \WC_Order $order Order.
+     * @return bool False when there is a record already and no other difference.
+     */
+    public static function needs_record($order) {
         $rows = (array) OrderCopier::values($order, self::RECORD_META);
         $unrecorded = array_filter(self::FIELDS, static function ($legacy) use ($order) {
             $new = OrderCopier::values($order, Keys::order_meta()[$legacy]);
             return $new !== array() && $new !== OrderCopier::values($order, $legacy);
         });
-        if ($rows !== array() && ($unrecorded === array() || in_array($record, $rows, true))) {
-            return false;
-        }
-        $order->add_meta_data(self::RECORD_META, $record);
-        return true;
+        return $rows === array() || ($unrecorded !== array() && !in_array(self::json(self::copies($order)), $rows, true));
     }
 
     /**
@@ -96,20 +104,20 @@ final class BillingStateDivergence {
      * back also after an exception: the caller drops the later date next.
      *
      * @param \WC_Order $order Order, under its lock.
-     * @return bool False when there is a later date that is not recorded.
+     * @return array{ok:bool, exception?:string} Not ok when there is a later date that is not
+     *                                           recorded; exception: the class of what save() threw.
      */
     public static function record_later_date($order) {
         if (!self::has_later_date($order) || !self::add_record($order)) {
-            return true;
+            return array('ok' => true);
         }
         $record = self::json(self::copies($order));
-        try {
-            $order->save();
-        } catch (\Throwable $e) {
-            unset($e); // What is stored decides.
-        }
+        $exception = CopyRemoval::save($order);
         $saved = wc_get_order($order->get_id());
-        return is_object($saved) && in_array($record, (array) OrderCopier::values($saved, self::RECORD_META), true);
+        if (is_object($saved) && in_array($record, (array) OrderCopier::values($saved, self::RECORD_META), true)) {
+            return array('ok' => true); // What is stored decides.
+        }
+        return array('ok' => false) + ($exception === null ? array() : array('exception' => $exception));
     }
 
     /**

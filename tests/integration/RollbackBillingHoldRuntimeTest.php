@@ -133,7 +133,7 @@ try {
     $product->set_regular_price('10.00');
     $product->save();
     $created[] = $product;
-    /** @param array<string, string> $change Meta key => value, on top of two equal copies. */
+    /** @param array<string, string|null> $change Meta key => value, on top of two equal copies. */
     $parent = static function (array $change) use ($product, &$created) {
         $order = wc_create_order();
         $order->add_product($product, 1);
@@ -149,7 +149,7 @@ try {
             Keys::update_order_meta($order, $key, $value);
         }
         foreach ($change as $key => $value) {
-            $order->update_meta_data($key, $value);
+            $value === null ? $order->delete_meta_data($key) : $order->update_meta_data($key, $value);
         }
         $order->set_date_paid('2026-10-01 09:00:00');
         $order->set_status('processing');
@@ -162,19 +162,22 @@ try {
     $unreadable = $parent(array('_supcheckout_subscription_status' => array('x')));
     $stuck = $parent(array('_supcheckout_last_billed_at' => '2026-12-01 09:00:00'));
     $after_stuck = $parent(array('_supcheckout_last_billed_at' => '2026-12-01 09:00:00'));
+    $only_new = $parent(array('_supcheckout_last_billed_at' => '2026-12-01 09:00:00', '_upay_last_billed_at' => null));
     $equal = $parent(array());
     supcheckout_cert_assert($pass($later, '2026-12-20 09:00:00') === 'not_due' && $claims($later) === array(), 'the cycle is not due before the rollback, so nothing holds it');
 
     // Another plugin's hook throws before this one order is saved; WooCommerce swallows that.
-    $refuse = static function ($order) use ($stuck) {
-        if ($order->get_id() === $stuck) {
+    $refuse = static function ($order) use ($stuck, $only_new) {
+        if (in_array($order->get_id(), array($stuck, $only_new), true)) {
             throw new Exception('third party');
         }
     };
     add_action('woocommerce_before_order_object_save', $refuse);
     $result = (new Rollback(null, $system))->run();
     supcheckout_cert_assert($result['error'] === 'removal_unsettled' && TakeoverState::get()['status'] === 'rolled_back', 'the store is rolled back, only the clean-up is open: ' . wp_json_encode($result));
-    supcheckout_cert_assert(in_array('order_meta:' . $stuck . '/_upay_last_billed_at', array_column($result['conflicts'], 'path'), true), 'the order that cannot be saved is named');
+    supcheckout_cert_assert(in_array('order_meta:' . $stuck . '/_upay_last_billed_at', array_column($result['conflicts'], 'path'), true), 'its difference is reported');
+    supcheckout_cert_assert($result['report']['blocked']['orders']['ids'] === array($stuck, $only_new), 'the orders that cannot be saved are named: ' . wp_json_encode($result['report']));
+    supcheckout_cert_assert(wc_get_order($only_new)->get_meta('_supcheckout_last_billed_at') === '2026-12-01 09:00:00', 'a date that is only under the new name stays there');
     $order = wc_get_order($stuck);
     supcheckout_cert_assert($order->get_meta('_supcheckout_last_billed_at') === '2026-12-01 09:00:00' && $order->get_meta(BillingStateDivergence::RECORD_META) === '', 'it keeps both copies');
     supcheckout_cert_assert($pass($stuck, '2026-12-22 09:00:00') === 'held', 'and its cycle is held');
@@ -197,6 +200,9 @@ try {
     supcheckout_cert_assert($requests === array(), 'nothing was sent to UPayments: ' . wp_json_encode($requests));
     supcheckout_cert_assert(count(wc_get_order($stuck)->get_meta(BillingStateDivergence::RECORD_META, false)) === 1 && wc_get_order($stuck)->get_meta('_supcheckout_last_billed_at') === '', 'the order that could not be saved is recorded and cleaned up now');
     supcheckout_cert_assert($pass($stuck, '2026-12-22 09:00:00') === 'held' && count($notes($stuck)) === 1, 'it stays held, with one note');
+    $order = wc_get_order($only_new);
+    supcheckout_cert_assert($order->get_meta('_upay_last_billed_at') === '2026-12-01 09:00:00' && $order->get_meta('_supcheckout_last_billed_at') === '', 'the date that was only under the new name is moved');
+    supcheckout_cert_assert(count($order->get_meta(BillingStateDivergence::RECORD_META, false)) === 1 && $pass($only_new, '2027-01-10 09:00:00') === 'held', 'and its cycle is held');
     $record = json_decode((string) wc_get_order($later)->get_meta(BillingStateDivergence::RECORD_META), true);
     supcheckout_cert_assert($record === array('_upay_last_billed_at' => array(array('2026-11-01 09:00:00'), array('2026-12-01 09:00:00'))), 'the removed date stays readable: ' . wp_json_encode($record));
 

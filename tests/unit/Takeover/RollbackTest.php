@@ -876,7 +876,7 @@ final class RollbackTest extends TestCase {
         $this->seed_cut_over();
         $this->system->on_step = static function ($step) {
             if ($step === 'cron_restored') {
-                $GLOBALS['supcheckout_test_status_orders'][7]->fail_next_save = true;
+                $GLOBALS['supcheckout_test_status_orders'][7]->error_saves = 1000;
             }
         };
 
@@ -886,6 +886,7 @@ final class RollbackTest extends TestCase {
         self::assertSame(TakeoverState::ROLLED_BACK, TakeoverState::get()['status']);
 
         $this->system->on_step = null;
+        $GLOBALS['supcheckout_test_status_orders'][7]->error_saves = 0;
         $again = $this->rollback()->run();
         self::assertTrue($again['ok'], (string) json_encode($again));
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);

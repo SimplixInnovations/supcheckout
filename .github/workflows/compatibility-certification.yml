@@ -254,6 +254,9 @@ jobs:
       - name: R5 callback lifecycle runtime (real Woo)
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/CallbackLifecycleRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
+      - name: Verify the rollback when an order cannot be saved
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/RollbackSafetyRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
+
       - name: Verify single additional-merchant allocation boundary
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/MultiMerchantRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 

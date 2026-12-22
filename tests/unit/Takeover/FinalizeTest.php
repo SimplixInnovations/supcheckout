@@ -384,10 +384,10 @@ final class FinalizeTest extends TestCase {
         }
     }
 
-    public function test_a_save_that_fails_mid_batch_stops_the_removal_and_a_rerun_resumes_it(): void {
+    public function test_an_order_that_cannot_be_saved_leaves_the_removal_open_and_a_rerun_completes_it(): void {
         $order = $this->seed_cut_over();
         self::age(31);
-        $order->fail_next_save = true;
+        $order->error_saves = 1000;
 
         $failed = $this->finalize()->run(false);
 
@@ -395,6 +395,8 @@ final class FinalizeTest extends TestCase {
         self::assertSame(TakeoverState::FINALIZED, TakeoverState::get()['status']);
         self::assertTrue(Finalize::pending(TakeoverState::get()));
         self::assertSame(array('pay-7'), $order->persisted_values('UPayments_PaymentID'), 'the failed save left the order as it was');
+
+        $order->error_saves = 0;
 
         $result = $this->finalize()->run(false);
 

@@ -173,6 +173,7 @@ final class TakeoverDivergenceHoldTest extends TestCase {
 
         self::assertSame($error, $result['error']);
         self::assertContains('order_meta:70/_upay_last_billed_at', array_column($result['conflicts'], 'path'));
+        self::assertSame(array(self::PARENT), $result['report']['blocked']['orders']['ids']);
         self::assertSame('rolled_back', TakeoverState::get()['status']);
         self::assertSame(array('2026-02-05 00:00:00'), \WC_Order::$saved[self::PARENT]['meta'][self::NEW_BILLED]);
         self::assertArrayNotHasKey(self::RECORD, \WC_Order::$saved[self::PARENT]['meta']);
@@ -189,7 +190,6 @@ final class TakeoverDivergenceHoldTest extends TestCase {
     public static function failing_saves(): array {
         return array(
             'every save throws' => array('\\' . self::class . '::throws', 'removal_incomplete'),
-            'one save throws' => array('\\' . self::class . '::throws_once', 'removal_incomplete'),
             'every save reports success and stores nothing' => array('\\' . self::class . '::loses', 'removal_unsettled'),
         );
     }
@@ -198,9 +198,46 @@ final class TakeoverDivergenceHoldTest extends TestCase {
         $order->on_save = static function () { throw new \TypeError('third party'); };
     }
 
-    public static function throws_once(FakeCrudObject $order): void { $order->fail_next_save = true; }
+    public static function loses(FakeCrudObject $order): void { $order->lose_saves = PHP_INT_MAX; }
 
-    public static function loses(FakeCrudObject $order): void { $order->lose_saves = true; }
+    public function test_one_save_that_throws_is_repeated_by_the_same_rollback(): void {
+        $store = self::cut_over_for_real();
+        self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
+
+        $result = self::with_takeover_order(static function ($order) use ($store) {
+            $order->fail_next_save = true;
+            return (new Rollback($store, self::official_is_off()))->run();
+        });
+
+        self::assertNull($result['error']);
+        self::assertArrayNotHasKey(self::NEW_BILLED, \WC_Order::$saved[self::PARENT]['meta']);
+        self::assertCount(1, \WC_Order::$saved[self::PARENT]['meta'][self::RECORD]);
+        self::use_table($store, 'legacy');
+        self::assert_held_for_good();
+    }
+
+    /** The only billing date is under the new name: neither it nor the difference may get lost. */
+    public function test_a_date_without_an_old_copy_that_cannot_be_saved_is_named_and_held(): void {
+        $store = self::cut_over_for_real();
+        self::set_copies(array(self::BILLED => null, self::NEW_BILLED => '2026-01-05 00:00:00'));
+
+        $result = self::with_takeover_order(static function ($order) use ($store) {
+            $order->lose_saves = PHP_INT_MAX;
+            return (new Rollback($store, self::official_is_off()))->run();
+        });
+
+        self::assertSame(array('removal_unsettled', 'rolled_back'), array($result['error'], TakeoverState::get()['status']));
+        self::assertSame(array(self::PARENT), $result['report']['blocked']['orders']['ids']);
+        self::assertSame(array('2026-01-05 00:00:00'), \WC_Order::$saved[self::PARENT]['meta'][self::NEW_BILLED]);
+
+        self::roll_back($store);
+        self::assertSame(array('2026-01-05 00:00:00'), \WC_Order::$saved[self::PARENT]['meta'][self::BILLED]);
+        self::assertArrayNotHasKey(self::NEW_BILLED, \WC_Order::$saved[self::PARENT]['meta']);
+        self::assertSame(array('{"_upay_last_billed_at":[[],["2026-01-05 00:00:00"]]}'), \WC_Order::$saved[self::PARENT]['meta'][self::RECORD]);
+        self::use_table($store, 'legacy');
+        self::now('2026-02-10 00:00:00');
+        self::assert_held_for_good();
+    }
 
     /** The switch back was refused after the list was saved, and both copies are the same again. */
     public function test_the_list_of_a_rollback_that_did_not_happen_holds_nothing(): void {
@@ -213,7 +250,7 @@ final class TakeoverDivergenceHoldTest extends TestCase {
         self::assertFalse(BillingStateDivergence::found(\wc_get_order(self::PARENT)));
     }
 
-    /** N9: a save that removes the copy and loses the record is noticed, and the order stays held. */
+    /** N9: the copy goes only once the record is stored; until then the order is named and held. */
     public function test_the_clean_up_stays_open_while_the_record_is_missing(): void {
         $store = self::cut_over_for_real();
         self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
@@ -224,7 +261,8 @@ final class TakeoverDivergenceHoldTest extends TestCase {
         });
 
         self::assertSame(array('removal_unsettled', 'rolled_back'), array($result['error'], TakeoverState::get()['status']));
-        self::assertArrayNotHasKey(self::NEW_BILLED, \WC_Order::$saved[self::PARENT]['meta']);
+        self::assertSame(array(self::PARENT), $result['report']['blocked']['orders']['ids']);
+        self::assertSame(array('2026-02-05 00:00:00'), \WC_Order::$saved[self::PARENT]['meta'][self::NEW_BILLED]);
         self::use_table($store, 'legacy');
         self::assert_held_for_good();
 
@@ -235,22 +273,22 @@ final class TakeoverDivergenceHoldTest extends TestCase {
 
     /** N9: a takeover writes over a later date only when the record is really stored. */
     #[DataProvider('lost_records')]
-    public function test_a_takeover_keeps_a_later_date_that_it_cannot_record(string $property, $value): void {
+    public function test_a_takeover_keeps_a_later_date_that_it_cannot_record(string $property, $value, ?string $exception): void {
         self::cut_over_for_real();
         self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
         CutoverTest::state('copying');
 
-        $status = self::with_takeover_order(static function ($order) use ($property, $value) {
+        $copy = self::with_takeover_order(static function ($order) use ($property, $value) {
             $order->$property = $value;
-            return OrderCopier::copy($order, false)['status'];
+            return OrderCopier::copy($order, false);
         });
 
-        self::assertSame(OrderCopier::FAILED, $status);
+        self::assertSame(array(OrderCopier::FAILED, $exception), array($copy['status'], $copy['exception'] ?? null));
         self::assertSame(array('2026-02-05 00:00:00'), \WC_Order::$saved[self::PARENT]['meta'][self::NEW_BILLED]);
     }
 
     public static function lost_records(): array {
-        return array('the save stores nothing' => array('lose_saves', true), 'the record is lost' => array('lose_key', self::RECORD), 'the save throws' => array('fail_next_save', true));
+        return array('the save stores nothing' => array('lose_saves', PHP_INT_MAX, null), 'the record is lost' => array('lose_key', self::RECORD, null), 'the save throws' => array('error_saves', 1, 'TypeError'));
     }
 
     /** N8: a value that cannot be read counts as different. */
