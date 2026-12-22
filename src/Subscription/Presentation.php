@@ -348,7 +348,7 @@ final class Presentation {
                         ? esc_html__('Paused. An earlier automatic charge could not be confirmed: check the UPayments dashboard before you collect this renewal manually or send a payment link.', 'supcheckout')
                         : esc_html__('Paused. Collect this renewal manually or send the customer a payment link.', 'supcheckout'))
                     . '</p>';
-            } elseif (AutoDeductResultVerifier::can_verify_success()) {
+            } elseif ($raw_status !== 'cancelled') {
                 $next_billing_dt = self::next_charge_date($order, $plan, $interval, new \DateTimeImmutable('now'));
                 if ($next_billing_dt !== null) {
                     echo '<p><strong>' . esc_html__('Next Billing Date', 'supcheckout') . ':</strong> ' . esc_html(self::format_date_time($next_billing_dt)) . '</p>';
