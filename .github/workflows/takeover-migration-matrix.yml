@@ -535,10 +535,138 @@ jobs:
       - name: Cut over in one request at 256M with bounded peak memory
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_cutover
 
+  # The owner's live store: the official 3.1.1 has no Secret Key (HMAC) field, so the key can
+  # only be saved after that plugin is deactivated, in SUPCheckout's settings form under the
+  # old names. Every other cell seeds a store that already holds the key.
+  live-switch-path:
+    name: Official 3.1.1 / hpos / live mode, Secret Key saved on the way
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: wordpress
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      SUPCHECKOUT_MATRIX_OFFICIAL_VERSION: '3.1.1'
+      SUPCHECKOUT_MATRIX_STORAGE: hpos
+      SUPCHECKOUT_MATRIX_WCML: 'no'
+      WP_CLI_BIN: /tmp/wp-cli.phar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.MATRIX_SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Set up PHP 8.3
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2.40.0
+        with:
+          php-version: '8.3'
+          extensions: curl, dom, mbstring, mysqli, zip, posix
+          coverage: none
+          tools: none
+
+      - name: Install pinned WP-CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --connect-timeout 15 --max-time 120 \
+            https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar -o /tmp/wp-cli.phar
+          echo 'ce34ddd838f7351d6759068d09793f26755463b4a4610a5a5c0a97b68220d85c  /tmp/wp-cli.phar' | sha256sum -c -
+          chmod +x /tmp/wp-cli.phar
+
+      - name: Install WordPress, WooCommerce and the official plugin 3.1.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/install-wp-test-environment.sh "$WP_VERSION" "$WC_VERSION" "$RUNNER_TEMP/wordpress"
+          wp() { /tmp/wp-cli.phar "$@" --path="$RUNNER_TEMP/wordpress"; }
+          wp config set DISABLE_WP_CRON true --raw
+          wp option update woocommerce_coming_soon no
+          wp option update woocommerce_custom_orders_table_enabled yes
+          wp option update woocommerce_custom_orders_table_data_sync_enabled no
+          bash tests/integration/takeover-matrix.sh sinkhole "$RUNNER_TEMP/wordpress"
+          mkdir -p "$RUNNER_TEMP/wordpress/wp-content/mu-plugins" "$RUNNER_TEMP/matrix"
+          cp tests/integration/fixtures/takeover-matrix-mu-plugin.php "$RUNNER_TEMP/wordpress/wp-content/mu-plugins/supcheckout-takeover-matrix.php"
+          echo "SUPCHECKOUT_MATRIX_DIR=$RUNNER_TEMP/matrix" >> "$GITHUB_ENV"
+          bash tests/integration/takeover-matrix.sh install-official "$RUNNER_TEMP/wordpress" 0916b6d8b7adcbf02983e534db1c89bf6029f143 75cb86737e84f7a81a43b774bc976f0d0bddcc5081eda26deae2b032e810b1d1 3.1.1
+          wp plugin activate upayments
+          bash tests/integration/takeover-matrix.sh start-server "$RUNNER_TEMP/wordpress"
+
+      - name: Seed the official store in live mode, without a Secret Key
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" live_seed
+
+      - name: 1. Activate SUPCheckout (paused); preflight and run --yes are blocked by the missing key alone
+        shell: bash
+        run: |
+          set -euo pipefail
+          /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
+          bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" live_blocked
+
+      - name: 2. The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
+
+      - name: 2. SUPCheckout runs under the old names without a key; a notification is kept
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" live_no_key
+
+      - name: 3. Save only the Secret Key in the WooCommerce settings form
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" live_save_key
+
+      - name: 3. The kept notification is settled and a new Charge is signed under the old names
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" live_key_saved
+
+      - name: 5. Change of mind before the switch, the official plugin is activated again
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" activate
+          bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" live_reactivated
+          bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
+
+      - name: 4. Preflight blocks nothing
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" live_ready
+
+      - name: 4. Run --yes copies and cuts over
+        run: bash tests/integration/takeover-matrix.sh run "$RUNNER_TEMP/wordpress"
+
+      - name: 4. Verify the switched store, a new order and the renewal
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" verify
+
+      - name: 4. Legacy-route webhook pays the pending pre-switch order once
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tests/integration/takeover-matrix.sh webhook "$RUNNER_TEMP/wordpress"
+          bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" webhook
+
+      - name: 6. Roll back (the official plugin stays inactive)
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rollback
+
+      - name: 6. The administrator activates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" activate
+
+      - name: 6. Verify the rolled-back store byte for byte
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rolled_back
+
+      - name: 6. Only the Secret Key and what its save normalized differ from the store before step 2
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" live_rolled_back
+
+      - name: Web server log
+        if: ${{ failure() }}
+        run: tail -n 200 "$RUNNER_TEMP/takeover-matrix-http.log" || true
+
   takeover-matrix-gate:
     name: Takeover Migration Matrix Gate
     if: ${{ always() }}
-    needs: [official-matrix, pre-0b-lane, large-store, large-store-web]
+    needs: [official-matrix, pre-0b-lane, large-store, large-store-web, live-switch-path]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -548,6 +676,7 @@ jobs:
           PRE_0B_RESULT: ${{ needs.pre-0b-lane.result }}
           LARGE_RESULT: ${{ needs.large-store.result }}
           LARGE_WEB_RESULT: ${{ needs.large-store-web.result }}
+          LIVE_PATH_RESULT: ${{ needs.live-switch-path.result }}
         shell: bash
         run: |
           set -euo pipefail
@@ -555,3 +684,4 @@ jobs:
           test "$PRE_0B_RESULT" = "success"
           test "$LARGE_RESULT" = "success"
           test "$LARGE_WEB_RESULT" = "success"
+          test "$LIVE_PATH_RESULT" = "success"

@@ -309,6 +309,31 @@ function supcheckout_matrix_fixtures(array $fixtures) {
 }
 
 /**
+ * The authenticated status answer for a captured KNET payment, bound to the order, its
+ * amount and its currency.
+ *
+ * @param WC_Order $order      Order.
+ * @param string   $track      Track ID.
+ * @param string   $payment_id Provider payment ID.
+ * @return array{code:int, body:string} A fixture for `get-payment-status/<track>`.
+ */
+function supcheckout_matrix_captured_status(WC_Order $order, $track, $payment_id) {
+    return array('code' => 201, 'body' => (string) wp_json_encode(array(
+        'status' => true,
+        'data' => array('transaction' => array(
+            'result' => 'CAPTURED',
+            'track_id' => $track,
+            'merchant_requested_order_id' => (string) Keys::read_order_meta($order, 'UPayments_order_id'),
+            'total_price' => wc_format_decimal($order->get_total(), 3),
+            'currency_type' => 'KWD',
+            'reference' => (string) $order->get_id(),
+            'payment_id' => $payment_id,
+            'payment_type' => 'knet',
+        )),
+    )));
+}
+
+/**
  * @param string $option Counter option.
  * @param string $name   Counter.
  * @return int

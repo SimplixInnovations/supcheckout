@@ -28,6 +28,21 @@
  *                 finalize forced after review, with one legacy value made to differ;
  *   finalized     legacy names removed only where they verified equal; the official
  *                 plugin's own data kept and reported (S1).
+ * Live-path lane (official 3.1.1 in live mode, saved without a Secret Key (HMAC), which that
+ * version has no field for; the phases are in lib/takeover-matrix-live.php):
+ *   live_seed         official plugin active: the store above, with two pending orders;
+ *   live_blocked      SUPCheckout paused: preflight blocks for the missing key alone, and
+ *                     `run --yes` refuses and changes nothing;
+ *   live_no_key       after the administrator deactivated the official plugin: SUPCheckout
+ *                     runs under the old names, is not offered, and keeps a notification;
+ *   live_save_key     the key saved through the WooCommerce settings form, in which nothing
+ *                     else changes but what the form normalizes;
+ *   live_key_saved    the hourly check settles the kept notification, and a new order gets a
+ *                     signed Charge under the old names;
+ *   live_reactivated  the administrator changed their mind: the official plugin is back;
+ *   live_ready        official plugin inactive again: preflight blocks nothing.
+ *   Then the official cells' own run, verify, webhook, rollback and rolled_back, and
+ *   live_rolled_back  against the store as it was before the key was saved.
  * Pre-0b SUPCheckout lane: pre0b_seed, pre0b_switch, pre0b_rollback, pre0b_rerun.
  * Large-store cells (A5-02 adds the web-memory walks; the WP-CLI end-to-end switch is kept):
  *   large-store      large_seed, large_copy (WP-CLI copy and verify; it stops before the
@@ -48,6 +63,7 @@
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/lib/takeover-matrix-lib.php';
 require_once __DIR__ . '/fixtures/official-plugin-seed.php';
+require_once __DIR__ . '/lib/takeover-matrix-live.php';
 
 use Simplixi\SUPCheckout\Takeover\CliCommands;
 use Simplixi\SUPCheckout\Takeover\Finalize;
@@ -198,15 +214,21 @@ function supcheckout_matrix_assert_wcml_untouched(array $manifest) {
 }
 
 /**
- * Place an order through the registered gateway after the cutover (stubbed hosted Charge).
+ * Place an order through the registered gateway (stubbed hosted Charge): after the cutover,
+ * or, in the live-path lane, before it under the old names.
  *
- * @param array<string, mixed> $manifest Manifest.
+ * @param array<string, mixed>      $manifest   Manifest.
+ * @param string                    $gateway_id supcheckout after the cutover, upayments before.
+ * @param array<string, mixed>|null $request    Set to the Charge request: url, headers and body.
  * @return int Order id.
  */
-function supcheckout_matrix_place_new_order(array $manifest) {
+function supcheckout_matrix_place_new_order(array $manifest, $gateway_id = 'supcheckout', &$request = null) {
+    $switched = $gateway_id === 'supcheckout';
+    $when = $switched ? 'after cutover' : 'before the switch';
+    $route = $switched ? 'supcheckout' : 'wc_upayments';
     $gateways = WC()->payment_gateways()->payment_gateways();
-    supcheckout_cert_assert(isset($gateways['supcheckout']) && !isset($gateways['upayments']), 'after cutover WooCommerce registers the gateway as supcheckout only: ' . wp_json_encode(array_keys($gateways)));
-    $gateway = $gateways['supcheckout'];
+    supcheckout_cert_assert(isset($gateways[$gateway_id]) && !isset($gateways[$switched ? 'upayments' : 'supcheckout']), $when . ' WooCommerce registers the gateway as ' . $gateway_id . ' only: ' . wp_json_encode(array_keys($gateways)));
+    $gateway = $gateways[$gateway_id];
     if (!WC()->session) {
         WC()->session = new WC_Session_Handler();
         WC()->session->init();
@@ -234,9 +256,10 @@ function supcheckout_matrix_place_new_order(array $manifest) {
         'data' => array('link' => 'https://sandbox.upayments.com/?session_id=matrix-post-cutover'),
     )))));
     $charge_body = null;
-    add_filter('pre_http_request', static function ($preempt, $args, $url) use (&$charge_body) {
+    add_filter('pre_http_request', static function ($preempt, $args, $url) use (&$charge_body, &$request) {
         if (strpos((string) $url, '/api/v1/charge') !== false) {
             $charge_body = isset($args['body']) ? (string) $args['body'] : '';
+            $request = array('url' => (string) $url, 'headers' => isset($args['headers']) ? (array) $args['headers'] : array(), 'body' => $charge_body);
         }
         return $preempt;
     }, 0, 3);
@@ -253,12 +276,12 @@ function supcheckout_matrix_place_new_order(array $manifest) {
                 }
             });
         }
-        supcheckout_cert_assert(strpos($url, 'wc-api=supcheckout') !== false, 'the new Charge carries the supcheckout callback route in ' . $field . ': ' . $url);
+        supcheckout_cert_assert(strpos($url, 'wc-api=' . $route) !== false, 'the new Charge carries the ' . $route . ' callback route in ' . $field . ': ' . $url);
     }
     supcheckout_matrix_flush();
     $placed = wc_get_order($order->get_id());
-    supcheckout_cert_assert($placed->get_payment_method() === 'supcheckout', 'the order placed after cutover has payment_method supcheckout');
-    supcheckout_cert_assert(Keys::read_order_meta($placed, 'UPayments_order_id') !== '' && $placed->get_meta('_supcheckout_provider_order_id') !== '', 'its provider order identity is stored under the new name');
+    supcheckout_cert_assert($placed->get_payment_method() === $gateway_id, 'the order placed ' . $when . ' has payment_method ' . $gateway_id);
+    supcheckout_cert_assert(Keys::read_order_meta($placed, 'UPayments_order_id') !== '' && ($placed->get_meta('_supcheckout_provider_order_id') !== '') === $switched, 'its provider order identity is stored under the ' . ($switched ? 'new name' : 'old name only'));
     return (int) $placed->get_id();
 }
 
@@ -377,19 +400,7 @@ if ($phase === 'verify') {
     // The legacy-route webhook for the pending pre-switch order: the provider status it
     // gets back is authenticated (Bearer, provider host), bound to the order, amount and currency.
     $pending = wc_get_order((int) $manifest['roles']['pending_open_link']);
-    supcheckout_matrix_fixtures(array('get-payment-status/matrix-webhook-track' => array('code' => 201, 'body' => (string) wp_json_encode(array(
-        'status' => true,
-        'data' => array('transaction' => array(
-            'result' => 'CAPTURED',
-            'track_id' => 'matrix-webhook-track',
-            'merchant_requested_order_id' => (string) Keys::read_order_meta($pending, 'UPayments_order_id'),
-            'total_price' => wc_format_decimal($pending->get_total(), 3),
-            'currency_type' => 'KWD',
-            'reference' => (string) $pending->get_id(),
-            'payment_id' => 'matrix-webhook-pay',
-            'payment_type' => 'knet',
-        )),
-    )))));
+    supcheckout_matrix_fixtures(array('get-payment-status/matrix-webhook-track' => supcheckout_matrix_captured_status($pending, 'matrix-webhook-track', 'matrix-webhook-pay')));
     supcheckout_matrix_assert_no_denied_provider_call();
     return;
 }
@@ -902,6 +913,11 @@ if ($phase === 'large_walks') {
     });
     supcheckout_cert_assert(in_array('orders_synced', $rollback['steps'], true) && in_array('rolled_back', $rollback['steps'], true) && ($rollback['ok'] || $rollback['error'] === 'yielded'), 'the budgeted rollback back-syncs every order and transitions: ' . wp_json_encode(array('error' => $rollback['error'], 'steps' => $rollback['steps'])));
     supcheckout_matrix_assert_growth('budgeted Rollback (back-sync of every order)', $growth, $manifest);
+    return;
+}
+
+if (strpos($phase, 'live_') === 0) {
+    supcheckout_matrix_live_phase($phase);
     return;
 }
 
