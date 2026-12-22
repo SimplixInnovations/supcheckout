@@ -42,9 +42,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: UPayments results that are not final, on top of the long payment link fix, built twice, byte-identical. */
-    private const CURRENT_PACKAGE_FILES = 150;
-    private const CURRENT_PACKAGE_SHA256 = '44309ab6570efea9658858296f961c5b2ccb29c3466985246277db357f9f6e2b';
+    /** The current development package: the lost-notification lookup, on top of the pending-payment results fix, built twice, byte-identical. */
+    private const CURRENT_PACKAGE_FILES = 151;
+    private const CURRENT_PACKAGE_SHA256 = '726ff62a774a15ec2c35a1d160cd94c1d8a9b244ebe6005fe2f1f189c47e1617';
+    /** The pending-payment results package (#252); history once the lost-notification lookup changed distributable bytes. */
+    private const NONTERMINAL_PACKAGE_FILES = 150;
+    private const NONTERMINAL_PACKAGE_SHA256 = '44309ab6570efea9658858296f961c5b2ccb29c3466985246277db357f9f6e2b';
+    /** PR #252 squash-merged the pending-payment results fix to main. */
+    private const NONTERMINAL_MERGED_MAIN = 'MERGE252SHA';
+    private const NONTERMINAL_MERGED_MAIN_SHORT = 'MERGE252SHORT';
     /** The long payment link package (#251); history once the pending-payment results fix changed distributable bytes. */
     private const PAYMENT_LINK_PACKAGE_FILES = 149;
     private const PAYMENT_LINK_PACKAGE_SHA256 = '6db6fa7095bc5eaa0ad5f24d913279781756172e0fb75297812f16459e3a8e49';
@@ -74,7 +80,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last change of the current package that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the pending-payment results fix (results UPayments has not marked as final are checked again, and a final result is never replaced by an older answer that is not final)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the lost-notification lookup (when neither the UPayments notification nor the customer\'s return arrives, the payment session of the accepted Charge is looked up and checked with the authenticated status check; the lookup answer never marks an order paid or failed)';
+    /** The last change of the pending-payment results package that changed distributable bytes. */
+    private const NONTERMINAL_PACKAGE_LAST_BYTE_CHANGE = 'the pending-payment results fix (results UPayments has not marked as final are checked again, and a final result is never replaced by an older answer that is not final)';
     /** The last change of the long payment link package that changed distributable bytes. */
     private const PAYMENT_LINK_PACKAGE_LAST_BYTE_CHANGE = 'the long payment link fix (payment links returned by UPayments accepted up to 2048 characters, was 250; an accepted Charge without a usable link recorded on the order without replacing an earlier attempt, with a private order note)';
     /** The last change of the readiness package that changed distributable bytes. */
@@ -1130,9 +1138,14 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** UPayments results that are not final: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** Payments whose notification and return never arrived: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringContainsString(
+            'Historical pending-payment results package (#252, superseded by the lost-notification lookup package; merged to `main` as `' . self::NONTERMINAL_MERGED_MAIN_SHORT . '`): **' . self::NONTERMINAL_PACKAGE_FILES . ' files**, SHA-256 `' . self::NONTERMINAL_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change of the pending-payment results package that changed distributable bytes:** ' . self::NONTERMINAL_PACKAGE_LAST_BYTE_CHANGE, $release);
         self::assertStringContainsString(
             'Historical long payment link package (#251, superseded by the pending-payment results package; merged to `main` as `' . self::PAYMENT_LINK_MERGED_MAIN_SHORT . '`): **' . self::PAYMENT_LINK_PACKAGE_FILES . ' files**, SHA-256 `' . self::PAYMENT_LINK_PACKAGE_SHA256 . '`',
             $release
@@ -1198,6 +1211,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    nonterminal_results_merged_main: ' . self::NONTERMINAL_MERGED_MAIN, $contract);
+        self::assertStringContainsString('    nonterminal_results_package_files: ' . self::NONTERMINAL_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    nonterminal_results_package_sha256: ' . self::NONTERMINAL_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    payment_link_length_merged_main: ' . self::PAYMENT_LINK_MERGED_MAIN, $contract);
         self::assertStringContainsString('    payment_link_length_package_files: ' . self::PAYMENT_LINK_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    payment_link_length_package_sha256: ' . self::PAYMENT_LINK_PACKAGE_SHA256, $contract);
