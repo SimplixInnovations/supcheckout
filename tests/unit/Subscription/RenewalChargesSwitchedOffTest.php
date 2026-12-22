@@ -75,6 +75,18 @@ final class RenewalChargesSwitchedOffTest extends TestCase {
         self::assertSame(array(RenewalSettlement::JOB), array_values(array_unique(array_column($GLOBALS['supcheckout_as_calls']['scheduled'], 'hook'))), 'and no next charge is queued');
     }
 
+    /** The rest of the hourly tick goes on. */
+    public function test_a_table_that_cannot_be_searched_stops_nothing_else(): void {
+        $GLOBALS['wpdb'] = new class() {
+            /** @var string */
+            public $prefix = 'wp_';
+        };
+
+        RenewalSettlement::queue_lost();
+
+        self::assertSame(array(), $GLOBALS['supcheckout_as_calls']['scheduled']);
+    }
+
     #[DataProvider('settings')]
     public function test_a_charge_of_an_earlier_version_is_left_as_it_is(string $setting): void {
         self::charge_of_an_earlier_version('dispatching');
