@@ -46,7 +46,7 @@ final class WordPressPersonalDataStore implements PersonalDataStore {
         if (!function_exists('wc_get_orders')) {
             return array();
         }
-        return RenewalCardBaseline::charged_order_ids((int) $user_id, $old ? '<' : '>=', RenewalCardBaseline::needed_since(), (int) $limit) ?? array();
+        return RenewalCardBaseline::charged_order_ids((int) $user_id, $old ? '<' : '>=', RenewalCardBaseline::needed_since(), (int) $limit);
     }
 
     public function order($order_id) {

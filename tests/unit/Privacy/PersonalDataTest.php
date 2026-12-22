@@ -439,6 +439,27 @@ final class PersonalDataTest extends TestCase {
         }
         return $out;
     }
+
+    /** @return array<string, array{0: int}> */
+    public static function payment_time_searches() {
+        return array('old times' => array(1), 'recent times' => array(0));
+    }
+
+    /** @param int $old Which search fails. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('payment_time_searches')]
+    public function test_a_failed_payment_time_search_is_reported_and_ends_the_erase($old) {
+        $store = new FakeStore();
+        $store->failed_searches = array($old => true);
+
+        $result = PersonalData::erase_with($store, 'shopper@example.test', 1);
+
+        $this->assertTrue($result['done']);
+        $this->assertTrue($result['items_retained']);
+        $this->assertSame(
+            array('Could not remove every time of the shopper\'s UPayments payments. Run the erase tool again.'),
+            $result['messages']
+        );
+    }
 }
 
 final class FakeStore implements PersonalDataStore {
@@ -452,6 +473,8 @@ final class FakeStore implements PersonalDataStore {
     public $other_orders = array();
     /** @var list<int> Orders with payment times that cannot be loaded. */
     public $unreadable = array();
+    /** @var array<int, bool> Payment-time searches that fail, by $old (1 or 0). */
+    public $failed_searches = array();
     /** @var bool */
     public $official_evidence = true;
     /** @var int */
@@ -477,6 +500,9 @@ final class FakeStore implements PersonalDataStore {
     }
 
     public function charged_order_ids($user_id, $old, $limit) {
+        if (isset($this->failed_searches[(int) $old])) {
+            return null;
+        }
         $ids = $this->unreadable;
         foreach ($this->orders + $this->other_orders as $id => $order) {
             foreach ($order->meta['_supcheckout_token_charge_v1_' . $user_id] ?? array() as $time) {

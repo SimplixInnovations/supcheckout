@@ -34,7 +34,7 @@ interface PersonalDataStore {
      * @param int  $user_id Paying user.
      * @param bool $old     True: times no card check needs any more. False: the recent ones.
      * @param int  $limit   Most orders to return.
-     * @return list<int>
+     * @return list<int>|null Null when the search failed.
      */
     public function charged_order_ids($user_id, $old, $limit);
 

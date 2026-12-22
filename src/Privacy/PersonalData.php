@@ -206,7 +206,9 @@ final class PersonalData {
     /**
      * When this shopper paid with the customer token: one bounded batch of orders per request,
      * after the shopper's own orders. The orders can belong to somebody else; nothing else on
-     * them is touched. Recent times stay, because an open card check can still need them.
+     * them is touched, though saving has WooCommerce's usual effects (modified date, update hook).
+     * Recent times stay, because an open card check can still need them. A search that fails is
+     * reported, never read as "nothing left".
      *
      * @param PersonalDataStore    $store   Store.
      * @param int                  $user_id The shopper's account.
@@ -215,7 +217,7 @@ final class PersonalData {
      */
     private static function erase_payment_times(PersonalDataStore $store, $user_id, array $result) {
         $ids = $store->charged_order_ids($user_id, true, self::PAGE_SIZE);
-        foreach ($ids as $order_id) {
+        foreach ($ids ?? array() as $order_id) {
             $order = $store->order($order_id);
             if ($order !== null && RenewalCardBaseline::forget_old_charges($order, $user_id)) {
                 $order->save();
@@ -224,16 +226,17 @@ final class PersonalData {
         }
         // WordPress asks for the next page until it is done, so a batch that did not change
         // anything has to end it.
-        $left = $ids === array() ? array() : $store->charged_order_ids($user_id, true, self::PAGE_SIZE);
-        if ($left !== array() && $left !== $ids) {
+        $left = $ids === null || $ids === array() ? $ids : $store->charged_order_ids($user_id, true, self::PAGE_SIZE);
+        if ($left !== null && $left !== array() && $left !== $ids) {
             $result['done'] = false;
             return $result;
         }
-        if ($left !== array()) {
+        $recent = $store->charged_order_ids($user_id, false, 1);
+        if ($left !== array() || $recent === null) {
             $result['items_retained'] = true;
             $result['messages'][] = __('Could not remove every time of the shopper\'s UPayments payments. Run the erase tool again.', 'supcheckout');
         }
-        if ($store->charged_order_ids($user_id, false, 1) !== array()) {
+        if ($recent !== null && $recent !== array()) {
             $result['items_retained'] = true;
             $result['messages'][] = __('Kept the times of the shopper\'s UPayments payments in the last 7 days: an unfinished check of a renewal card may still need them. Run the erase tool again after 7 days to remove them.', 'supcheckout');
         }
