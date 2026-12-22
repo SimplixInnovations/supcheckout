@@ -2902,6 +2902,13 @@ namespace {
     $nt_recheck($nt_id, $nt_tx($order, 'CANCELED', true));
     same(array($order->get_status(), $nt_scheduled($nt_id), $order->get_meta($nt_final_meta)), array('cancelled', false, 1), 'NT-6 a cancellation that becomes final cancels the order and ends the re-checks');
 
+    // An order that was already cancelled (by the merchant, or by WooCommerce's unpaid-order
+    // timeout) is not turned into a failed one by the customer's cancellation.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->status = 'cancelled';
+    $out = $nt_webhook($gateway, $order, $nt_tx($order, 'CANCELED', false));
+    same(array($out['state'], $order->get_status(), $order->update_status_calls, $nt_scheduled($nt_id)), array('cancelled', 'cancelled', 0, true), 'NT-6 a cancellation that is not final leaves an already cancelled order cancelled');
+
     // NT-7: the sweep's order selection holds on both WooCommerce order storages.
     foreach (array(false, true) as $nt_hpos) {
         $gateway = $u2_reset();

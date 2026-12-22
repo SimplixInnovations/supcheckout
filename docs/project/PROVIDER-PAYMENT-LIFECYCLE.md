@@ -200,7 +200,7 @@ The documentation does not say what a missing flag means, and the sandbox has be
 What SUPCheckout does with it:
 
 - **Source.** Only `StatusVerifier` reads the flag, from the authenticated Get Payment Status response, and only JSON `true` counts. A missing flag, `1` or `"true"` is not final. The webhook body is never read for it.
-- **A negative result that is not final** fails the order at once, and the customer sees the same page and message as before. It then stays in the bounded re-checks and the hourly sweep. A cancellation fails the WooCommerce order instead of cancelling it, so the customer can pay it again and the sweep still covers it. A later re-check never moves an order that someone has moved on since.
+- **A negative result that is not final** fails the order at once, and the customer sees the same page and message as before. It then stays in the bounded re-checks and the hourly sweep. A cancellation fails the WooCommerce order instead of cancelling it, so the customer can pay it again and the sweep still covers it (an order that is already cancelled stays cancelled). A later re-check never moves an order that someone has moved on since.
 - **Leaving the sweep.** The sweep parks such an order at its first answer that is still negative at least 45 minutes after the first one (the 30-minute link plus the KNET settling time, rounded up). An earlier answer does not end the checks, because the payment could still be captured.
 - **A final negative result** fails or cancels the order and ends the checks.
 - **A final result is never replaced** by a later answer that is not final, and such an answer starts no new checks.

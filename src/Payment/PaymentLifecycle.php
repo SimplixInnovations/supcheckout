@@ -1808,7 +1808,8 @@ final class PaymentLifecycle {
      */
     private static function settle_negative($order, $track_id, $classification, $provider_result, $is_final) {
         $shown = $classification === ProviderResult::CANCELLED ? 'cancelled' : 'failed';
-        $target = $is_final ? $shown : 'failed';
+        // An order that is already cancelled stays cancelled when the customer cancels.
+        $target = $is_final || (string) $order->get_status() === $shown ? $shown : 'failed';
         $seen_before = (string) $order->get_meta(self::NEGATIVE_SINCE_META) !== '';
         if (!$is_final && !$seen_before) {
             $order->update_meta_data(self::NEGATIVE_SINCE_META, time());
