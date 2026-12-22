@@ -348,6 +348,29 @@ final class ReconciliationSweepTest extends TestCase {
         }
     }
 
+    /** Review R4: many entries can expire at once with no lookup left over. */
+    public function test_a_full_upkeep_batch_goes_on_in_a_follow_up(): void {
+        $this->load_lost_callback_fixture();
+        foreach (array(49 => 0, 51 => 1) as $orders => $follow_ups) {
+            \supcheckout_test_reset_lost_callback();
+            \supcheckout_sweep_test_reset();
+            for ($id = 1; $id <= $orders; $id++) {
+                self::charged_order($id, time() + 600, array('status' => 'cancelled'), array('charged_at' => time() - 172800 - $id));
+            }
+            $stored = static function () {
+                return count(array_filter(\SUPCheckout_Test_Lost_Callback_Order::$saved, static function ($order) { return isset($order['meta'][ChargeLookup::ENTRIES_META]); }));
+            };
+
+            ReconciliationSweep::run();
+            self::assertSame(max(0, $orders - 50), $stored());
+            self::assertCount($follow_ups, $GLOBALS['supcheckout_sweep_test']['follow_ups'], $orders . ' orders');
+
+            ReconciliationSweep::run('lookups');
+            self::assertSame(0, $stored());
+            self::assertCount($follow_ups, $GLOBALS['supcheckout_sweep_test']['follow_ups'], 'nothing is left');
+        }
+    }
+
     /** Review H1: 192 and 480 abandoned payment pages a day, for ten days. */
     public function test_abandoned_payments_never_stop_the_lookups(): void {
         $this->load_simulation();
