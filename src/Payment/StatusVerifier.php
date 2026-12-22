@@ -61,6 +61,29 @@ final class StatusVerifier {
             return $result;
         }
 
+        $answer = self::lookup($gateway, $track_id, $source);
+        if (!is_array($answer['transaction'])) {
+            return $answer;
+        }
+
+        $bound = self::bind_transaction($gateway, $order, $track_id, $answer['transaction'], $expected_requested_order_id);
+        $bound['authenticated'] = true;
+        return $bound;
+    }
+
+    /**
+     * The authenticated answer about one track, not bound to anything yet: the caller must
+     * prove which payment it is about.
+     *
+     * @param mixed  $gateway  Defensive active-gateway boundary value.
+     * @param mixed  $track_id Provider status cursor.
+     * @param string $source   See verify().
+     * @return array `transaction` is set only for a valid answer; `reason` says why it is not.
+     */
+    public static function lookup($gateway, $track_id, $source = 'reconcile') {
+        if (!is_object($gateway) || !method_exists($gateway, 'getAPIUrl')) {
+            return self::base_result('invalid_request');
+        }
         $track_id = self::normalize_track_id($track_id);
         if ($track_id === null) {
             return self::base_result('invalid_track_id');
@@ -78,14 +101,7 @@ final class StatusVerifier {
             return self::base_result('status_url_invalid');
         }
 
-        $answer = self::fetch_transaction($gateway, $url, $source);
-        if (!is_array($answer['transaction'])) {
-            return $answer;
-        }
-
-        $bound = self::bind_transaction($gateway, $order, $track_id, $answer['transaction'], $expected_requested_order_id);
-        $bound['authenticated'] = true;
-        return $bound;
+        return self::fetch_transaction($gateway, $url, $source);
     }
 
     /**
@@ -266,55 +282,12 @@ final class StatusVerifier {
             return $result;
         }
 
-        // UPayments explicitly documents NULL/processing-style result states as
-        // non-terminal. Result must therefore be present, but null is a valid
-        // fail-closed INDETERMINATE value. All identity/binding fields remain
-        // mandatory and non-empty.
-        if (!array_key_exists('result', $transaction)) {
-            $result['reason'] = 'missing_field_result';
-            return $result;
-        }
-        if ($transaction['result'] !== null && !is_string($transaction['result'])) {
-            $result['reason'] = 'result_not_string_or_null';
-            return $result;
-        }
-
-        $required = array(
-            'track_id',
-            'merchant_requested_order_id',
-            'total_price',
-            'currency_type',
-            'reference',
-        );
-        foreach ($required as $field) {
-            if (!array_key_exists($field, $transaction)
-                || !is_scalar($transaction[$field])
-                || (string) $transaction[$field] === ''
-            ) {
-                $result['reason'] = 'missing_field_' . $field;
-                return $result;
-            }
-        }
-
-        if ((string) $transaction['track_id'] !== $track_id) {
-            $result['reason'] = 'binding_track_id';
-            return $result;
-        }
-
         $local_upay_order_id = $expected_requested_order_id === null
             ? Keys::read_order_meta($order, 'UPayments_order_id')
             : $expected_requested_order_id;
-        if (!is_string($local_upay_order_id) || $local_upay_order_id === '') {
-            $result['reason'] = 'missing_local_upay_order_id';
-            return $result;
-        }
-        if ((string) $transaction['merchant_requested_order_id'] !== $local_upay_order_id) {
-            $result['reason'] = 'binding_merchant_requested_order_id';
-            return $result;
-        }
-
-        if ((string) $transaction['reference'] !== (string) $order->get_id()) {
-            $result['reason'] = 'binding_reference';
+        $other = self::identity_mismatch($transaction, $track_id, $local_upay_order_id, (string) $order->get_id());
+        if ($other !== null) {
+            $result['reason'] = $other;
             return $result;
         }
 
@@ -373,6 +346,98 @@ final class StatusVerifier {
             return $result;
         }
 
+        return self::classified($result, $transaction);
+    }
+
+    /**
+     * Binds an answer to one automatic renewal charge by what was recorded before the charge
+     * was sent. It needs no order: the renewal order may have been edited or deleted since.
+     *
+     * @param mixed  $transaction       Provider transaction payload.
+     * @param string $track_id          The track asked about.
+     * @param string $provider_order_id The order.id that was sent.
+     * @param string $reference         The reference that was sent.
+     * @param string $amount            The amount that was sent.
+     * @param string $currency          The currency that was sent.
+     * @return array Authenticated binding result.
+     */
+    public static function bind_charge($transaction, $track_id, $provider_order_id, $reference, $amount, $currency) {
+        $result = self::base_result('binding_invalid');
+        $result['authenticated'] = true;
+        if (!is_array($transaction)) {
+            return $result;
+        }
+        $other = self::identity_mismatch($transaction, $track_id, $provider_order_id, $reference);
+        if ($other !== null) {
+            $result['reason'] = $other;
+            return $result;
+        }
+        if ($currency === '' || strtoupper(trim((string) $transaction['currency_type'])) !== strtoupper(trim($currency))) {
+            $result['reason'] = 'binding_currency';
+            return $result;
+        }
+        $paid = self::canonical_decimal($transaction['total_price']);
+        $charged = self::canonical_decimal($amount);
+        if ($paid === null || $charged === null || !hash_equals($charged, $paid)) {
+            $result['reason'] = 'binding_amount';
+            return $result;
+        }
+        return self::classified($result, $transaction);
+    }
+
+    /**
+     * @param array<mixed> $transaction       Provider transaction payload.
+     * @param string       $track_id          The track asked about.
+     * @param mixed        $provider_order_id The order.id that was sent.
+     * @param string       $reference         The reference that was sent.
+     * @return string|null Why the answer is not usable or not about this charge.
+     */
+    private static function identity_mismatch(array $transaction, $track_id, $provider_order_id, $reference) {
+        // UPayments explicitly documents NULL/processing-style result states as
+        // non-terminal. Result must therefore be present, but null is a valid
+        // fail-closed INDETERMINATE value. All identity/binding fields remain
+        // mandatory and non-empty.
+        if (!array_key_exists('result', $transaction)) {
+            return 'missing_field_result';
+        }
+        if ($transaction['result'] !== null && !is_string($transaction['result'])) {
+            return 'result_not_string_or_null';
+        }
+
+        $required = array(
+            'track_id',
+            'merchant_requested_order_id',
+            'total_price',
+            'currency_type',
+            'reference',
+        );
+        foreach ($required as $field) {
+            if (!array_key_exists($field, $transaction)
+                || !is_scalar($transaction[$field])
+                || (string) $transaction[$field] === ''
+            ) {
+                return 'missing_field_' . $field;
+            }
+        }
+
+        if ((string) $transaction['track_id'] !== $track_id) {
+            return 'binding_track_id';
+        }
+        if (!is_string($provider_order_id) || $provider_order_id === '') {
+            return 'missing_local_upay_order_id';
+        }
+        if ((string) $transaction['merchant_requested_order_id'] !== $provider_order_id) {
+            return 'binding_merchant_requested_order_id';
+        }
+        return (string) $transaction['reference'] !== $reference ? 'binding_reference' : null;
+    }
+
+    /**
+     * @param array<string, mixed> $result      Result so far.
+     * @param array<mixed>         $transaction A transaction bound to this charge.
+     * @return array The result with what UPayments says about the payment.
+     */
+    private static function classified(array $result, array $transaction) {
         // UPayments documents a result as final only with a JSON true here. A missing or
         // differently typed flag is never read as final.
         $terminal = array_key_exists('isTerminalStatus', $transaction) && $transaction['isTerminalStatus'] === true;

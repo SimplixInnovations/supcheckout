@@ -103,6 +103,30 @@ final class RenewalOrder {
         return $order instanceof \WC_Order && $order->get_created_via() === self::CREATED_VIA;
     }
 
+    /**
+     * @param mixed $order Order.
+     * @return bool A renewal order whose charge has no final result yet.
+     */
+    public static function is_waiting($order) {
+        return self::is_renewal($order) && $order->has_status(self::STATUS);
+    }
+
+    /**
+     * @param mixed $order Order.
+     * @return bool A renewal order that was closed without a payment.
+     */
+    public static function is_closed($order) {
+        return self::is_renewal($order) && $order->has_status(array('failed', 'cancelled'));
+    }
+
+    /**
+     * @param mixed $order Order.
+     * @return bool A renewal order that WooCommerce still lets a payment complete.
+     */
+    public static function can_be_paid($order) {
+        return self::is_waiting($order) || self::is_closed($order) || (self::is_renewal($order) && $order->has_status('pending'));
+    }
+
     /** @return string A new provider order ID, unique to one charge. */
     public static function new_provider_order_id() {
         return md5(wp_generate_uuid4());

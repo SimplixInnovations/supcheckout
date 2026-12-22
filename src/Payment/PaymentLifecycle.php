@@ -8,6 +8,7 @@ use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Provider\WebhookSignature;
 use Simplixi\SUPCheckout\Security\PublicOrderStatus;
 use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
+use Simplixi\SUPCheckout\Subscription\RenewalOrder;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\LegacyCallbackListener;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -1137,6 +1138,21 @@ final class PaymentLifecycle {
             return self::outcome('unchanged', $reason);
         }
 
+        return self::apply_verification($gateway, $order, $track_id, $verification);
+    }
+
+    /**
+     * Records an answer that StatusVerifier authenticated and bound to this order. It takes
+     * the order lock and checks everything again on a fresh order, so two workers with the
+     * same answer record it once.
+     *
+     * @param mixed                $gateway      Active gateway.
+     * @param object               $order        Order.
+     * @param string               $track_id     The track asked about.
+     * @param array<string, mixed> $verification A bound StatusVerifier result.
+     * @return array{state:string,reason:string}
+     */
+    public static function apply_verification($gateway, $order, $track_id, array $verification) {
         $order_id = (int) $order->get_id();
         $lock_token = OrderLock::acquire($order_id);
         if ($lock_token === null) {
@@ -2191,6 +2207,7 @@ final class PaymentLifecycle {
         }
 
         $already_paid = (bool) $order->is_paid();
+        $was_closed_renewal = RenewalOrder::is_closed($order);
         $legacy_capture_snapshot = array();
         $captured_attempt = isset($transaction['merchant_requested_order_id']) ? $transaction['merchant_requested_order_id'] : null;
         AttemptPlan::apply($order, $captured_attempt);
@@ -2283,6 +2300,9 @@ final class PaymentLifecycle {
         AttemptPlan::forget($order);
         $asks_for_card = RenewalCardCapture::stamp($order, $transaction);
         $order->save();
+        if ($was_closed_renewal) {
+            $order->add_order_note(__('UPayments took this automatic renewal payment although the order was already failed or cancelled, so the order is now paid. Check whether the customer also paid another way, and refund one of the payments if so.', 'supcheckout'));
+        }
         if ($asks_for_card) {
             RenewalCardCapture::queue_first($order);
         }
@@ -2308,6 +2328,13 @@ final class PaymentLifecycle {
      * @return array Lifecycle outcome.
      */
     private static function settle_negative($order, $track_id, $classification, $provider_result, $is_final) {
+        if (!$is_final && RenewalOrder::is_waiting($order)) {
+            // The saved card was charged without the customer, so nobody waits for an answer.
+            // RenewalSettlement asks again; the order stays as it is until the result is final.
+            $order->save();
+            self::clear_reconciliation($order);
+            return self::outcome('unchanged', 'renewal_not_final');
+        }
         $shown = $classification === ProviderResult::CANCELLED ? 'cancelled' : 'failed';
         // An order that is already cancelled stays cancelled when the customer cancels.
         $target = $is_final || (string) $order->get_status() === $shown ? $shown : 'failed';

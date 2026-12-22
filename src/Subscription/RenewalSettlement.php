@@ -1,0 +1,373 @@
+<?php
+
+namespace Simplixi\SUPCheckout\Subscription;
+
+defined('ABSPATH') || exit;
+
+use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
+use Simplixi\SUPCheckout\Payment\ProviderResult;
+use Simplixi\SUPCheckout\Payment\StatusVerifier;
+use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
+use Simplixi\SUPCheckout\Subscription\Cron\OpenCycles;
+use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
+use Simplixi\SUPCheckout\Takeover\Keys;
+use Simplixi\SUPCheckout\Takeover\Quiesce;
+use Simplixi\SUPCheckout\Takeover\TakeoverState;
+
+/**
+ * Finds out what became of an automatic renewal charge that was sent (A1-01). It never sends
+ * a charge.
+ *
+ * The answer to the charge itself proves nothing. A job asks UPayments for the status of the
+ * charge's track 5, 15 and 45 minutes, 6 and 24 hours after it. The renewal order is paid only
+ * by a final capture of exactly this charge: its track, provider order ID, reference, amount
+ * and currency, with a payment ID that no other order has. A final decline ends the cycle
+ * without a payment. Anything else is held for the merchant after the last check, so every
+ * charge reaches an end and never blocks a takeover for good.
+ *
+ * It can run at any moment and more than once: a webhook may have paid the order first, and a
+ * process may have ended after any step. Each check repeats only what is not done yet.
+ */
+final class RenewalSettlement {
+    /** Action Scheduler hook; argument: the cycle key. */
+    public const JOB = 'supcheckout_renewal_settlement';
+
+    /** Seconds from each check to the next one. The first comes 5 minutes after the charge. */
+    private const NEXT_CHECK = array(1 => 600, 2 => 1800, 3 => 18900, 4 => 64800);
+    private const LAST_CHECK = 5;
+    /** Wait for a takeover, and for the job that ends a claim whose last check was cut off. */
+    private const SHORT_DELAY = 300;
+    /** A charge without a saved answer after this long belongs to a worker that ended. */
+    private const ANSWER_LOST_SECONDS = 600;
+    /** A check that is this late lost its job. */
+    private const OVERDUE_SECONDS = 900;
+    private const LOST_JOBS_PER_RUN = 25;
+
+    /** What one look at a charge found; a hold reason of OpenCycles otherwise. */
+    private const ENDED = 'ended';
+    private const NOT_FINAL = 'not_final';
+
+    /** @return void */
+    public static function register(): void {
+        add_action(self::JOB, array(self::class, 'run'), 10, 1);
+    }
+
+    /**
+     * Queue a check. A failure changes nothing else: queue_lost() finds the claim.
+     *
+     * @param string $cycle_key Cycle.
+     * @param int    $delay     Seconds from now.
+     * @return void
+     */
+    public static function queue(string $cycle_key, int $delay): void {
+        try {
+            if (ActionSchedulerBridge::is_ready()
+                && as_schedule_single_action(time() + $delay, self::JOB, self::args($cycle_key), ActionSchedulerBridge::GROUP) > 0
+            ) {
+                return;
+            }
+        } catch (\Throwable $e) {
+            unset($e);
+        }
+        self::log('not_queued', $cycle_key);
+    }
+
+    /**
+     * Queue the checks whose job was lost. Called by the hourly tick.
+     *
+     * @return void
+     */
+    public static function queue_lost(): void {
+        foreach (CycleClaim::overdue_charges(gmdate('Y-m-d H:i:s', time() - self::OVERDUE_SECONDS), self::LOST_JOBS_PER_RUN) as $cycle_key) {
+            if (ActionSchedulerBridge::is_ready()
+                && !as_has_scheduled_action(self::JOB, self::args($cycle_key), ActionSchedulerBridge::GROUP)
+            ) {
+                self::queue($cycle_key, 0);
+            }
+        }
+    }
+
+    /**
+     * Action Scheduler callback. Never throws.
+     *
+     * @param mixed $cycle_key Cycle.
+     * @return void
+     */
+    public static function run($cycle_key = ''): void {
+        if (!is_string($cycle_key) || $cycle_key === '') {
+            return;
+        }
+        try {
+            // A queue runner works many jobs in one process: see a cutover or a rollback that
+            // another process made since it started.
+            TakeoverState::refresh();
+            if (Quiesce::is_active()) {
+                self::queue($cycle_key, self::SHORT_DELAY);
+                return;
+            }
+            $claim = CycleClaim::get($cycle_key);
+            if ($claim !== null && (string) $claim['state'] === CycleClaim::STATE_DISPATCHING) {
+                self::check($claim);
+            }
+        } catch (\Throwable $e) {
+            // The next check was queued before this one began.
+            self::log('check_failed', $cycle_key);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $claim A claim whose charge was sent.
+     * @return void
+     */
+    private static function check(array $claim): void {
+        $cycle_key = (string) $claim['cycle_key'];
+        if (empty($claim['track_id'])) {
+            if (self::seconds_since((string) $claim['dispatched_gmt']) < self::ANSWER_LOST_SECONDS) {
+                self::queue($cycle_key, self::ANSWER_LOST_SECONDS);
+                return;
+            }
+            self::hold($claim, OpenCycles::RESULT_UNKNOWN);
+            return;
+        }
+        $wait = -self::seconds_since((string) $claim['next_verify_gmt']);
+        if ($wait > 0) {
+            self::queue($cycle_key, $wait);
+            return;
+        }
+        $number = (int) $claim['verify_runs'] + 1;
+        if ($number > self::LAST_CHECK) {
+            self::hold($claim, OpenCycles::RESULT_UNKNOWN);
+            return;
+        }
+        $delay = isset(self::NEXT_CHECK[$number]) ? self::NEXT_CHECK[$number] : self::SHORT_DELAY;
+        if (!CycleClaim::begin_check($cycle_key, (string) $claim['owner_token'], $number - 1, gmdate('Y-m-d H:i:s', time() + $delay))) {
+            return; // Another worker has this check.
+        }
+        self::queue($cycle_key, $delay);
+
+        $found = self::look($claim);
+        if ($found === self::ENDED || ($number < self::LAST_CHECK && in_array($found, array(self::NOT_FINAL, OpenCycles::NOT_SAVED), true))) {
+            return;
+        }
+        self::hold($claim, $found === self::NOT_FINAL ? OpenCycles::RESULT_UNKNOWN : $found);
+    }
+
+    /**
+     * Asks UPayments once about a charge and records a final answer.
+     *
+     * @param array<string, mixed> $claim A claim with a track.
+     * @return string ENDED, NOT_FINAL, or why the cycle must be held.
+     */
+    private static function look(array $claim): string {
+        $gateway = self::gateway();
+        if ($gateway === null) {
+            return self::NOT_FINAL;
+        }
+        $track_id = (string) $claim['track_id'];
+        $answer = StatusVerifier::lookup($gateway, $track_id, 'reconcile');
+        if (!is_array($answer['transaction'])) {
+            return self::NOT_FINAL;
+        }
+        $result = StatusVerifier::bind_charge(
+            $answer['transaction'],
+            $track_id,
+            (string) $claim['provider_order_id'],
+            (string) $claim['renewal_order_id'],
+            (string) $claim['expected_amount'],
+            (string) $claim['expected_currency']
+        );
+        if (!$result['bound']) {
+            return self::is_other_payment($result) ? OpenCycles::OTHER_PAYMENT : self::NOT_FINAL;
+        }
+        if (!$result['terminal']) {
+            return self::NOT_FINAL;
+        }
+        if ($result['classification'] === ProviderResult::CAPTURED) {
+            return self::record_payment($claim, $gateway, $result['transaction']);
+        }
+        if (in_array($result['classification'], array(ProviderResult::FAILED, ProviderResult::CANCELLED), true)) {
+            return self::record_decline($claim, $gateway, $result['transaction']);
+        }
+        // Final, but neither a payment nor a decline: the money was given back, for example.
+        return OpenCycles::RESULT_UNKNOWN;
+    }
+
+    /**
+     * @param array<string, mixed> $claim       Claim.
+     * @param object               $gateway     Active gateway.
+     * @param array<string, mixed> $transaction A final capture of this charge.
+     * @return string See look().
+     */
+    private static function record_payment(array $claim, $gateway, array $transaction): string {
+        $payment_id = (string) $transaction['payment_id'];
+        $order_id = (int) $claim['renewal_order_id'];
+        $orders = wc_get_orders(array(
+            'limit' => 2,
+            'return' => 'ids',
+            'type' => 'shop_order',
+            'payment_method' => Keys::payment_method_query(),
+            'transaction_id' => $payment_id,
+        ));
+        if (!is_array($orders)) {
+            return self::NOT_FINAL;
+        }
+        if (array_diff(array_map('intval', $orders), array($order_id)) !== array()) {
+            return OpenCycles::OTHER_PAYMENT;
+        }
+
+        $order = self::order($order_id);
+        $has_order = $order !== null && (self::has_payment($order, $payment_id) || RenewalOrder::can_be_paid($order));
+        if ($has_order && !self::has_payment($order, $payment_id)) {
+            $problem = self::apply($order, $gateway, (string) $claim['track_id'], $transaction);
+            if ($problem !== null) {
+                return $problem;
+            }
+            $order = self::order($order_id);
+            if ($order === null || !self::has_payment($order, $payment_id)) {
+                return OpenCycles::NOT_SAVED;
+            }
+        }
+        if (!CycleClaim::mark_resolved((string) $claim['cycle_key'], (string) $claim['owner_token'], $order_id, $payment_id)) {
+            return OpenCycles::NOT_SAVED;
+        }
+        if (!$has_order) {
+            self::tell_parent($claim, sprintf(
+                /* translators: 1: amount, 2: currency code, 3: UPayments payment ID, 4: UPayments track ID, 5: order ID. */
+                __('UPayments took an automatic renewal payment of %1$s %2$s (payment ID %3$s, track ID %4$s), but its renewal order #%5$s was deleted or can no longer be paid. The period counts as paid and is not charged again. Create an order for it yourself, or refund the payment in the UPayments dashboard.', 'supcheckout'),
+                (string) $claim['expected_amount'],
+                (string) $claim['expected_currency'],
+                esc_html($payment_id),
+                esc_html((string) $claim['track_id']),
+                (string) $order_id
+            ));
+        }
+        return self::ENDED;
+    }
+
+    /**
+     * @param array<string, mixed> $claim       Claim.
+     * @param object               $gateway     Active gateway.
+     * @param array<string, mixed> $transaction A final decline of this charge.
+     * @return string See look().
+     */
+    private static function record_decline(array $claim, $gateway, array $transaction): string {
+        $order = self::order((int) $claim['renewal_order_id']);
+        if ($order !== null && RenewalOrder::is_waiting($order)) {
+            $problem = self::apply($order, $gateway, (string) $claim['track_id'], $transaction);
+            if ($problem !== null) {
+                return $problem;
+            }
+            $order = self::order((int) $claim['renewal_order_id']);
+            if ($order !== null && RenewalOrder::is_waiting($order)) {
+                return self::NOT_FINAL;
+            }
+        }
+        if (!CycleClaim::mark_not_charged((string) $claim['cycle_key'], (string) $claim['owner_token'])) {
+            return self::NOT_FINAL;
+        }
+        if ($order !== null && $order->is_paid()) {
+            return self::ENDED; // The merchant collected it another way and said so on the order.
+        }
+        self::tell_parent($claim, sprintf(
+            /* translators: %s: UPayments track ID. */
+            __('UPayments did not take an automatic renewal payment (track ID %s), so this period is not paid. SUPCheckout does not charge it again. Collect it manually or send the customer a payment link. The next automatic renewal is for the next period.', 'supcheckout'),
+            esc_html((string) $claim['track_id'])
+        ));
+        return self::ENDED;
+    }
+
+    /**
+     * Records the answer on the renewal order as a webhook would, after the order itself was
+     * bound to it too.
+     *
+     * @param \WC_Order            $order       Renewal order.
+     * @param object               $gateway     Active gateway.
+     * @param string               $track_id    Track.
+     * @param array<string, mixed> $transaction Final answer.
+     * @return string|null Why it could not be tried; null otherwise. Read the order again.
+     */
+    private static function apply($order, $gateway, string $track_id, array $transaction): ?string {
+        $bound = StatusVerifier::bind_transaction($gateway, $order, $track_id, $transaction);
+        if (!$bound['bound']) {
+            return self::is_other_payment($bound) ? OpenCycles::OTHER_PAYMENT : self::NOT_FINAL;
+        }
+        PaymentLifecycle::apply_verification($gateway, $order, $track_id, $bound);
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $result A StatusVerifier result that is not bound.
+     * @return bool True when the answer is about something else, not merely unusable.
+     */
+    private static function is_other_payment(array $result): bool {
+        return $result['reason'] !== 'binding_persisted_total_unreadable' && strpos((string) $result['reason'], 'binding_') === 0;
+    }
+
+    /**
+     * Whatever its status is now: a merchant may have refunded or completed it since.
+     *
+     * @param \WC_Order $order      Renewal order.
+     * @param string    $payment_id UPayments payment ID.
+     * @return bool
+     */
+    private static function has_payment($order, string $payment_id): bool {
+        return $order->get_date_paid() !== null && (string) $order->get_transaction_id() === $payment_id;
+    }
+
+    /**
+     * @param array<string, mixed> $claim  Claim.
+     * @param string               $reason One of OpenCycles' reasons.
+     * @return void
+     */
+    private static function hold(array $claim, string $reason): void {
+        OpenCycles::hold((int) $claim['parent_order_id'], (string) $claim['cycle_key'], (string) $claim['owner_token'], $reason);
+    }
+
+    /**
+     * One private note on the subscription. The claim is already closed, so a note that fails
+     * is only logged.
+     *
+     * @param array<string, mixed> $claim Claim.
+     * @param string               $note  Note.
+     * @return void
+     */
+    private static function tell_parent(array $claim, string $note): void {
+        try {
+            $parent = self::order((int) $claim['parent_order_id']);
+            if ($parent !== null) {
+                $parent->add_order_note($note);
+            }
+        } catch (\Throwable $e) {
+            self::log('note_not_written', (string) $claim['cycle_key']);
+        }
+    }
+
+    /** @param string $gmt MySQL datetime, GMT. An unreadable one counts as long ago. */
+    private static function seconds_since(string $gmt): int {
+        return time() - (int) strtotime($gmt . ' UTC');
+    }
+
+    private static function order(int $order_id): ?\WC_Order {
+        $order = $order_id > 0 ? wc_get_order($order_id) : false;
+        return $order instanceof \WC_Order ? $order : null;
+    }
+
+    /** @return object|null */
+    private static function gateway() {
+        $registry = WC()->payment_gateways();
+        $gateway = is_object($registry) ? Keys::find_gateway($registry->payment_gateways()) : null;
+        return is_object($gateway) ? $gateway : null;
+    }
+
+    /** @return array{cycle_key: string} */
+    private static function args(string $cycle_key): array {
+        return array('cycle_key' => $cycle_key);
+    }
+
+    /** A fixed code and the start of the cycle key only. */
+    private static function log(string $code, string $cycle_key): void {
+        wc_get_logger()->warning('Renewal settlement: ' . $code, array('source' => 'upayments-cron', 'cycle' => substr($cycle_key, 0, 12)));
+    }
+
+    private function __construct() {}
+}

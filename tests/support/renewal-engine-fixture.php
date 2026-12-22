@@ -71,6 +71,10 @@ class WC_Order {
     public static $lose_items = false;
     /** @var bool */
     public static $refuse_notes = false;
+    /** @var bool WooCommerce caught an error while it recorded a payment: nothing is saved. */
+    public static $refuse_payment = false;
+    /** @var callable|null function (WC_Order $order): void, before an order that exists is saved. */
+    public static $before_save = null;
 
     private $state = array(
         'id' => 0, 'status' => 'pending', 'method' => '', 'title' => '', 'total' => '0', 'currency' => 'KWD', 'customer' => 0, 'via' => '',
@@ -143,6 +147,24 @@ class WC_Order {
         }
         $this->state['status'] = $status;
     }
+    /** WooCommerce accepts a payment in these statuses only, and answers false in any other. */
+    public function payment_complete($transaction_id = '') {
+        if (!in_array($this->state['status'], array('on-hold', 'pending', 'failed', 'cancelled'), true) || self::$refuse_payment) {
+            return false;
+        }
+        $this->state['transaction'] = (string) $transaction_id;
+        $this->state['paid'] = new DateTime('now', new DateTimeZone('UTC'));
+        $this->set_status('processing');
+        $this->save();
+        return true;
+    }
+    public function update_status($status, $note = '') {
+        $this->set_status($status);
+        $this->save();
+        self::$saved[$this->state['id']]['notes'][] = $note;
+        return true;
+    }
+    public function set_transaction_id($id) { $this->state['transaction'] = (string) $id; }
     public function set_customer_id($id) { $this->state['customer'] = $id; }
     public function set_created_via($via) { $this->state['via'] = $via; }
     public function set_currency($currency) { $this->state['currency'] = $currency; }
@@ -177,8 +199,13 @@ class WC_Order {
             }
             $this->state['id'] = self::$next_id++;
         }
+        if (!$insert && self::$before_save !== null) {
+            (self::$before_save)($this);
+        }
         $notes = isset(self::$saved[$this->state['id']]['notes']) ? self::$saved[$this->state['id']]['notes'] : array();
         self::$saved[$this->state['id']] = array('notes' => $notes) + ($insert && self::$lose_items ? array('items' => array()) : array()) + $this->state;
+        // The stored total, read without the request's price decimals.
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][$this->state['id']]['_order_total'] = $this->state['total'];
         if ($this->transition !== null) {
             self::$transitions[] = $this->state['id'] . ' ' . $this->transition;
             $this->transition = null;
@@ -266,6 +293,8 @@ function supcheckout_test_reset_renewal_engine() {
     WC_Order::$refuse_delete = false;
     WC_Order::$lose_items = false;
     WC_Order::$refuse_notes = false;
+    WC_Order::$refuse_payment = false;
+    WC_Order::$before_save = null;
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Engine_Orders();
     $GLOBALS['supcheckout_test_engine_logs'] = array();
     $GLOBALS['supcheckout_test_order_queries'] = array();

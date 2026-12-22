@@ -1,0 +1,577 @@
+<?php
+
+namespace Simplixi\SUPCheckout\Tests\Subscription;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Payment\OrderLock;
+use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
+use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
+use Simplixi\SUPCheckout\Subscription\RenewalSettlement;
+use Simplixi\SUPCheckout\Takeover\Keys;
+use Simplixi\SUPCheckout\Takeover\Quiesce;
+use Simplixi\SUPCheckout\Takeover\TakeoverState;
+
+/**
+ * What a charge that was sent becomes. Only an authenticated, final capture of this one renewal
+ * order pays it; a charge is never sent again. The gate is forced open for the charge itself.
+ */
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
+final class RenewalSettlementTest extends TestCase {
+    private const PARENT = 70;
+    private const RENEWAL = 501;
+
+    protected function setUp(): void {
+        require_once dirname(__DIR__, 2) . '/support/renewal-settlement-fixture.php';
+        \supcheckout_test_reset_settlement(self::PARENT);
+    }
+
+    protected function tearDown(): void {
+        self::assertLessThanOrEqual(1, count(\supcheckout_test_auto_deduct_posts()), 'one charge, ever');
+    }
+
+    private static function charge(): void {
+        \supcheckout_test_renew_gate_open(self::PARENT);
+        self::assertSame('dispatching', \supcheckout_test_claim()['state']);
+    }
+
+    private static function state(): string { return (string) \supcheckout_test_claim()['state']; }
+
+    private static function order_status(int $id = self::RENEWAL): string { return \WC_Order::$saved[$id]['status']; }
+
+    private static function gateway() {
+        return Keys::find_gateway(WC()->payment_gateways()->payment_gateways());
+    }
+
+    /** The UPayments notification of this charge. */
+    private static function webhook(): array {
+        return PaymentLifecycle::process_order_status(self::gateway(), wc_get_order(self::RENEWAL), 'track-1', 'webhook');
+    }
+
+    public function test_post_response_captured_alone_is_not_success(): void {
+        $GLOBALS['supcheckout_test_auto_deduct_answer']['body'] = '{"status":true,"data":{"trackId":"track-1","transaction":{"result":"CAPTURED","isTerminalStatus":true,"paymentId":"pay-1","paid_amount":"10.000","paid_currency":"KWD"}}}';
+
+        self::charge();
+
+        self::assertSame('on-hold', self::order_status());
+        self::assertNull(\supcheckout_test_claim()['payment_id']);
+    }
+
+    public function test_an_accepted_charge_is_looked_up_five_minutes_later(): void {
+        self::charge();
+
+        self::assertEqualsWithDelta(array(300), \supcheckout_test_settlement_jobs(), 3);
+        self::assertSame(array(), \supcheckout_test_status_requests());
+    }
+
+    public function test_bound_terminal_capture_completes_the_renewal_once(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+
+        \supcheckout_test_settle();
+        \supcheckout_test_settle();
+
+        self::assertCount(1, \supcheckout_test_status_requests());
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('resolved', 'pay-1', '501'), array($claim['state'], $claim['payment_id'], $claim['renewal_order_id']));
+        self::assertSame('processing', self::order_status());
+        self::assertSame('pay-1', \WC_Order::$saved[self::RENEWAL]['transaction']);
+        self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
+        self::assertSame('CAPTURED', \WC_Order::meta(self::RENEWAL, 'UPayments_Result'));
+        self::assertSame(array(), \supcheckout_test_notes(self::PARENT));
+    }
+
+    public static function not_terminal(): array {
+        return array('missing' => array(null), 'false' => array(false), 'text' => array('true'), 'one' => array(1));
+    }
+
+    #[DataProvider('not_terminal')]
+    public function test_missing_or_false_terminal_flag_is_not_success($flag): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', $flag, $flag === null ? array('isTerminalStatus' => null) : array());
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('dispatching', 'on-hold'), array(self::state(), self::order_status()));
+    }
+
+    public static function other_payments(): array {
+        return array(
+            'another cycle\'s track' => array(array('track_id' => 'track-0')),
+            'another provider order' => array(array('merchant_requested_order_id' => 'other')),
+            'another order' => array(array('reference' => '70')),
+            'another amount' => array(array('total_price' => '1.000')),
+            'another currency' => array(array('currency_type' => 'SAR')),
+        );
+    }
+
+    #[DataProvider('other_payments')]
+    public function test_other_cycles_track_is_a_binding_mismatch(array $change): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true, $change);
+
+        \supcheckout_test_settle();
+        \supcheckout_test_settle();
+
+        self::assertSame(array('held', 'other_payment'), array(self::state(), \supcheckout_test_claim()['hold_reason']));
+        self::assertSame('on-hold', self::order_status());
+        self::assertCount(1, \supcheckout_test_status_requests());
+        self::assertCount(1, \supcheckout_test_notes(self::PARENT));
+        self::assertStringContainsString('track-1', \supcheckout_test_notes(self::PARENT)[0]);
+    }
+
+    /** The amount is the one that was charged, not the one the order has now. */
+    public function test_an_order_edited_after_the_charge_is_not_paid(): void {
+        self::charge();
+        \WC_Order::$saved[self::RENEWAL]['total'] = '12.000';
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][self::RENEWAL]['_order_total'] = '12.000';
+        \supcheckout_test_status('CAPTURED', true);
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('held', 'other_payment'), array(self::state(), \supcheckout_test_claim()['hold_reason']));
+        self::assertSame('on-hold', self::order_status());
+    }
+
+    public function test_a_capture_without_a_payment_id_is_not_success(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true, array('payment_id' => null));
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('dispatching', 'on-hold'), array(self::state(), self::order_status()));
+    }
+
+    public function test_a_payment_that_another_order_has_is_not_used_twice(): void {
+        self::charge();
+        \WC_Order::create(90, array(), array('transaction' => 'pay-1'));
+        \supcheckout_test_status('CAPTURED', true);
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('held', 'other_payment'), array(self::state(), \supcheckout_test_claim()['hold_reason']));
+        self::assertSame('on-hold', self::order_status());
+    }
+
+    public static function declines(): array {
+        return array('declined' => array('FAILED', 'failed'), 'not captured' => array('NOT CAPTURED', 'failed'), 'cancelled' => array('CANCELED', 'cancelled'));
+    }
+
+    #[DataProvider('declines')]
+    public function test_final_decline_fails_the_renewal_without_a_new_charge(string $result, string $status): void {
+        self::charge();
+        \supcheckout_test_status($result, true);
+
+        \supcheckout_test_settle();
+        \supcheckout_test_settle();
+        \supcheckout_test_renew_gate_open(self::PARENT);
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('resolved', null), array($claim['state'], $claim['payment_id']));
+        self::assertSame($status, self::order_status());
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+        self::assertCount(1, \supcheckout_test_notes(self::PARENT));
+        self::assertStringContainsString('did not take', \supcheckout_test_notes(self::PARENT)[0]);
+    }
+
+    /** 5, 15 and 45 minutes, 6 and 24 hours after the charge. */
+    public function test_non_final_stops_after_five_checks_and_holds_with_one_note(): void {
+        self::charge();
+        \supcheckout_test_status('FAILED', false);
+        $gaps = array();
+        for ($check = 1; $check <= 5; $check++) {
+            self::assertSame('dispatching', self::state(), 'check ' . $check);
+            $GLOBALS['supcheckout_as_calls']['scheduled'] = array();
+            \supcheckout_test_settle();
+            self::assertSame((string) $check, \supcheckout_test_claim()['verify_runs']);
+            $gaps[] = \supcheckout_test_settlement_jobs()[0];
+        }
+        \supcheckout_test_settle();
+
+        self::assertEqualsWithDelta(array(600, 1800, 18900, 64800), array_slice($gaps, 0, 4), 3);
+        self::assertCount(5, \supcheckout_test_status_requests());
+        self::assertSame(array('held', 'result_unknown', 'on-hold'), array(self::state(), \supcheckout_test_claim()['hold_reason'], self::order_status()));
+        self::assertCount(1, \supcheckout_test_notes(self::PARENT));
+        self::assertStringContainsString('track-1', \supcheckout_test_notes(self::PARENT)[0]);
+        self::assertStringContainsString('#501', \supcheckout_test_notes(self::PARENT)[0]);
+    }
+
+    public static function no_answers(): array {
+        return array(
+            'network' => array(new \stdClass()),
+            'server error' => array(array('response' => array('code' => 500), 'body' => 'x')),
+            'not found' => array(array('response' => array('code' => 404), 'body' => '{}')),
+            'no transaction' => array(array('response' => array('code' => 201), 'body' => '{"status":true,"data":{}}')),
+        );
+    }
+
+    #[DataProvider('no_answers')]
+    public function test_no_usable_answer_is_asked_again($answer): void {
+        self::charge();
+        $GLOBALS['supcheckout_test_status_answer'] = is_array($answer) ? $answer : new \SUPCheckout_Test_WP_Error();
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('dispatching', 'on-hold', '1'), array(self::state(), self::order_status(), \supcheckout_test_claim()['verify_runs']));
+
+        \supcheckout_test_status('CAPTURED', true);
+        \supcheckout_test_settle();
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+    }
+
+    /** A final answer that is neither a payment nor a decline, such as a refund, needs a person. */
+    public function test_a_final_refund_is_held_at_once(): void {
+        self::charge();
+        \supcheckout_test_status('REFUND', true);
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('held', 'on-hold'), array(self::state(), self::order_status()));
+        self::assertCount(1, \supcheckout_test_notes(self::PARENT));
+    }
+
+    public function test_webhook_first_then_settlement_is_idempotent(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        self::assertSame('captured', self::webhook()['state']);
+        self::assertSame('processing', self::order_status());
+
+        \supcheckout_test_settle();
+        self::webhook();
+        self::webhook();
+
+        self::assertSame(array('resolved', 'pay-1'), array(self::state(), \supcheckout_test_claim()['payment_id']));
+        self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
+        self::assertSame(array(), \supcheckout_test_notes(self::RENEWAL));
+    }
+
+    /** The webhook gets the lock while the job waits for the answer. */
+    public function test_a_webhook_in_between_is_idempotent(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        $body = $GLOBALS['supcheckout_test_status_answer'];
+        $GLOBALS['supcheckout_test_status_answer'] = static function () use ($body) {
+            $GLOBALS['supcheckout_test_status_answer'] = $body;
+            self::webhook();
+            return $body;
+        };
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+        self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
+    }
+
+    /** UPayments can still capture a decline that is not final, so the customer is told nothing. */
+    public function test_a_webhook_with_a_decline_that_is_not_final_leaves_the_order_waiting(): void {
+        self::charge();
+        \supcheckout_test_status('FAILED', false);
+
+        self::webhook();
+
+        self::assertSame(array('dispatching', 'on-hold'), array(self::state(), self::order_status()));
+        self::assertSame(array(), \WC_Order::$transitions);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron'], 'the settlement asks again, nothing else');
+
+        \supcheckout_test_status('CAPTURED', true);
+        \supcheckout_test_settle();
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+    }
+
+    public function test_a_final_decline_by_webhook_ends_the_cycle_at_the_next_check(): void {
+        self::charge();
+        \supcheckout_test_status('FAILED', true);
+        self::webhook();
+        self::assertSame('failed', self::order_status());
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', null), array(self::state(), \supcheckout_test_claim()['payment_id']));
+        self::assertSame(array('501 on-hold>failed'), \WC_Order::$transitions);
+    }
+
+    /** The process ended after the order was paid and before the claim said so. */
+    public function test_a_crash_after_the_payment_was_recorded_is_finished_by_the_next_check(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        $GLOBALS['wpdb']->before_write = static function ($sql) {
+            if (strpos($sql, 'resolved_gmt') !== false) {
+                throw new \Error('the process ends here');
+            }
+        };
+        \supcheckout_test_settle();
+        self::assertSame(array('dispatching', 'processing'), array(self::state(), self::order_status()));
+        self::assertNotSame(array(), \supcheckout_test_settlement_jobs(), 'the next job was queued before the crash');
+        $GLOBALS['wpdb']->before_write = null;
+
+        \supcheckout_test_settle();
+
+        self::assertSame('resolved', self::state());
+        self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
+    }
+
+    public static function changed_orders(): array {
+        return array('failed' => array('failed', false), 'cancelled' => array('cancelled', false), 'by webhook' => array('failed', true));
+    }
+
+    /** Somebody closed the renewal order; the customer may have paid another way since. */
+    #[DataProvider('changed_orders')]
+    public function test_a_capture_for_an_order_that_was_closed_is_recorded_and_the_merchant_told(string $status, bool $by_webhook): void {
+        self::charge();
+        \WC_Order::$saved[self::RENEWAL]['status'] = $status;
+        \supcheckout_test_status('CAPTURED', true);
+
+        if ($by_webhook) {
+            self::webhook();
+        }
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+        self::assertCount(1, \supcheckout_test_notes(self::RENEWAL));
+        self::assertStringContainsString('another way', \supcheckout_test_notes(self::RENEWAL)[0]);
+    }
+
+    public static function lost_orders(): array {
+        return array('deleted' => array(null), 'in the trash' => array('trash'), 'refunded by hand' => array('refunded'));
+    }
+
+    #[DataProvider('lost_orders')]
+    public function test_a_capture_without_a_usable_order_is_recorded_on_the_claim_and_the_subscription(?string $status): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        if ($status === null) {
+            unset(\WC_Order::$saved[self::RENEWAL]);
+        } else {
+            \WC_Order::$saved[self::RENEWAL]['status'] = $status;
+        }
+
+        \supcheckout_test_settle();
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', 'pay-1'), array(self::state(), \supcheckout_test_claim()['payment_id']));
+        $notes = \supcheckout_test_notes(self::PARENT);
+        self::assertCount(1, $notes);
+        self::assertStringContainsString('pay-1', $notes[0]);
+        self::assertStringContainsString('#501', $notes[0]);
+        self::assertSame(array(), \WC_Order::$transitions);
+    }
+
+    /** An order that the merchant refunded after the webhook had paid it did take the payment. */
+    public function test_a_refund_after_the_webhook_does_not_undo_the_payment(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        self::webhook();
+        \WC_Order::$saved[self::RENEWAL]['status'] = 'refunded';
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', 'refunded'), array(self::state(), self::order_status()));
+        self::assertSame(array(), \supcheckout_test_notes(self::PARENT));
+    }
+
+    public function test_a_final_decline_with_the_order_deleted_ends_the_cycle(): void {
+        self::charge();
+        \supcheckout_test_status('FAILED', true);
+        unset(\WC_Order::$saved[self::RENEWAL]);
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', null), array(self::state(), \supcheckout_test_claim()['payment_id']));
+    }
+
+    /** The merchant collected the renewal another way and set the order to Processing. */
+    public function test_an_order_marked_paid_by_hand_is_left_as_it_is(): void {
+        foreach (array('FAILED' => null, 'CAPTURED' => 'pay-1') as $result => $payment_id) {
+            \supcheckout_test_reset_settlement(self::PARENT);
+            self::charge();
+            \WC_Order::$saved[self::RENEWAL]['status'] = 'processing';
+            \WC_Order::$saved[self::RENEWAL]['paid'] = new \DateTime('now');
+            \supcheckout_test_status($result, true);
+
+            \supcheckout_test_settle();
+
+            self::assertSame(array('resolved', $payment_id), array(self::state(), \supcheckout_test_claim()['payment_id']));
+            self::assertSame(array('processing', ''), array(self::order_status(), \WC_Order::$saved[self::RENEWAL]['transaction']));
+            // A second payment is told; a decline changes nothing for a renewal that is paid.
+            self::assertCount($payment_id === null ? 0 : 1, \supcheckout_test_notes(self::PARENT));
+        }
+    }
+
+    /** WooCommerce cannot save the payment, every time: the merchant learns that it was paid. */
+    public function test_a_payment_that_cannot_be_saved_is_held_as_paid(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        \WC_Order::$refuse_payment = true;
+        for ($check = 1; $check <= 5; $check++) {
+            \supcheckout_test_settle();
+        }
+
+        self::assertSame(array('held', 'not_saved'), array(self::state(), \supcheckout_test_claim()['hold_reason']));
+        self::assertCount(1, \supcheckout_test_notes(self::PARENT));
+        self::assertStringContainsString('was paid', \supcheckout_test_notes(self::PARENT)[0]);
+    }
+
+    public function test_a_busy_order_waits_for_the_next_check(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        $lock = OrderLock::acquire(self::RENEWAL);
+        \supcheckout_test_settle();
+        self::assertSame(array('dispatching', 'on-hold'), array(self::state(), self::order_status()));
+        OrderLock::release(self::RENEWAL, $lock);
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+    }
+
+    public function test_a_job_that_runs_early_waits_and_asks_nothing(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+
+        RenewalSettlement::run(\supcheckout_test_claim()['cycle_key']);
+
+        self::assertSame(array(), \supcheckout_test_status_requests());
+        self::assertSame('0', \supcheckout_test_claim()['verify_runs']);
+        self::assertSame('dispatching', self::state());
+    }
+
+    public function test_two_jobs_at_the_same_time_ask_once(): void {
+        self::charge();
+        \supcheckout_test_status('FAILED', false);
+        $GLOBALS['wpdb']->before_write = static function ($sql) {
+            if (strpos($sql, 'verify_runs = %d,') !== false) {
+                $GLOBALS['wpdb']->before_write = null;
+                RenewalSettlement::run(\supcheckout_test_claim()['cycle_key']);
+            }
+        };
+
+        \supcheckout_test_settle();
+
+        self::assertCount(1, \supcheckout_test_status_requests());
+        self::assertSame('1', \supcheckout_test_claim()['verify_runs']);
+    }
+
+    public function test_a_running_takeover_postpones_the_check_without_using_it_up(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', true);
+        $lease = Quiesce::acquire();
+        $GLOBALS['supcheckout_as_calls']['scheduled'] = array();
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array(), \supcheckout_test_status_requests());
+        self::assertSame(array('dispatching', '0'), array(self::state(), \supcheckout_test_claim()['verify_runs']));
+        self::assertEqualsWithDelta(array(300), \supcheckout_test_settlement_jobs(), 3);
+        Quiesce::release($lease);
+        \supcheckout_test_settle();
+        self::assertSame('resolved', self::state());
+    }
+
+    /** The takeover copied the claim and switched between the charge and the check. */
+    public function test_a_claim_that_changed_tables_is_settled_where_it_is_now(): void {
+        self::charge();
+        $old = CycleClaim::table_name();
+        \supcheckout_test_status('CAPTURED', true);
+        $key = \supcheckout_test_claim()['cycle_key'];
+        \supcheckout_test_takeover_state(TakeoverState::CUT_OVER);
+        $new = CycleClaim::table_name();
+        self::assertNotSame($old, $new);
+        $GLOBALS['wpdb']->tables[$new] = $GLOBALS['wpdb']->tables[$old];
+        // Another process: nothing remembers the table the claim was taken in.
+        $pins = new \ReflectionProperty(CycleClaim::class, 'pinned');
+        $pins->setValue(null, array());
+        foreach (\WC_Order::$saved as $id => $state) {
+            foreach (Keys::order_meta() as $legacy => $name) {
+                if (isset($state['meta'][$legacy])) {
+                    \WC_Order::$saved[$id]['meta'][$name] = $state['meta'][$legacy];
+                }
+            }
+        }
+
+        \supcheckout_test_settle();
+
+        self::assertSame('resolved', $GLOBALS['wpdb']->rows($new)[$key]['state']);
+        self::assertSame('processing', self::order_status());
+    }
+
+    /** A worker ended between the charge and its answer. */
+    public function test_a_charge_without_a_track_is_held_once_it_is_old(): void {
+        self::charge();
+        \supcheckout_test_change_claim(array('track_id' => null, 'next_verify_gmt' => null, 'dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 60)));
+        \supcheckout_test_settle();
+        self::assertSame('dispatching', self::state(), 'the worker may still be waiting for its answer');
+
+        \supcheckout_test_change_claim(array('dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 700)));
+        \supcheckout_test_settle();
+        \supcheckout_test_settle();
+
+        self::assertSame(array('held', 'result_unknown'), array(self::state(), \supcheckout_test_claim()['hold_reason']));
+        self::assertCount(1, \supcheckout_test_notes(self::PARENT));
+        self::assertSame(array(), \supcheckout_test_status_requests());
+    }
+
+    public function test_lost_jobs_are_queued_again(): void {
+        self::charge();
+        \supcheckout_test_change_claim(array('next_verify_gmt' => gmdate('Y-m-d H:i:s', time() - 3600)));
+        $GLOBALS['supcheckout_as_calls']['scheduled'] = array();
+
+        RenewalSettlement::queue_lost();
+        RenewalSettlement::queue_lost();
+
+        self::assertCount(1, \supcheckout_test_settlement_jobs());
+    }
+
+    public function test_a_charge_without_a_track_is_found_too_and_one_that_waits_is_left_alone(): void {
+        self::charge();
+        $GLOBALS['supcheckout_as_calls']['scheduled'] = array();
+        RenewalSettlement::queue_lost();
+        self::assertSame(array(), \supcheckout_test_settlement_jobs(), 'its check is still to come');
+
+        \supcheckout_test_change_claim(array('track_id' => null, 'next_verify_gmt' => null, 'updated_gmt' => gmdate('Y-m-d H:i:s', time() - 7200)));
+        RenewalSettlement::queue_lost();
+
+        self::assertCount(1, \supcheckout_test_settlement_jobs());
+    }
+
+    public function test_a_check_that_was_started_five_times_ends_held(): void {
+        self::charge();
+        \supcheckout_test_change_claim(array('verify_runs' => '5'));
+
+        \supcheckout_test_settle();
+
+        self::assertSame('held', self::state());
+        self::assertSame(array(), \supcheckout_test_status_requests());
+    }
+
+    public function test_a_store_without_the_gateway_still_reaches_an_end(): void {
+        self::charge();
+        $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new class() {
+            public function payment_gateways() { return null; }
+        };
+        for ($check = 1; $check <= 5; $check++) {
+            \supcheckout_test_settle();
+        }
+
+        self::assertSame('held', self::state());
+    }
+
+    /** UPayments documents no refusal that proves the charge was not made. */
+    public function test_a_refused_request_stays_held(): void {
+        $GLOBALS['supcheckout_test_auto_deduct_answer'] = array('response' => array('code' => 422), 'body' => '{"status":false,"message":"The selected card.token is invalid.","errors":[]}');
+
+        \supcheckout_test_renew_gate_open(self::PARENT);
+
+        self::assertSame(array('held', 'result_unknown', 'on-hold'), array(self::state(), \supcheckout_test_claim()['hold_reason'], self::order_status()));
+        self::assertCount(1, \supcheckout_test_notes(self::PARENT));
+    }
+
+    public function test_an_unknown_claim_is_ignored(): void {
+        RenewalSettlement::run('nothing');
+        RenewalSettlement::run(null);
+
+        self::assertSame(array(), $GLOBALS['supcheckout_as_calls']['scheduled']);
+    }
+}

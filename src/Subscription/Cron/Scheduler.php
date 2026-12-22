@@ -28,6 +28,7 @@ require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductPayload.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductResultVerifier.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/BillingStateDivergence.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalOrder.php';
+require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalSettlement.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/ActionSchedulerBridge.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/HistoricalEnrollment.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/DueParentWorker.php';
@@ -43,6 +44,7 @@ use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\RenewalCardAuthority;
 use Simplixi\SUPCheckout\Subscription\RenewalOrder;
+use Simplixi\SUPCheckout\Subscription\RenewalSettlement;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
@@ -113,6 +115,7 @@ class Scheduler
         DueParentWorker::register();
         LifecycleScheduler::register();
         RenewalOrder::register();
+        RenewalSettlement::register();
     }
 
     /**
@@ -245,6 +248,11 @@ class Scheduler
                     'cursor'    => $enrollment['cursor'],
                 ]
             );
+
+            // No charge is sent while the gate is closed, so there is nothing to look for.
+            if (AutoDeductResultVerifier::can_verify_success()) {
+                RenewalSettlement::queue_lost();
+            }
 
             $logger->info('Cron execution finished successfully', $context);
 
@@ -1013,6 +1021,7 @@ class Scheduler
             'http_status'   => $http_code,
         ];
         if ($reason === '') {
+            RenewalSettlement::queue($cycle_key, self::FIRST_VERIFY_DELAY);
             wc_get_logger()->info('Auto-deduct accepted; the cycle waits for its status check.', $context);
             return;
         }

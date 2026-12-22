@@ -68,6 +68,13 @@ final class SUPCheckout_Test_Billing_WPDB {
 
     public function get_col($prepared) {
         list($sql, $args) = $this->read($prepared);
+        if ($sql === 'SELECT cycle_key FROM %i WHERE state = %s AND COALESCE(next_verify_gmt, updated_gmt) < %s ORDER BY updated_gmt ASC LIMIT %d') {
+            $rows = array_filter($this->rows($args[0]), static function ($row) use ($args) {
+                return $row['state'] === $args[1] && strcmp($row['next_verify_gmt'] === null ? $row['updated_gmt'] : $row['next_verify_gmt'], $args[2]) < 0;
+            });
+            uasort($rows, static function ($a, $b) { return $a['updated_gmt'] <=> $b['updated_gmt']; });
+            return array_slice(array_keys($rows), 0, $args[3]);
+        }
         if (strpos($sql, 'information_schema.COLUMNS') === false) {
             throw new LogicException('Unexpected get_col: ' . $sql);
         }

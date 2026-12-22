@@ -124,6 +124,7 @@ final class DualReadTest extends TestCase {
             'src/Subscription/RenewalCardBaseline.php' => 1,
             // The renewal order of an attempt that ended before its charge (A1-01).
             'src/Subscription/RenewalOrder.php' => 1,
+            'src/Subscription/RenewalSettlement.php' => 1,
             'src/Subscription/Scheduling/HistoricalEnrollment.php' => 1,
             // Preflight's pending-order count and HPOS sample (0b Task 4).
             'src/Takeover/Environment.php' => 2,

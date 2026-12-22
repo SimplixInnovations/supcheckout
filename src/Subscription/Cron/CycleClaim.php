@@ -33,8 +33,9 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  *   held          — Post-dispatch outcome is ambiguous or unsafe for
  *                   automatic retry. Never auto-released, except a hold that
  *                   certainly sent nothing (release_unsent_hold()).
- *   resolved      — Local renewal persisted and parent last_billed_at
- *                   advanced. Never auto-released.
+ *   resolved      — The cycle has ended: with a payment_id it was paid, and
+ *                   without one it was not and is not charged again. Never
+ *                   auto-released.
  *
  * Only `claimed` may be stale-reclaimed after a conservative threshold.
  * `dispatching`, `held`, and `resolved` never auto-expire.
@@ -826,6 +827,54 @@ class CycleClaim
     }
 
     /**
+     * Uses up one status check before UPayments is asked, so a process that ends in between
+     * can never ask without end, and two jobs never ask for the same check.
+     *
+     * @param int    $runs            Checks used up so far, as read.
+     * @param string $next_verify_gmt When to ask again if this check settles nothing.
+     */
+    public static function begin_check(string $cycle_key, string $owner_token, int $runs, string $next_verify_gmt): bool
+    {
+        return self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($runs, $next_verify_gmt, $cycle_key, $owner_token): int {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a compare-and-set in the plugin-owned billing-attempt journal.
+            return (int) $wpdb->query($wpdb->prepare(
+                "UPDATE %i
+                    SET verify_runs = %d,
+                        next_verify_gmt = %s,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND verify_runs = %d",
+                $table, $runs + 1, $next_verify_gmt, current_time('mysql', true), $cycle_key, $owner_token, self::STATE_DISPATCHING, $runs
+            ));
+        });
+    }
+
+    /**
+     * Charges that should have been settled or held by now: their job was lost, or the worker
+     * ended before it could save the answer.
+     *
+     * @param string $before_gmt MySQL datetime, GMT.
+     * @param int    $limit      Most rows to return.
+     * @return list<string> Cycle keys, the oldest first.
+     */
+    public static function overdue_charges(string $before_gmt, int $limit): array
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a bounded search of the plugin-owned billing-attempt journal for live state.
+        $keys = $wpdb->get_col($wpdb->prepare(
+            'SELECT cycle_key FROM %i WHERE state = %s AND COALESCE(next_verify_gmt, updated_gmt) < %s ORDER BY updated_gmt ASC LIMIT %d',
+            self::table_name(),
+            self::STATE_DISPATCHING,
+            $before_gmt,
+            $limit
+        ));
+        return array_values(array_map('strval', $keys));
+    }
+
+    /**
      * CAS transition: claimed → dispatching. Requires owner_token.
      * MUST be invoked BEFORE curl_exec().
      *
@@ -969,6 +1018,35 @@ class CycleClaim
             self::unpin($cycle_key, $owner_token);
         }
         return $updated;
+    }
+
+    /**
+     * Ends a cycle that took no money: UPayments refused the charge for good, or a person
+     * checked it. The row stays, `resolved` without a payment ID, so the cycle and its period
+     * are never charged again and the next one starts at the end of the period.
+     */
+    public static function mark_not_charged(string $cycle_key, string $owner_token): bool
+    {
+        $ended = self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($cycle_key, $owner_token): int {
+            global $wpdb;
+            $now_gmt = current_time('mysql', true);
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded transition of the plugin-owned billing-attempt journal.
+            return (int) $wpdb->query($wpdb->prepare(
+                "UPDATE %i
+                    SET state = %s,
+                        resolved_gmt = %s,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state IN (%s, %s)
+                      AND payment_id IS NULL",
+                $table, self::STATE_RESOLVED, $now_gmt, $now_gmt, $cycle_key, $owner_token, self::STATE_DISPATCHING, self::STATE_HELD
+            ));
+        });
+        if ($ended) {
+            self::unpin($cycle_key, $owner_token);
+        }
+        return $ended;
     }
 
     /**
