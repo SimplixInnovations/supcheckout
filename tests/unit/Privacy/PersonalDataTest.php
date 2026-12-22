@@ -132,6 +132,25 @@ final class PersonalDataTest extends TestCase {
         self::assertStringContainsString('payment references', $result['messages'][0]);
     }
 
+    public function test_erase_removes_the_payment_session_kept_to_find_a_lost_callback(): void {
+        $store = self::store();
+        $lookup = array(
+            '_supcheckout_charge_lookup_v1' => array(array('requested' => 'provider-103', 'session' => 'session-103', 'track' => null, 'charged_at' => 1, 'tries' => 0, 'runs' => 0, 'due' => 2)),
+            '_supcheckout_charge_lookup_due_v1' => 2,
+            '_supcheckout_no_callback_noted_v1' => 'lookup',
+        );
+        $store->orders[103] = new FakeOrder(103, array('UPayments_order_id' => 'provider-103') + $lookup);
+        // Even with an active subscription: renewals never read it.
+        $store->orders[104] = new FakeOrder(104, array('_upay_credit_card_token' => self::CARD, '_upay_subscription_plan' => 'monthly', '_upay_subscription_status' => 'active') + $lookup);
+
+        $result = PersonalData::erase_with($store, self::EMAIL, 1);
+
+        self::assertTrue($result['items_removed']);
+        self::assertSame(array('UPayments_order_id' => 'provider-103'), $store->orders[103]->meta);
+        self::assertSame(1, $store->orders[103]->saves);
+        self::assertSame(array('_upay_credit_card_token', '_upay_subscription_plan', '_upay_subscription_status'), array_keys($store->orders[104]->meta));
+    }
+
     public function test_erase_keeps_what_an_active_subscription_needs_and_says_why(): void {
         $store = self::store();
         $key = '_upay_customer_token_v2_b1_' . str_repeat('a', 32);
