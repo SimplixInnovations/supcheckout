@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-21T19:33:18+00:00\n"
+"POT-Creation-Date: 2026-12-22T03:39:24+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -72,7 +72,7 @@ msgid "Choose your payment method and complete your payment on the secure UPayme
 msgstr ""
 
 #: src/Admin/GatewaySettings.php:91
-#: src/Subscription/Presentation.php:616
+#: src/Subscription/Presentation.php:621
 msgid "Active"
 msgstr ""
 
@@ -301,61 +301,61 @@ msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:290
 #: src/Gateway/CheckoutAssets.php:201
-#: src/Subscription/Presentation.php:562
+#: src/Subscription/Presentation.php:567
 msgid "Every Day"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:293
 #: src/Gateway/CheckoutAssets.php:203
-#: src/Subscription/Presentation.php:564
+#: src/Subscription/Presentation.php:569
 msgid "Every Week"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:294
 #: src/Gateway/CheckoutAssets.php:204
-#: src/Subscription/Presentation.php:565
+#: src/Subscription/Presentation.php:570
 msgid "Every 2 Weeks"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:295
 #: src/Gateway/CheckoutAssets.php:205
-#: src/Subscription/Presentation.php:566
+#: src/Subscription/Presentation.php:571
 msgid "Every 3 Weeks"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:298
 #: src/Gateway/CheckoutAssets.php:208
-#: src/Subscription/Presentation.php:569
+#: src/Subscription/Presentation.php:574
 msgid "Every Month"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:299
 #: src/Gateway/CheckoutAssets.php:209
-#: src/Subscription/Presentation.php:570
+#: src/Subscription/Presentation.php:575
 msgid "Every 2 Months"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:302
 #: src/Gateway/CheckoutAssets.php:212
-#: src/Subscription/Presentation.php:573
+#: src/Subscription/Presentation.php:578
 msgid "Every Quarter"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:303
 #: src/Gateway/CheckoutAssets.php:213
-#: src/Subscription/Presentation.php:574
+#: src/Subscription/Presentation.php:579
 msgid "Every 2 Quarters"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:304
 #: src/Gateway/CheckoutAssets.php:214
-#: src/Subscription/Presentation.php:575
+#: src/Subscription/Presentation.php:580
 msgid "Every 3 Quarters"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:307
 #: src/Gateway/CheckoutAssets.php:216
-#: src/Subscription/Presentation.php:577
+#: src/Subscription/Presentation.php:582
 msgid "Every Year"
 msgstr ""
 
@@ -723,11 +723,10 @@ msgstr ""
 #: src/Payment/CheckoutOrchestrator.php:1592
 #: src/Payment/CheckoutOrchestrator.php:1600
 #: src/Payment/CheckoutOrchestrator.php:1608
-#: src/Payment/CheckoutOrchestrator.php:1617
-#: src/Payment/CheckoutOrchestrator.php:1645
-#: src/Payment/CheckoutOrchestrator.php:1660
-#: src/Payment/CheckoutOrchestrator.php:1687
-#: src/Payment/CheckoutOrchestrator.php:1694
+#: src/Payment/CheckoutOrchestrator.php:1658
+#: src/Payment/CheckoutOrchestrator.php:1685
+#: src/Payment/CheckoutOrchestrator.php:1692
+#: src/Payment/CheckoutOrchestrator.php:1767
 msgid "Payment request could not be completed. Please try again."
 msgstr ""
 
@@ -791,6 +790,12 @@ msgstr ""
 
 #: src/Payment/CheckoutOrchestrator.php:1586
 msgid "Create payment response received."
+msgstr ""
+
+#. translators: %s: UPayments order ID of the payment request.
+#: src/Payment/CheckoutOrchestrator.php:1707
+#, php-format
+msgid "UPayments accepted a payment request (order ID %s) but returned no usable payment link, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment."
 msgstr ""
 
 #: src/Payment/PaymentLifecycle.php:299
@@ -1044,196 +1049,196 @@ msgstr ""
 msgid "Subscription Product"
 msgstr ""
 
-#: src/Subscription/Presentation.php:75
+#: src/Subscription/Presentation.php:80
 msgid "Custom Settings"
 msgstr ""
 
-#: src/Subscription/Presentation.php:93
+#: src/Subscription/Presentation.php:98
 msgid "Custom Field"
 msgstr ""
 
-#: src/Subscription/Presentation.php:94
+#: src/Subscription/Presentation.php:99
 msgid "Enter value here"
 msgstr ""
 
-#: src/Subscription/Presentation.php:96
+#: src/Subscription/Presentation.php:101
 msgid "This is a description of the field."
 msgstr ""
 
-#: src/Subscription/Presentation.php:204
-#: src/Subscription/Presentation.php:227
+#: src/Subscription/Presentation.php:209
+#: src/Subscription/Presentation.php:232
 msgid "Special Feature"
 msgstr ""
 
 #. translators: %d: subscription billing interval multiplier.
-#: src/Subscription/Presentation.php:292
+#: src/Subscription/Presentation.php:297
 #, php-format
 msgid "Every %d billing period(s)"
 msgstr ""
 
-#: src/Subscription/Presentation.php:297
-#: src/Subscription/Presentation.php:425
+#: src/Subscription/Presentation.php:302
+#: src/Subscription/Presentation.php:430
 msgid "Subscription Details"
 msgstr ""
 
-#: src/Subscription/Presentation.php:299
+#: src/Subscription/Presentation.php:304
 msgid "Subscription Status"
 msgstr ""
 
-#: src/Subscription/Presentation.php:301
-#: src/Subscription/Presentation.php:428
+#: src/Subscription/Presentation.php:306
+#: src/Subscription/Presentation.php:433
 msgid "Plan"
 msgstr ""
 
-#: src/Subscription/Presentation.php:302
-#: src/Subscription/Presentation.php:429
+#: src/Subscription/Presentation.php:307
+#: src/Subscription/Presentation.php:434
 msgid "Interval"
 msgstr ""
 
-#: src/Subscription/Presentation.php:304
+#: src/Subscription/Presentation.php:309
 msgid "Auto Deduction Order"
 msgstr ""
 
-#: src/Subscription/Presentation.php:304
+#: src/Subscription/Presentation.php:309
 msgid "Yes"
 msgstr ""
 
-#: src/Subscription/Presentation.php:310
-#: src/Subscription/Presentation.php:434
+#: src/Subscription/Presentation.php:315
+#: src/Subscription/Presentation.php:439
 msgid "Automatic Renewal"
 msgstr ""
 
-#: src/Subscription/Presentation.php:312
+#: src/Subscription/Presentation.php:317
 msgid "Paused. An earlier automatic charge could not be confirmed: check the UPayments dashboard before you collect this renewal manually or send a payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:313
+#: src/Subscription/Presentation.php:318
 msgid "Paused. Collect this renewal manually or send the customer a payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:316
-#: src/Subscription/Presentation.php:436
+#: src/Subscription/Presentation.php:321
+#: src/Subscription/Presentation.php:441
 msgid "Next Billing Date"
 msgstr ""
 
-#: src/Subscription/Presentation.php:319
+#: src/Subscription/Presentation.php:324
 msgid "Last Billed at"
 msgstr ""
 
-#: src/Subscription/Presentation.php:343
+#: src/Subscription/Presentation.php:348
 msgid "Automatic subscription renewals are paused."
 msgstr ""
 
-#: src/Subscription/Presentation.php:356
+#: src/Subscription/Presentation.php:361
 msgid "SUPCheckout does not send automatic renewal charges until a verified UPayments capture contract is approved. Collect renewals manually or by payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:372
+#: src/Subscription/Presentation.php:377
 msgid "You can only add subscription products to the cart when a subscription item is present."
 msgstr ""
 
-#: src/Subscription/Presentation.php:376
+#: src/Subscription/Presentation.php:381
 msgid "Subscription products cannot be added together with normal products. Please complete your current purchase first."
 msgstr ""
 
-#: src/Subscription/Presentation.php:388
+#: src/Subscription/Presentation.php:393
 msgid "Subscription"
 msgstr ""
 
-#: src/Subscription/Presentation.php:430
+#: src/Subscription/Presentation.php:435
 msgid "Started On"
 msgstr ""
 
-#: src/Subscription/Presentation.php:432
+#: src/Subscription/Presentation.php:437
 msgid "Last Billed On"
 msgstr ""
 
-#: src/Subscription/Presentation.php:434
+#: src/Subscription/Presentation.php:439
 msgid "Paused. Renewals are not charged to your card automatically."
 msgstr ""
 
-#: src/Subscription/Presentation.php:449
+#: src/Subscription/Presentation.php:454
 msgid "Resume Subscription"
 msgstr ""
 
-#: src/Subscription/Presentation.php:450
+#: src/Subscription/Presentation.php:455
 msgid "Pause Subscription"
 msgstr ""
 
-#: src/Subscription/Presentation.php:455
+#: src/Subscription/Presentation.php:460
 msgid "Unsubscribe"
 msgstr ""
 
-#: src/Subscription/Presentation.php:456
-#: src/Subscription/Presentation.php:462
+#: src/Subscription/Presentation.php:461
+#: src/Subscription/Presentation.php:467
 msgid "Confirm unsubscribe"
 msgstr ""
 
-#: src/Subscription/Presentation.php:457
+#: src/Subscription/Presentation.php:462
 msgid "Are you sure you want to unsubscribe? This stops future scheduled renewals for this subscription."
 msgstr ""
 
-#: src/Subscription/Presentation.php:487
+#: src/Subscription/Presentation.php:492
 msgid "Select Order Type:"
 msgstr ""
 
-#: src/Subscription/Presentation.php:489
+#: src/Subscription/Presentation.php:494
 msgid "All orders"
 msgstr ""
 
-#: src/Subscription/Presentation.php:490
+#: src/Subscription/Presentation.php:495
 msgid "Active subscriptions"
 msgstr ""
 
-#: src/Subscription/Presentation.php:491
+#: src/Subscription/Presentation.php:496
 msgid "Paused subscriptions"
 msgstr ""
 
-#: src/Subscription/Presentation.php:492
+#: src/Subscription/Presentation.php:497
 msgid "Cancelled subscriptions"
 msgstr ""
 
-#: src/Subscription/Presentation.php:518
+#: src/Subscription/Presentation.php:523
 msgid "Type"
 msgstr ""
 
-#: src/Subscription/Presentation.php:519
+#: src/Subscription/Presentation.php:524
 msgid "Status"
 msgstr ""
 
-#: src/Subscription/Presentation.php:531
+#: src/Subscription/Presentation.php:536
 msgid "Auto Deduction"
 msgstr ""
 
-#: src/Subscription/Presentation.php:532
+#: src/Subscription/Presentation.php:537
 msgid "Regular"
 msgstr ""
 
-#: src/Subscription/Presentation.php:551
+#: src/Subscription/Presentation.php:556
 msgid "Daily"
 msgstr ""
 
-#: src/Subscription/Presentation.php:552
+#: src/Subscription/Presentation.php:557
 msgid "Weekly"
 msgstr ""
 
-#: src/Subscription/Presentation.php:553
+#: src/Subscription/Presentation.php:558
 msgid "Monthly"
 msgstr ""
 
-#: src/Subscription/Presentation.php:554
+#: src/Subscription/Presentation.php:559
 msgid "Quarterly"
 msgstr ""
 
-#: src/Subscription/Presentation.php:555
+#: src/Subscription/Presentation.php:560
 msgid "Yearly"
 msgstr ""
 
-#: src/Subscription/Presentation.php:617
+#: src/Subscription/Presentation.php:622
 msgid "Paused"
 msgstr ""
 
-#: src/Subscription/Presentation.php:618
+#: src/Subscription/Presentation.php:623
 msgid "Cancelled"
 msgstr ""
 

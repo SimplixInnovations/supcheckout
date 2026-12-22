@@ -9,7 +9,7 @@ The project is still in pre-release engineering hardening. Entries below are eng
 ### Long UPayments payment links
 
 - **Payment links up to 2048 characters are accepted.** SUPCheckout refused any link over 250 characters, but the UPayments white-label examples for KNET, Apple Pay, Google Pay, Samsung Pay and saved cards are longer, so those checkouts would fail after UPayments had accepted the payment request. The 250-character limit still applies to the URLs SUPCheckout sends. The hosted payment page uses short links and was not affected.
-- **An accepted payment request is always recorded on the order,** even when its response has no usable payment link. The checkout still fails, but a later UPayments webhook now matches the order. Only the authenticated payment status can mark it paid.
+- **An accepted payment request without a usable payment link is recorded on the order.** The checkout still fails, but a later UPayments callback can match the order, and a private order note asks the merchant to check the UPayments dashboard. It never replaces an earlier attempt that the customer may still pay. Only the authenticated payment status can mark the order paid.
 
 ### WordPress.org readiness: directory compliance (B2, B4, S2-S11, R2)
 

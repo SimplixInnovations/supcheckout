@@ -79,6 +79,8 @@ final class CheckoutOrchestratorTest extends TestCase {
         $order = new class(42, 'KWD', '10.000', array(new \WC_Order_Item_Product(new \WC_Product('simple')))) extends \WC_Order {
             public $meta = array();
             public $paid = false;
+            public $notes = array();
+            public function add_order_note($note, $is_customer_note = 0, $added_by_user = false) { $this->notes[] = array($note, $is_customer_note); return 1; }
             public function get_meta($key) { return array_key_exists($key, $this->meta) ? $this->meta[$key] : ''; }
             public function add_meta_data($key, $value, $unique = false) { $this->meta[$key] = $value; }
             public function update_meta_data($key, $value) { $this->meta[$key] = $value; }
@@ -304,11 +306,12 @@ final class CheckoutOrchestratorTest extends TestCase {
     /**
      * @param string $test_mode Gateway test-mode setting ('yes' is sandbox).
      * @param array<string,mixed> $data Charge response data.
+     * @param array<string,mixed>|null $meta Order meta before the Charge.
      * @return array{0:array, 1:\WC_Order, 2:CheckoutOrchestratorGateway}
      */
-    private function process_with_charge_response($test_mode, array $data): array {
+    private function process_with_charge_response($test_mode, $data, $meta = null): array {
         \supcheckout_test_reset_wp_options();
-        $order = $this->stateful_order(array('UPayments_order_id' => 'attempt-p0'));
+        $order = $this->stateful_order($meta ?? array('UPayments_order_id' => 'attempt-p0'));
         $GLOBALS['supcheckout_test_status_orders'][42] = $order;
         $gateway = new CheckoutOrchestratorGateway();
         $gateway->testMode = $test_mode;
@@ -355,13 +358,39 @@ final class CheckoutOrchestratorTest extends TestCase {
             'no link'       => array('trackId' => 'track-1'),
             'link too long' => array('link' => str_pad('https://pay.example/hosted?data=', 2049, 'a')),
             'captured'      => array('transactionData' => array('result' => 'CAPTURED')),
+            'no data'       => null,
+            'text data'     => 'unexpected',
         ) as $label => $data) {
+            $GLOBALS['supcheckout_test_subscription_presentation']['notices'] = array();
             list($result, $order) = $this->process_with_charge_response('no', $data);
 
             self::assertSame('failure', $result['result'], $label);
             self::assertFalse($order->is_paid(), $label);
             $this->assert_accepted_charge_recorded($order, $label);
+            self::assertCount(1, $GLOBALS['supcheckout_test_subscription_presentation']['notices'], $label . ': the customer sees one notice');
         }
+    }
+
+    public function test_a_first_accepted_charge_without_a_usable_link_becomes_the_current_attempt(): void {
+        list(, $order) = $this->process_with_charge_response('no', array(), array());
+
+        self::assertNotSame('', $order->get_meta('UPayments_order_id'));
+        self::assertNotSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META));
+        self::assertSame('', $order->get_meta('_simplixpay_upayments_prior_requested_v1'));
+    }
+
+    /** An earlier attempt has a payment page and may still capture; one without a link never pushes it out. */
+    public function test_an_accepted_charge_without_a_usable_link_never_displaces_an_earlier_attempt(): void {
+        $prior = array('p1', 'p2', 'p3', 'p4', 'p5');
+        list(, $order) = $this->process_with_charge_response('no', array(), array(
+            'UPayments_order_id' => 'attempt-p0',
+            StatusVerifier::CHARGE_AMOUNT_META => 'snapshot-p0',
+            '_simplixpay_upayments_prior_requested_v1' => $prior,
+        ));
+
+        self::assertSame('attempt-p0', $order->get_meta('UPayments_order_id'));
+        self::assertSame('snapshot-p0', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META));
+        self::assertSame($prior, $order->get_meta('_simplixpay_upayments_prior_requested_v1'));
     }
 
     public function test_an_accepted_charge_without_a_usable_link_on_an_order_paid_meanwhile_goes_to_the_order(): void {
@@ -385,12 +414,16 @@ final class CheckoutOrchestratorTest extends TestCase {
         self::assertSame('attempt-p0', $order->get_meta('UPayments_order_id'), 'a paid order is never rotated');
     }
 
+    /** The attempt joins the bound identities ahead of older ones, and the merchant gets one private note. */
     private function assert_accepted_charge_recorded(\WC_Order $order, string $label): void {
-        $recorded = $order->get_meta('UPayments_order_id');
-        self::assertNotSame('attempt-p0', $recorded, $label);
-        self::assertNotSame('', $recorded, $label);
-        self::assertSame(array('attempt-p0'), $order->get_meta('_simplixpay_upayments_prior_requested_v1'), $label);
-        self::assertNotSame('', $order->get_meta(StatusVerifier::CHARGE_AMOUNT_META), $label);
+        self::assertSame('attempt-p0', $order->get_meta('UPayments_order_id'), $label);
+        $prior = $order->get_meta('_simplixpay_upayments_prior_requested_v1');
+        self::assertIsArray($prior, $label);
+        self::assertCount(1, $prior, $label);
+        self::assertNotSame('attempt-p0', $prior[0], $label);
+        self::assertCount(1, $order->notes, $label);
+        self::assertStringContainsString($prior[0], $order->notes[0][0], $label);
+        self::assertSame(0, $order->notes[0][1], $label . ': the note is private');
     }
 
     public function test_a2_02_live_mode_upgrades_an_http_upayments_wallet_link(): void {
