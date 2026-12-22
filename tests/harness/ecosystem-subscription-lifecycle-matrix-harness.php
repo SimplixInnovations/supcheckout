@@ -126,7 +126,8 @@ r3t_assert(strpos($r4_sched, 'true') !== false && strpos($r4_sched, 'as_schedule
 r3t_assert(strpos($scheduler, 'HistoricalEnrollment::run_batch') !== false, 'R4 hourly feeder uses bounded enrollment');
 r3t_assert(strpos($scheduler, 'do {') === false || strpos($scheduler, 'while (!empty($orders))') === false, 'R4 removes unbounded historical order scan');
 r3t_assert(strpos($r4_enroll, 'BATCH_SIZE') !== false, 'R4 enrollment is explicitly bounded');
-r3t_assert(strpos($r4_enroll, 'offset') !== false, 'R4 enrollment advances a persistent offset cursor');
+r3t_assert(strpos($r4_enroll, "'offset'") === false && strpos($r4_enroll, 'ORDER BY m.order_id ASC LIMIT %d') !== false && strpos($r4_enroll, 'ORDER BY m.post_id ASC LIMIT %d') !== false, 'A3-04 enrollment pages by order ID on both order storages');
+r3t_assert(strpos($r4_enroll, 'OPTION_CURSOR') !== false, 'R4 enrollment advances a persistent cursor');
 r3t_assert(strpos($r4_worker, 'parent_qualifies') !== false, 'R4 worker revalidates parent before dispatch');
 r3t_assert(strpos($r4_worker, 'process_parent_order') !== false, 'R4 worker reuses R3 Scheduler authority path');
 r3t_assert(strpos($r4_worker, 'OUTCOME_RESOLVED') !== false, 'R4 worker schedules next cycle only on resolved');

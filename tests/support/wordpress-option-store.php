@@ -8,7 +8,11 @@
 
 if (!class_exists('SUPCheckout_Test_WPDB')) {
     final class SUPCheckout_Test_WPDB {
+        public $prefix = 'wp_';
         public $options = 'wp_options';
+        public $posts = 'wp_posts';
+        public $postmeta = 'wp_postmeta';
+        public $last_error = '';
         public $before_query = null;
 
         public function esc_like($text) {
@@ -23,6 +27,11 @@ if (!class_exists('SUPCheckout_Test_WPDB')) {
                 'query' => (string) $query,
                 'args'  => $args,
             ));
+        }
+
+        /** Only the enrollment query reads a column; tests/support/action-scheduler-stubs.php answers it. */
+        public function get_col($prepared) {
+            return supcheckout_test_enrollment_ids(unserialize($prepared));
         }
 
         public function query($prepared) {

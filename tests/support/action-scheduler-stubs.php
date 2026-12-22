@@ -108,10 +108,43 @@ if (!function_exists('as_unschedule_all_actions')) {
     }
 }
 
+if (!function_exists('supcheckout_test_enrollment_ids')) {
+    /**
+     * HistoricalEnrollment's search over the test orders. The SQL itself is certified on both
+     * order storages by tests/integration/SchedulingEnrollmentRuntimeTest.php.
+     *
+     * @param array{query:string, args:array<mixed>} $statement
+     * @return list<string>
+     */
+    function supcheckout_test_enrollment_ids(array $statement)
+    {
+        if (strpos($statement['query'], 'SELECT DISTINCT m.post_id FROM %i m ') !== 0) {
+            throw new LogicException('Unexpected get_col: ' . $statement['query']);
+        }
+        $GLOBALS['supcheckout_test_enrollment_queries'][] = $statement;
+        $args = is_array($statement['args'][0]) ? $statement['args'][0] : $statement['args'];
+        $after = array_values(array_filter($args, 'is_int'))[0];
+        $ids = array();
+        foreach ($GLOBALS['supcheckout_test_status_orders'] ?? array() as $id => $order) {
+            if ($id > $after && !in_array((string) $order->get_meta('_upay_subscription_plan'), array('', 'one_time'), true)
+                && $order->get_meta('UPayments_AutoDeduction') !== 'yes') {
+                $ids[] = (int) $id;
+            }
+        }
+        sort($ids);
+        return array_map('strval', array_slice($ids, 0, (int) end($args)));
+    }
+}
+
 if (!function_exists('wc_get_orders')) {
     function wc_get_orders($args = array())
     {
         $orders = array_values($GLOBALS['supcheckout_test_status_orders'] ?? array());
+        if (isset($args['post__in'])) {
+            $orders = array_filter($orders, static function ($order) use ($args) {
+                return in_array((int) $order->get_id(), $args['post__in'], true);
+            });
+        }
         // Stable ID ASC matching set (already filtered by test fixtures).
         usort($orders, static function ($a, $b) {
             return (int) $a->get_id() <=> (int) $b->get_id();

@@ -79,6 +79,7 @@ parameters:
         - src/Rest/SetupController.php
         - src/Security/PublicOrderStatus.php
         - src/Subscription/AutoDeductResultVerifier.php
+        - src/Subscription/BillingStateDivergence.php
         - src/Subscription/Checkout/Fields.php
         - src/Subscription/Composition.php
         - src/Subscription/Cron/CycleClaim.php

@@ -54,6 +54,17 @@ function supcheckout_r4_parent($product, $user_id) {
     return $fresh instanceof WC_Order ? $fresh : $order;
 }
 
+/** A paid order of our gateway that is not a subscription parent. */
+function supcheckout_r4_plain_order($user_id, array $meta) {
+    $order = wc_create_order(array('customer_id' => $user_id, 'status' => 'processing'));
+    $order->set_payment_method(\Simplixi\SUPCheckout\Takeover\Keys::gateway_id());
+    foreach ($meta as $legacy => $value) {
+        \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, $legacy, $value);
+    }
+    $order->save();
+    return $order;
+}
+
 $user_id = wp_insert_user(array(
     'user_login' => 'r4-' . wp_generate_password(8, false, false),
     'user_pass'  => wp_generate_password(16, true, true),
@@ -92,6 +103,44 @@ supcheckout_cert_assert(!Enrollment::parent_qualifies($fresh), 'stale action aft
 $parent->save();
 $fresh = wc_get_order($parent->get_id());
 supcheckout_cert_assert(!Enrollment::parent_qualifies($fresh), 'cancelled parent is not enrollable');
+
+// A3-04: one batch passes every order that is not a subscription parent, so a store with many
+// one-time orders and renewals does not wait days before its parents are reached.
+$noise = array();
+for ($i = 0; $i < Enrollment::BATCH_SIZE + 5; $i++) {
+    $noise[] = supcheckout_r4_plain_order($user_id, array());
+}
+$noise[] = supcheckout_r4_plain_order($user_id, array('_upay_subscription_plan' => 'one_time'));
+$noise[] = supcheckout_r4_plain_order($user_id, array('_upay_subscription_plan' => ''));
+$noise[] = supcheckout_r4_plain_order($user_id, array('_upay_subscription_plan' => 'monthly', 'UPayments_AutoDeduction' => 'yes'));
+$other_gateway = supcheckout_r4_plain_order($user_id, array('_upay_subscription_plan' => 'monthly'));
+$other_gateway->set_payment_method('cod');
+$other_gateway->save();
+$noise[] = $other_gateway;
+$unpaid = supcheckout_r4_plain_order($user_id, array('_upay_subscription_plan' => 'monthly'));
+$unpaid->set_status('on-hold');
+$unpaid->save();
+$noise[] = $unpaid;
+$last_parent = supcheckout_r4_parent($product, $user_id);
+$second_parent = supcheckout_r4_parent($product, $user_id);
+
+\Simplixi\SUPCheckout\Takeover\Keys::update_copied_option(Enrollment::OPTION_CURSOR, (int) $noise[0]->get_id() - 1, false);
+$stats = Enrollment::run_batch();
+supcheckout_cert_assert($stats['scanned'] === 2, 'A3-04 only the two subscription parents are loaded, scanned=' . $stats['scanned']);
+supcheckout_cert_assert($stats['complete'] === true && $stats['cursor'] === 0, 'A3-04 the pass is complete and starts over');
+supcheckout_cert_assert(
+    (string) wc_get_order($last_parent->get_id())->get_meta(\Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler::PAUSED_NOTE_META) === '1',
+    'A3-04 the parent with the highest ID was reached in one batch'
+);
+
+// The cursor is the last order ID, so a deleted order never shifts the next page.
+\Simplixi\SUPCheckout\Takeover\Keys::update_copied_option(Enrollment::OPTION_CURSOR, (int) $last_parent->get_id(), false);
+$stats = Enrollment::run_batch();
+supcheckout_cert_assert($stats['scanned'] === 1, 'A3-04 only orders after the cursor are read, scanned=' . $stats['scanned']);
+
+foreach (array_merge($noise, array($last_parent, $second_parent)) as $made) {
+    $made->delete(true);
+}
 
 // Bridge rejects invalid parent ids.
 supcheckout_cert_assert(ASBridge::ensure_cycle_action(0, time()) === false, 'bridge rejects parent id 0');

@@ -314,11 +314,11 @@ namespace {
                 throw new \RuntimeException('synthetic migration query exception');
             }
 
-            // R4 enrollment tests request objects + offset against WC_Order fixtures.
+            // R4 enrollment tests request objects by ID against WC_Order fixtures.
             if (isset($args['return']) && $args['return'] === 'objects') {
                 $out = array();
                 foreach ($GLOBALS['supcheckout_test_status_orders'] as $order) {
-                    if ($order instanceof WC_Order) {
+                    if ($order instanceof WC_Order && (!isset($args['post__in']) || in_array((int) $order->get_id(), $args['post__in'], true))) {
                         $out[] = $order;
                     }
                 }
