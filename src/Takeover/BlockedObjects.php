@@ -64,6 +64,19 @@ final class BlockedObjects {
         return $this->groups[self::ORDERS]['count'] + $this->groups[self::PRODUCTS]['count'] > 0;
     }
 
+    /**
+     * @param bool $counted Whether the clean-up has tried every order, so their number is known.
+     * @return string The switch back is done and only the clean-up is open: said before anything else.
+     */
+    public function switched_back($counted) {
+        $orders = $counted ? $this->groups[self::ORDERS]['count'] : 0;
+        if ($orders === 0) {
+            return __('The store is back on the UPayments gateway settings; only the clean-up is still open.', 'supcheckout');
+        }
+        /* translators: %d: how many orders. */
+        return sprintf(_n('The store is back on the UPayments gateway settings; %d order still needs cleaning up.', 'The store is back on the UPayments gateway settings; %d orders still need cleaning up.', $orders, 'supcheckout'), $orders);
+    }
+
     /** @return string|null The first group where a save threw an error WooCommerce did not catch. */
     public function thrown() {
         foreach (array(self::ORDERS, self::PRODUCTS) as $group) {

@@ -595,7 +595,7 @@ final class DriverStep {
             $hint = isset($engine['report']['settings_diverged']) ? DriverHints::SETTINGS_KEPT : $inactive_hint;
             $this->end(Operation::DONE, null, $hint, $report + array('warnings' => array($conflict_as)));
         } elseif ($outcome->code() === Outcome::BLOCKED) {
-            $this->end(Operation::BLOCKED, $reason, DriverHints::official((string) $this->op['kind']), $report);
+            $this->end(Operation::BLOCKED, $reason, self::switched_back_first($report, DriverHints::official((string) $this->op['kind'])), $report);
         } elseif ($reason === 'stale_claims') {
             $this->end(Operation::FAILED, 'stale_claims', DriverHints::stale_claims((string) $this->op['kind']), $report);
         } else {
@@ -718,7 +718,19 @@ final class DriverStep {
      */
     private static function blocked_hint(array $report, $default) {
         $hint = BlockedObjects::hint_of(isset($report['result']['report']) ? $report['result']['report'] : $report);
-        return $hint === null ? $default : $hint;
+        return self::switched_back_first($report, $hint === null ? $default : $hint);
+    }
+
+    /**
+     * @param array<string, mixed> $report outcome_report().
+     * @param string|null          $hint   What to do.
+     * @return string|null The hint, after the sentence that the switch back is done (Rollback's `switched_back`).
+     */
+    private static function switched_back_first(array $report, $hint) {
+        if (!isset($report['result']['report']['switched_back'])) {
+            return $hint;
+        }
+        return trim((string) $report['result']['report']['switched_back'] . ' ' . (string) $hint);
     }
 
     /**

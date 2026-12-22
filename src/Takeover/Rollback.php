@@ -146,6 +146,9 @@ final class Rollback {
     /** @var BlockedObjects Orders and products that stopped this run. */
     private $blocked;
 
+    /** @var bool Whether the clean-up ended after a full rescan, with orders or products still open. */
+    private $rescanned = false;
+
     /**
      * @param RollbackStore|null  $store  Store; WordPress when omitted.
      * @param RollbackSystem|null $system System; WordPress when omitted.
@@ -621,6 +624,7 @@ final class Rollback {
                 $this->report['late_copies_removed'] = $this->found;
             }
             if ($this->pass > CopyRemoval::MAX_RESCANS || ($unsaved && $this->found === 0)) {
+                $this->rescanned = true;
                 $thrown = $this->blocked->thrown();
                 if ($thrown === null) {
                     return 'removal_unsettled';
@@ -969,6 +973,9 @@ final class Rollback {
         $blocked = $error === null || $error === 'yielded' ? array() : $this->blocked->stopped($this->mode, $error);
         if ($blocked !== array()) {
             $report['blocked'] = $blocked;
+        }
+        if ($error !== null && $error !== 'yielded' && $this->mode === self::MODE_ROLLBACK && TakeoverState::get()['status'] === TakeoverState::ROLLED_BACK) {
+            $report['switched_back'] = $this->blocked->switched_back($this->rescanned);
         }
         foreach ($this->conflicts as $conflict) {
             if ($conflict['target'] === BackSync::SETTINGS_DIVERGED) {

@@ -456,6 +456,8 @@ final class Onboarding {
      * `lines()`. A budgeted run that yielded is BUSY (`yielded`) with `data['resume_at']`.
      * An installed official plugin left inactive (`official_inactive`, never activated by
      * SUPCheckout) adds a `next:` line and `data{official_inactive, plugins_url, hint}`.
+     * When the switch back is done and only the clean-up is open (`switched_back`), the first
+     * line says so.
      *
      * @param string               $mode   Mode.
      * @param array<string, mixed> $result Rollback::run() / abort().
@@ -463,7 +465,8 @@ final class Onboarding {
      */
     public static function rewind_outcome($mode, array $result) {
         $data = self::engine_data($result);
-        $lines = array_merge(array('takeover ' . $mode . ' steps: ' . implode(', ', $result['steps'])), Lines::cache_purge_lines($result));
+        $switched_back = isset($result['report']['switched_back']) ? (string) $result['report']['switched_back'] : null;
+        $lines = array_merge($switched_back === null ? array() : array($switched_back), array('takeover ' . $mode . ' steps: ' . implode(', ', $result['steps'])), Lines::cache_purge_lines($result));
         foreach ($result['conflicts'] as $conflict) {
             $lines[] = 'conflict: seq ' . $conflict['seq'] . ' ' . $conflict['target'] . ' ' . $conflict['path'] . ' (kept; the owner decides)';
         }
@@ -490,7 +493,7 @@ final class Onboarding {
                 $data = self::official_data($official, $data, $mode);
             }
             $code = isset(self::ROLLBACK_EXIT[$error]) ? self::ROLLBACK_EXIT[$error] : Outcome::ERROR;
-            return Outcome::fail($code, $error, $mode . ' stopped: ' . $error . '; rerun to resume', $data, $lines);
+            return Outcome::fail($code, $error, ($switched_back === null ? $mode . ' stopped: ' : 'switched back, clean-up not finished: ') . $error . '; rerun to resume', $data, $lines);
         }
         $done = $mode === Rollback::MODE_ROLLBACK ? 'rolled back' : 'aborted';
         if ($result['conflicts'] !== array()) {

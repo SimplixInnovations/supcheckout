@@ -318,6 +318,49 @@ final class UnsavableOrderTest extends TestCase {
         self::assertSame(array(9), $result['report']['result']['report']['blocked']['orders']['ids']);
     }
 
+    public function test_an_open_clean_up_says_first_that_the_store_is_switched_back(): void {
+        self::order(7);
+        $this->cut_over();
+        $bad = self::order_after_switch(8);
+        $other = self::order_after_switch(9);
+        $bad->lose_saves = $other->lose_saves = self::ALWAYS;
+        $said = 'The store is back on the UPayments gateway settings; 2 orders still need cleaning up.';
+
+        $outcome = $this->onboarding()->rewind(Rollback::MODE_ROLLBACK, $this->system);
+
+        self::assertSame(array(Outcome::BUSY, 'removal_unsettled'), array($outcome->code(), $outcome->reason()));
+        self::assertSame($said, $outcome->lines()[0], 'WP-CLI prints it first');
+        self::assertStringNotContainsString('rollback stopped', $outcome->message());
+        self::assertStringContainsString('removal_unsettled', $outcome->message());
+        self::assertSame($said, $outcome->data()['result']['report']['switched_back']);
+
+        $result = $this->tick(Operation::KIND_ROLLBACK, 'rewind', DriverStep::MAX_BUSY_RETRIES);
+        self::assertStringStartsWith($said . ' Orders that could not be saved: 8, 9', $result['hint']);
+
+        $other->lose_saves = 0;
+        $one = $this->rollback();
+        self::assertSame('The store is back on the UPayments gateway settings; 1 order still needs cleaning up.', $one['report']['switched_back']);
+        $bad->lose_saves = 0;
+        self::assertArrayNotHasKey('switched_back', $this->rollback()['report']);
+    }
+
+    public function test_only_a_finished_switch_back_is_reported_as_one(): void {
+        $this->cut_over();
+        $bad = self::order_after_switch(9);
+        $bad->error_saves = self::ALWAYS;
+        self::assertArrayNotHasKey('switched_back', $this->rollback()['report'], 'an Error stopped it before the switch back');
+        $bad->error_saves = 0;
+
+        $this->system->on_step = static function ($step) {
+            if ($step === 'rolled_back') {
+                OrderLock::acquire(9);
+            }
+        };
+        $busy = $this->rollback();
+        self::assertSame('removal_busy', $busy['error']);
+        self::assertSame('The store is back on the UPayments gateway settings; only the clean-up is still open.', $busy['report']['switched_back'], 'no number while the clean-up has not seen every order');
+    }
+
     private function tick(string $kind, string $phase, int $busy_retries = 0): array {
         $system = new FakeBudgetedSystem();
         $system->official = null;
