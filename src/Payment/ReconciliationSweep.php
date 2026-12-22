@@ -171,32 +171,30 @@ final class ReconciliationSweep {
      * @return list<int>
      */
     private static function query(array $statuses, $date_created, array $meta_query, $limit) {
-        $args = array(
-            'limit' => (int) $limit,
-            'status' => $statuses,
-            'payment_method' => Keys::payment_method_query(),
-            'date_created' => $date_created,
-            'orderby' => 'date',
-            'order' => 'ASC',
-            'return' => 'ids',
-        );
-        if (class_exists(\Automattic\WooCommerce\Utilities\OrderUtil::class)
-            && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled()
-        ) {
-            $order_ids = wc_get_orders($args + array('meta_query' => $meta_query));
-        } else {
-            $add_meta_query = static function ($query) use ($meta_query) {
-                $query = is_array($query) ? $query : array();
-                $existing = isset($query['meta_query']) && is_array($query['meta_query']) ? $query['meta_query'] : array();
-                $query['meta_query'] = $existing === array() ? $meta_query : array('relation' => 'AND', $existing, $meta_query);
-                return $query;
-            };
+        $hpos = class_exists(\Automattic\WooCommerce\Utilities\OrderUtil::class)
+            && \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+        $add_meta_query = static function ($query) use ($meta_query) {
+            $query = is_array($query) ? $query : array();
+            $existing = isset($query['meta_query']) && is_array($query['meta_query']) ? $query['meta_query'] : array();
+            $query['meta_query'] = $existing === array() ? $meta_query : array('relation' => 'AND', $existing, $meta_query);
+            return $query;
+        };
+        if (!$hpos) {
             add_filter('woocommerce_order_data_store_cpt_get_orders_query', $add_meta_query);
-            try {
-                $order_ids = wc_get_orders($args);
-            } finally {
-                remove_filter('woocommerce_order_data_store_cpt_get_orders_query', $add_meta_query);
-            }
+        }
+        try {
+            $order_ids = wc_get_orders(array(
+                'limit' => (int) $limit,
+                'status' => $statuses,
+                'payment_method' => Keys::payment_method_query(),
+                'date_created' => $date_created,
+                'orderby' => 'date',
+                'order' => 'ASC',
+                'return' => 'ids',
+                'meta_query' => $hpos ? $meta_query : array(),
+            ));
+        } finally {
+            remove_filter('woocommerce_order_data_store_cpt_get_orders_query', $add_meta_query);
         }
         if (!is_array($order_ids)) {
             return array();

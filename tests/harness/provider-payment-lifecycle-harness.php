@@ -160,7 +160,7 @@ namespace Simplixi\SUPCheckout\Payment {
         $ids = array();
         $meta_query = isset($args['meta_query']) ? $args['meta_query'] : array();
         if (empty(state()['hpos'])) {
-            state()['cpt_meta_query_args'] = (isset(state()['cpt_meta_query_args']) ? state()['cpt_meta_query_args'] : 0) + (isset($args['meta_query']) ? 1 : 0);
+            state()['cpt_meta_query_args'] = (isset(state()['cpt_meta_query_args']) ? state()['cpt_meta_query_args'] : 0) + (empty($args['meta_query']) ? 0 : 1);
             $wp_query = apply_test_filter('woocommerce_order_data_store_cpt_get_orders_query', array('meta_query' => array()), $args);
             $meta_query = $wp_query['meta_query'];
         }
