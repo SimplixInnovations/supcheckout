@@ -663,7 +663,7 @@ namespace {
     $gateway->url_suffix = '?leak=1'; set_provider_transaction(transaction_for($order));
     same(StatusVerifier::verify($gateway, $order, 'track-abc')['reason'], 'status_url_invalid', 'query-bearing status URL rejected');
     list($gateway, $order) = reset_fixture(522);
-    $acquired = 0; for ($i = 0; $i < 31; $i++) { if (StatusRateGate::acquire($gateway)) { $acquired++; } }
+    $acquired = 0; for ($i = 0; $i < 62; $i++) { if (StatusRateGate::acquire($gateway, $i < 31 ? 'reconcile' : 'webhook')) { $acquired++; } }
     same($acquired, 30, 'status rate gate allows exactly 30 slots');
     same(StatusRateGate::limit_per_minute(), 30, 'status rate contract is 30/min');
 
@@ -877,7 +877,7 @@ namespace {
     \Simplixi\SUPCheckout\Payment\reset_state();
     \Simplixi\SUPCheckout\Payment\state()['wp_add_option_race'] = true;
     $race_gateway = new FakeGateway();
-    $granted = 0; for ($i = 0; $i < 40; $i++) { if (StatusRateGate::acquire($race_gateway)) { $granted++; } }
+    $granted = 0; for ($i = 0; $i < 80; $i++) { if (StatusRateGate::acquire($race_gateway, $i < 40 ? 'reconcile' : 'webhook')) { $granted++; } }
     same($granted, 30, 'C1 the status rate gate grants exactly 30 slots under add_option races');
     \Simplixi\SUPCheckout\Payment\reset_state();
 
@@ -970,6 +970,12 @@ namespace {
     $reconcile_slots = 0;
     for ($i = 0; $i < 40; $i++) { if (StatusRateGate::acquire($gateway, 'reconcile')) { $reconcile_slots++; } }
     same($reconcile_slots, 6, 'H2 six global slots stay reserved for reconciliation');
+    // Review finding 12: a burst of declines must not push real callbacks out of the gate.
+    list($gateway, $order) = reset_fixture(588);
+    for ($i = 0; $i < 40; $i++) { StatusRateGate::acquire($gateway, 'reconcile'); }
+    $callback_slots = 0;
+    for ($i = 0; $i < 40; $i++) { if (StatusRateGate::acquire($gateway, 'webhook')) { $callback_slots++; } }
+    same($callback_slots, 12, 'H2 twelve global slots stay reserved for callbacks');
 
     // H3: a verified CAPTURED that WooCommerce fails to record is retried and surfaced.
     list($gateway, $order) = reset_fixture(587);
@@ -2105,6 +2111,10 @@ namespace {
     same($s2_marked, 10, 'U2 A3-03 S2 every swept order records when it was swept');
     for ($id = 800; $id < 810; $id++) {
         \Simplixi\SUPCheckout\Payment\state()['orders'][$id]->meta[$u2_checked] = time() - 7 * 3600;
+    }
+    // Seven hours later the gate counts a new minute.
+    foreach (array_keys(\Simplixi\SUPCheckout\Payment\state()['options']) as $s2_option) {
+        if (strpos($s2_option, 'simplixpay_upay_status_v1_') === 0) { unset(\Simplixi\SUPCheckout\Payment\state()['options'][$s2_option]); }
     }
     same(count($u2_sweep()), 10, 'U2 A3-03 S2 a stuck order is re-checked once its recheck window has passed (a late capture is still seen)');
     same(count($u2_sweep()), 0, 'U2 A3-03 S2 re-checked orders wait out the window again');

@@ -19,12 +19,30 @@ final class StatusRateGateTest extends TestCase {
         self::assertSame(array(), $GLOBALS['supcheckout_test_options']);
     }
 
+    /** @return int Slots the source gets before the gate refuses it. */
+    private function drain(object $gateway, string $source): int {
+        for ($granted = 0; $granted < 40 && StatusRateGate::acquire($gateway, $source); $granted++);
+        return $granted;
+    }
+
+    public function test_rechecks_and_sweeps_always_leave_slots_for_callbacks(): void {
+        $gateway = $this->gateway('credential-a', false);
+
+        self::assertSame(18, $this->drain($gateway, 'reconcile'), 're-checks and sweeps get at most 18 of the 30 slots');
+        self::assertSame(12, $this->drain($gateway, 'webhook'), 'callbacks keep the other 12, however many re-checks run first');
+    }
+
+    public function test_callbacks_always_leave_slots_for_rechecks(): void {
+        $gateway = $this->gateway('credential-a', false);
+
+        self::assertSame(24, $this->drain($gateway, 'webhook'));
+        self::assertSame(6, $this->drain($gateway, 'reconcile'));
+    }
+
     public function test_exactly_thirty_atomic_slots_are_available_per_minute(): void {
         $gateway = $this->gateway('credential-a', false);
 
-        for ($slot = 0; $slot < 30; $slot++) {
-            self::assertTrue(StatusRateGate::acquire($gateway));
-        }
+        self::assertSame(30, $this->drain($gateway, 'reconcile') + $this->drain($gateway, 'webhook'));
 
         self::assertFalse(StatusRateGate::acquire($gateway));
         self::assertSame(30, StatusRateGate::limit_per_minute());
