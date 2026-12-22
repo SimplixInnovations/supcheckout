@@ -7,9 +7,10 @@ defined('ABSPATH') || exit;
 /**
  * Deterministic UPayments transaction-result classifier.
  *
- * Only exact provider-documented values receive terminal semantics. Unknown
- * values remain indeterminate so a future provider result can never be guessed
- * into paid/failed state.
+ * Only exact known values are classified. Unknown values remain indeterminate so a
+ * future provider result can never be guessed into paid/failed state. A class says
+ * nothing about finality: a FAILED or CANCELLED result can still become CAPTURED until
+ * UPayments flags it as final (StatusVerifier's 'terminal').
  */
 final class ProviderResult {
     public const CAPTURED = 'CAPTURED';
@@ -52,6 +53,16 @@ final class ProviderResult {
             default:
                 return self::INDETERMINATE;
         }
+    }
+
+    /**
+     * Whether the provider says the payment was refunded, in full or in part.
+     *
+     * @param mixed $result Provider transaction result.
+     * @return bool
+     */
+    public static function is_refund($result) {
+        return $result === 'REFUND' || $result === 'Partially Refunded';
     }
 
     private function __construct() {

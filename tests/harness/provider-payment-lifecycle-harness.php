@@ -2599,6 +2599,10 @@ namespace {
     // C3: only a final cancellation cancels the WooCommerce order.
     $nt_final['CANCELED'][3] = 'cancelled';
     $nt_final['CANCELLED'][3] = 'cancelled';
+    // C6: a final refund of an order that was never paid ends the checks with one note.
+    foreach (array('REFUND', 'Partially Refunded') as $nt_result) {
+        $nt_final[$nt_result] = array(1 => 'unchanged', 2 => 'provider_refunded', 4 => false, 7 => 1, 8 => false);
+    }
     $nt_run_row = function ($id, $result, $flag) use ($nt_state, $nt_tx, $nt_webhook, $nt_scheduled, $nt_result_meta) {
         list($gateway, $order) = reset_fixture($id);
         $order->created = time() - 600;
@@ -2919,6 +2923,62 @@ namespace {
         same(count(isset($nt_state()['filters']['woocommerce_order_data_store_cpt_get_orders_query']) ? $nt_state()['filters']['woocommerce_order_data_store_cpt_get_orders_query'] : array()), 0, "NT-7 on {$nt_storage} the query filter is removed again");
     }
 
+    // NT-8 (C6): a final refund on an unpaid order is noted once and changes no status,
+    // also when it follows a decline.
+    foreach (array('pending', 'failed') as $nt_status) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        if ($nt_status === 'failed') { $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED', false)); }
+        $nt_notes = count($order->notes);
+        $nt_webhook($gateway, $order, $nt_tx($order, 'REFUND', true));
+        $nt_recheck($nt_id, $nt_tx($order, 'REFUND', true));
+        $nt_recheck($nt_id, $nt_tx($order, 'Partially Refunded', true));
+        same(array($order->get_status(), count($order->notes) - $nt_notes, $order->payment_complete_calls, $nt_scheduled($nt_id), $order->get_meta($nt_attempt_meta), $order->get_meta($nt_parked_meta)),
+            array($nt_status, 1, 0, false, '', 'track-nt'), "NT-8 a final refund on a {$nt_status} order adds one note and nothing else");
+        ok(strpos((string) end($order->notes), 'refunded') !== false && strpos((string) end($order->notes), 'track-nt') !== false, "NT-8 the note on a {$nt_status} order names the refund and the track");
+        $nt_recheck($nt_id, $nt_tx($order, 'PENDING', false));
+        same(array($order->get_meta($nt_result_meta), $nt_scheduled($nt_id)), array('Partially Refunded', false), "NT-8 a stale answer does not restart the checks of a refunded {$nt_status} order");
+    }
+
+    // NT-9 (C6): the exhaustion note asks for a manual review only once nothing checks the
+    // order any more.
+    foreach (array(600 => false, 3 * 86400 => true) as $nt_age => $nt_manual) {
+        foreach (array('PENDING', null) as $nt_result) {
+            list($gateway, $order) = reset_fixture(++$nt_id);
+            $order->created = time() - $nt_age;
+            $nt_webhook($gateway, $order, $nt_tx($order, $nt_result));
+            for ($i = 0; $i < 5; $i++) { $nt_recheck($nt_id, $nt_tx($order, $nt_result)); }
+            same(array(count($order->notes), strpos((string) end($order->notes), 'Manual review is required') !== false, strpos((string) end($order->notes), '48 hours') !== false),
+                array(1, $nt_manual, !$nt_manual), "NT-9 the exhaustion note for " . var_export($nt_result, true) . " on an order {$nt_age} seconds old");
+        }
+    }
+    // A capture that could not be recorded already has its own note.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $order->created = time() - 600;
+    $c_trust($order, 'track-nt', 'merchant-order-' . $nt_id);
+    $order->meta[$nt_result_meta] = 'CAPTURED';
+    $order->meta['_supcheckout_provider_terminal_v1'] = 1;
+    $order->meta[$nt_attempt_meta] = 4;
+    $nt_recheck($nt_id, $nt_tx($order, 'PENDING', false));
+    same(array($order->get_meta('_simplixpay_upayments_reconcile_exhausted_v1'), $order->notes), array(1, array()), 'NT-9 an unrecorded capture gets no second note while the sweep still checks the order');
+
+    // NT-10 (C7): CAPTURED pays whatever the flag says. UPayments documents a captured
+    // payment as terminal; refusing an explicit false would leave real money on an unpaid
+    // order.
+    foreach (array('absent', false, true, null, 'false', 0) as $nt_flag) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        $nt_webhook($gateway, $order, $nt_tx($order, 'CAPTURED', $nt_flag, 'track-nt', 'pay-nt'));
+        same(array($order->get_status(), $order->payment_complete_calls, $order->get_meta($nt_final_meta), $nt_scheduled($nt_id)), array('processing', 1, 1, false), 'NT-10 CAPTURED pays with the flag ' . var_export($nt_flag, true));
+    }
+    // The undocumented spellings are negative, and only the flag makes them final. Values
+    // that merely look true are not the flag.
+    foreach (array('FAILURE', 'CANCELLED') as $nt_result) {
+        foreach (array('absent', false, null, 'true', 1) as $nt_flag) {
+            list($gateway, $order) = reset_fixture(++$nt_id);
+            $nt_webhook($gateway, $order, $nt_tx($order, $nt_result, $nt_flag));
+            same(array($order->get_status(), $order->get_meta($nt_final_meta), $nt_scheduled($nt_id)), array('failed', '', true), "NT-10 {$nt_result} is not final with the flag " . var_export($nt_flag, true));
+        }
+    }
+
     \Simplixi\SUPCheckout\Payment\reset_state();
 
     // Static architecture/safety guards.
@@ -2936,6 +2996,8 @@ namespace {
 
     // H1: the Charge path records the superseded provider identity before rotating it.
     $orchestrator_source = file_get_contents($root . '/src/Payment/CheckoutOrchestrator.php');
+    // Finality is read in one place, from the authenticated lookup, never from a callback body.
+    ok(strpos($lifecycle_source, 'isTerminalStatus') === false && substr_count($verifier_source, "['isTerminalStatus']") > 0, 'only StatusVerifier reads the finality flag');
     ok(strpos($lifecycle_source, "PRIOR_REQUESTED_META = '_simplixpay_upayments_prior_requested_v1'") !== false, 'H1 lifecycle reads the prior-attempt history key');
     $prior_write = strpos($orchestrator_source, "'_simplixpay_upayments_prior_requested_v1'");
     // 0b Task 2: the rotation deletes through Keys (the legacy name until cutover).

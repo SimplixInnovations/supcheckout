@@ -750,6 +750,9 @@ final class PaymentLifecycle {
                 return self::keep_final_result($fresh_order, $track_id);
             }
 
+            $refund_known = self::stored_result_is_final($fresh_order)
+                && ProviderResult::is_refund(Keys::read_order_meta($fresh_order, self::PROVIDER_RESULT_META));
+
             // Promotion to trusted occurs only after authenticated status response
             // + exact fresh-order rebound. Pair the track with provider order identity
             // so a later Charge attempt on the same Woo order can be distinguished.
@@ -780,6 +783,10 @@ final class PaymentLifecycle {
 
             if ($classification === ProviderResult::FAILED || $classification === ProviderResult::CANCELLED) {
                 return self::settle_negative($fresh_order, $track_id, $classification, (string) $transaction['result'], $is_final);
+            }
+
+            if ($is_final && ProviderResult::is_refund($transaction['result'])) {
+                return self::settle_refund($fresh_order, $track_id, $refund_known);
             }
 
             // PENDING and INDETERMINATE remain unpaid.
@@ -1823,6 +1830,30 @@ final class PaymentLifecycle {
         return self::outcome($applied ? $shown : 'unchanged', $applied ? 'provider_' . $shown : 'terminal_transition_blocked');
     }
 
+    /**
+     * A final refund of a payment this order never recorded. There is nothing left to
+     * check and no safe status to choose, so the order keeps its status, leaves the
+     * re-checks and the sweep, and the merchant is told once.
+     *
+     * @return array{state:string,reason:string}
+     */
+    private static function settle_refund($order, $track_id, $already_noted) {
+        self::park_from_sweep($order, $track_id);
+        self::clear_reconciliation($order);
+        if (!$already_noted && method_exists($order, 'add_order_note')) {
+            $order->add_order_note(
+                sprintf(
+                    /* translators: %s: UPayments track ID. */
+                    __('UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard.', 'supcheckout'),
+                    // WooCommerce renders notes through wp_kses_post; keep the track inert text.
+                    esc_html((string) $track_id)
+                )
+            );
+        }
+        self::log('provider_refunded', 'warning');
+        return self::outcome('unchanged', 'provider_refunded');
+    }
+
     private static function apply_terminal($order, $target_status, $provider_result, $is_final, $public_status) {
         if (self::is_verified_capture($order) || self::is_refunded($order)) {
             return false;
@@ -1931,11 +1962,14 @@ final class PaymentLifecycle {
         }
         Keys::update_order_meta($order, self::RECONCILE_EXHAUSTED_META, 1);
         Keys::update_order_meta($order, self::RECONCILE_REASON_META, self::safe_code($reason));
-        // The decline's own note already says that SUPCheckout checks it again.
-        $already_noted = $reason === self::NEGATIVE_RECHECK_REASON && self::sweep_still_checks($order);
+        $still_checked = self::sweep_still_checks($order);
+        // A decline's note already says that SUPCheckout checks it again, and a capture that
+        // WooCommerce could not record has its own note.
+        $already_noted = $still_checked && in_array($reason, array(self::NEGATIVE_RECHECK_REASON, 'capture_apply_failed'), true);
         if (!$already_noted && method_exists($order, 'add_order_note')) {
-            $order->add_order_note(
-                __('SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required.', 'supcheckout')
+            $order->add_order_note($still_checked
+                ? __('UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created. If the order is still unpaid after that, review it in the UPayments merchant dashboard.', 'supcheckout')
+                : __('SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required.', 'supcheckout')
             );
         }
         $order->save();
