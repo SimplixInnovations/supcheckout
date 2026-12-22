@@ -139,8 +139,9 @@ final class ReconciliationSweep {
     /**
      * Group by group (PaymentLifecycle::SWEEP_GROUPS): pending orders, then failed orders
      * whose callback was never verified, then declines, so a busy hour of declines never
-     * keeps the others from their re-check. Within a group, never-swept orders first, then orders whose last
-     * sweep is older than the recheck window; oldest first within each query.
+     * keeps the others from their re-check. Within a group, never-swept orders first, then
+     * orders whose last sweep is older than the recheck window; oldest first within each
+     * query.
      * An order with a live scheduled check is skipped and keeps its slot.
      *
      * @return list<int>
