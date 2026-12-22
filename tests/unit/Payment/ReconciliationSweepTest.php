@@ -430,6 +430,28 @@ final class ReconciliationSweepTest extends TestCase {
         self::assertLessThanOrEqual(270, $GLOBALS['supcheckout_test_now'] - $start);
     }
 
+    public function test_the_upkeep_also_stops_before_the_time_limit_and_goes_on_in_a_follow_up(): void {
+        $this->load_lost_callback_fixture();
+        $start = 1800000000;
+        $GLOBALS['supcheckout_test_now'] = $start;
+        \SUPCheckout_Test_Lost_Callback_Order::create(1, 'attempt-1', array('created' => $start - 7200, 'meta' => array(
+            '_simplixpay_upayments_unverified_track_v1' => 'track-1',
+            '_simplixpay_upayments_unverified_requested_v1' => 'attempt-1',
+        )));
+        self::charged_order(101, $start + 600, array(), array('charged_at' => $start - 3000));
+        $GLOBALS['supcheckout_test_http_response'] = static function () {
+            $GLOBALS['supcheckout_test_now'] += 265;
+            return array('response' => array('code' => 503), 'body' => '');
+        };
+
+        ReconciliationSweep::run();
+        self::assertSame(array(), \SUPCheckout_Test_Lost_Callback_Order::$saved[101]['notes']);
+        self::assertCount(1, $GLOBALS['supcheckout_sweep_test']['follow_ups']);
+
+        ReconciliationSweep::run('lookups');
+        self::assertCount(1, \SUPCheckout_Test_Lost_Callback_Order::$saved[101]['notes']);
+    }
+
     public function test_the_lookup_queries_read_one_meta_key_and_nothing_else(): void {
         $this->load_lost_callback_fixture();
 
