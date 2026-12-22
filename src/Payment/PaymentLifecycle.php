@@ -746,6 +746,9 @@ final class PaymentLifecycle {
             // UPayments documents a captured payment as final, so CAPTURED needs no flag:
             // an unexpected false must not leave real money on an unpaid order.
             $is_final = $classification === ProviderResult::CAPTURED || !empty($rebound['terminal']);
+            if (!$is_final && self::stored_result_is_final($fresh_order)) {
+                return self::keep_final_result($fresh_order, $track_id);
+            }
 
             // Promotion to trusted occurs only after authenticated status response
             // + exact fresh-order rebound. Pair the track with provider order identity
@@ -1313,6 +1316,29 @@ final class PaymentLifecycle {
             }
         }
         return $pending;
+    }
+
+    /**
+     * This transaction already has a final result, and the provider's answer is older than
+     * it (a lookup that was in flight): keep the stored result and start no re-checks. A
+     * stored capture is only seen here when WooCommerce could not record it yet; it keeps
+     * the retries it has left.
+     *
+     * @return array{state:string,reason:string}
+     */
+    private static function keep_final_result($order, $track_id) {
+        self::log('final_result_kept');
+        switch (ProviderResult::classify(Keys::read_order_meta($order, self::PROVIDER_RESULT_META))) {
+            case ProviderResult::CAPTURED:
+                self::schedule_reconciliation($order, 'capture_apply_failed', $track_id);
+                return self::outcome('unchanged', 'final_result_kept');
+            case ProviderResult::FAILED:
+                return self::outcome('failed', 'final_result_kept');
+            case ProviderResult::CANCELLED:
+                return self::outcome('cancelled', 'final_result_kept');
+            default:
+                return self::outcome('unchanged', 'final_result_kept');
+        }
     }
 
     /**

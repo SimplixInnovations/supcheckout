@@ -2633,15 +2633,42 @@ namespace {
             array('captured', 'processing', 'pay-late', 1), "NT-1 a late CAPTURED webhook after {$nt_result} pays the order once");
     }
 
-    // NT-2 (P6): a lookup that was in flight answers PENDING after FAILED was applied. The
-    // stored result is overwritten and a fresh budget of re-checks starts.
+    // NT-2 (C5): an answer that is not final never replaces a stored final result (for
+    // example a lookup that was in flight), and never restarts the re-checks.
+    foreach (array('NOT CAPTURED' => 'failed', 'FAILED' => 'failed', 'CANCELED' => 'cancelled') as $nt_result => $nt_status) {
+        foreach (array('PENDING', null, 'FAILED', 'CANCELED') as $nt_stale) {
+            list($gateway, $order) = reset_fixture(++$nt_id);
+            $nt_webhook($gateway, $order, $nt_tx($order, $nt_result, true));
+            $nt_notes = $order->notes;
+            foreach (array('reconcile', 'webhook') as $nt_source) {
+                set_provider_transaction($nt_tx($order, $nt_stale, false));
+                $out = PaymentLifecycle::process_order_status($gateway, $order, 'track-nt', $nt_source);
+                same(array($out, $order->get_status(), $order->get_meta($nt_result_meta), $order->get_meta('_supcheckout_provider_terminal_v1'), $order->get_meta($nt_attempt_meta), $nt_scheduled($nt_id), $order->notes),
+                    array(array('state' => $nt_status, 'reason' => 'final_result_kept'), $nt_status, $nt_result, 1, '', false, $nt_notes),
+                    "NT-2 a final {$nt_result} is kept when a {$nt_source} lookup answers " . var_export($nt_stale, true));
+            }
+        }
+    }
+    // A capture WooCommerce could not record yet keeps its result and its own retries.
     list($gateway, $order) = reset_fixture(++$nt_id);
-    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED', true));
-    same($order->get_meta($nt_attempt_meta), '', 'NT-2 FAILED clears the re-check counter');
-    set_provider_transaction($nt_tx($order, 'PENDING', false));
-    PaymentLifecycle::reconcile_order($nt_id);
-    same(array($order->get_status(), $order->get_meta($nt_result_meta), $order->get_meta($nt_attempt_meta), $nt_scheduled($nt_id)),
-        array('failed', 'PENDING', 1, true), 'NT-2 a stale PENDING overwrites the stored result and restarts the re-checks');
+    $c_trust($order, 'track-nt', 'merchant-order-' . $nt_id);
+    $order->meta[$nt_result_meta] = 'CAPTURED';
+    $order->meta['_supcheckout_provider_terminal_v1'] = 1;
+    $nt_webhook($gateway, $order, $nt_tx($order, 'PENDING', false));
+    same(array($order->get_status(), $order->get_meta($nt_result_meta), $order->get_meta($nt_attempt_meta), $order->get_meta('_simplixpay_upayments_reconcile_reason_v1'), $nt_scheduled($nt_id)),
+        array('pending', 'CAPTURED', 1, 'capture_apply_failed', true), 'NT-2 a stored capture that is not recorded yet stays, with its retries');
+    // A stale PENDING after a decline that is not final shares its budget of four.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED', false));
+    $nt_runs = 0;
+    while ($nt_scheduled($nt_id) && $nt_runs < 20) {
+        $nt_runs++;
+        \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($nt_id);
+        set_provider_transaction($nt_tx($order, $nt_runs % 2 ? 'PENDING' : 'FAILED', false));
+        PaymentLifecycle::reconcile_order($nt_id);
+    }
+    $nt_webhook($gateway, $order, $nt_tx($order, 'PENDING', false));
+    same(array($nt_runs, $order->get_meta($nt_attempt_meta), $nt_scheduled($nt_id), $order->get_status()), array(4, 4, false, 'failed'), 'NT-2 PENDING answers after a non-final decline cannot extend the four re-checks');
 
     // NT-3 (P7): "Transaction not found" (HTTP 404) changes nothing and is re-checked.
     list($gateway, $order) = reset_fixture(++$nt_id);
