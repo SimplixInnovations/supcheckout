@@ -189,13 +189,15 @@ if ($fresh_can instanceof WC_Order) {
 
 // --- Negative results UPayments has not flagged as final: failed, re-checked, still payable ---
 // The sweep's own query, on whichever order storage this cell runs.
-function supcheckout_r5_sweep_selects($order_id) {
+function supcheckout_r5_sweep_query($group, $checked_before = null) {
     $query = new ReflectionMethod(\Simplixi\SUPCheckout\Payment\ReconciliationSweep::class, 'query');
     if (PHP_VERSION_ID < 80100) {
         $query->setAccessible(true);
     }
-    $ids = $query->invoke(null, array('failed'), '>' . (time() - DAY_IN_SECONDS), PaymentLifecycle::sweep_candidate_meta_query('failed'), 100);
-    return in_array((int) $order_id, $ids, true);
+    return $query->invoke(null, array(PaymentLifecycle::SWEEP_GROUPS[$group]), '>' . (time() - DAY_IN_SECONDS), PaymentLifecycle::sweep_candidate_meta_query($group, $checked_before), 100);
+}
+function supcheckout_r5_sweep_selects($order_id) {
+    return in_array((int) $order_id, supcheckout_r5_sweep_query('failed_declined'), true);
 }
 $force_stock = static function () { return 'yes'; };
 add_filter('pre_option_woocommerce_manage_stock', $force_stock);
@@ -220,7 +222,10 @@ foreach (array('CANCELED' => 'cancelled', 'FAILED' => 'failed') as $r5_result =>
     supcheckout_cert_assert(($outcome['state'] ?? '') === $r5_state, "a non-final {$r5_result} still reports {$r5_state} to the customer");
     supcheckout_cert_assert($fresh_late->has_status('failed') && $fresh_late->needs_payment(), "a non-final {$r5_result} leaves the Woo order failed and payable");
     supcheckout_cert_assert(PaymentLifecycle::has_scheduled_reconciliation($late_id), "a non-final {$r5_result} schedules a re-check");
-    supcheckout_cert_assert(supcheckout_r5_sweep_selects($late_id), "the hourly sweep query selects the non-final {$r5_result} order");
+    supcheckout_cert_assert(!supcheckout_r5_sweep_selects($late_id), "the hourly sweep query leaves the non-final {$r5_result} order to its re-checks until its link has settled");
+    $fresh_late->update_meta_data('_supcheckout_provider_negative_since_v1', time() - 3600);
+    $fresh_late->save();
+    supcheckout_cert_assert(supcheckout_r5_sweep_selects($late_id), "the hourly sweep query then selects the non-final {$r5_result} order");
     supcheckout_cert_assert((int) wc_get_product($stocked->get_id())->get_stock_quantity() === $expected_stock, "a non-final {$r5_result} does not change stock");
 
     $outcome = supcheckout_r5_process($fresh_late, 'CAPTURED', true);
@@ -239,6 +244,118 @@ supcheckout_cert_assert(wc_get_order($final_failed_id)->has_status('failed'), 'a
 supcheckout_cert_assert(!PaymentLifecycle::has_scheduled_reconciliation($final_failed_id), 'a final NOT CAPTURED schedules no re-check');
 supcheckout_cert_assert(!supcheckout_r5_sweep_selects($final_failed_id), 'the hourly sweep query leaves out a final NOT CAPTURED order');
 remove_filter('pre_option_woocommerce_manage_stock', $force_stock);
+
+// --- Order meta queries on this cell's storage, with the legacy and with the new names ---
+// Each order carries 40 more metas: an extra join on the order ID alone would multiply the
+// rows by that number per join and run for minutes.
+$r5_query_orders = array();
+$r5_query_order = function ($label, $status, array $meta, $method, $customer) use (&$r5_query_orders) {
+    $o = wc_create_order(array('customer_id' => $customer));
+    $o->set_payment_method($method);
+    for ($i = 0; $i < 40; $i++) {
+        $o->update_meta_data('_r5_filler_' . $i, 'value-' . $i);
+    }
+    foreach ($meta as $key => $value) {
+        $o->update_meta_data($key, $value);
+    }
+    $o->set_status($status);
+    $o->save();
+    $r5_query_orders[$label] = $o;
+    return (int) $o->get_id();
+};
+$other_user_id = wp_insert_user(array(
+    'user_login' => 'r5q-' . wp_generate_password(8, false, false),
+    'user_pass'  => wp_generate_password(16, true, true),
+    'user_email' => 'r5q-' . wp_generate_password(6, false, false) . '@example.invalid',
+));
+supcheckout_cert_assert(!is_wp_error($other_user_id), 'R5 second user created');
+$other_user_id = (int) $other_user_id;
+$r5_old = array('track' => '_simplixpay_upayments_status_track_v1', 'unverified' => '_simplixpay_upayments_unverified_track_v1', 'requested' => 'UPayments_order_id', 'token' => '_upay_customer_unique_token', 'subscription' => '_upay_subscription_status');
+$r5_new = array('track' => '_supcheckout_status_track_v1', 'unverified' => '_supcheckout_unverified_track_v1', 'requested' => '_supcheckout_provider_order_id', 'token' => \Simplixi\SUPCheckout\Takeover\Keys::meta_names('_upay_customer_unique_token')[0], 'subscription' => \Simplixi\SUPCheckout\Takeover\Keys::meta_names('_upay_subscription_status')[0]);
+$r5_cut_over = new ReflectionProperty(\Simplixi\SUPCheckout\Takeover\TakeoverState::class, 'cut_over');
+$r5_missing = new ReflectionMethod(\Simplixi\SUPCheckout\Payment\ReconciliationSweep::class, 'query');
+$r5_scan = new ReflectionMethod(\Simplixi\SUPCheckout\Migration\MigrationPreflight::class, 'scanCrossUserOrders');
+if (PHP_VERSION_ID < 80100) {
+    $r5_cut_over->setAccessible(true);
+    $r5_missing->setAccessible(true);
+    $r5_scan->setAccessible(true);
+}
+$r5_hour = HOUR_IN_SECONDS;
+$r5_since = '_supcheckout_provider_negative_since_v1';
+$r5_checked = '_supcheckout_sweep_checked_at_v1';
+foreach (array('legacy' => $r5_old, 'new' => $r5_new) as $r5_names => $n) {
+    $r5_is_new = $r5_names === 'new';
+    $method = $r5_is_new ? 'supcheckout' : 'upayments';
+    $p = $r5_names . '-';
+    $r5_query_order($p . 'pending-trusted', 'pending', array($n['track'] => 't1', $n['requested'] => 'm1'), $method, $user_id);
+    // Legacy metas on an order placed before the switch: found under both sets of names.
+    $r5_query_order($p . 'pending-unverified', 'pending', array($r5_old['unverified'] => 't2', $r5_old['requested'] => 'm2'), 'upayments', $user_id);
+    $r5_query_order($p . 'pending-parked', 'pending', array($n['track'] => 't3', $n['requested'] => 'm3', '_supcheckout_sweep_parked_v1' => 't3'), $method, $user_id);
+    $r5_query_order($p . 'pending-again', 'pending', array($n['track'] => 't4', $n['requested'] => 'm4', $r5_checked => time() - 7 * $r5_hour), $method, $user_id);
+    $r5_query_order($p . 'pending-recent', 'pending', array($n['track'] => 't5', $n['requested'] => 'm5', $r5_checked => time() - $r5_hour), $method, $user_id);
+    $r5_query_order($p . 'failed-unverified', 'failed', array($n['unverified'] => 't6', $n['requested'] => 'm6'), $method, $user_id);
+    $r5_query_order($p . 'failed-settled', 'failed', array($n['track'] => 't7', $n['requested'] => 'm7', $r5_since => time() - $r5_hour), $method, $user_id);
+    $r5_query_order($p . 'failed-fresh', 'failed', array($n['track'] => 't8', $n['requested'] => 'm8', $r5_since => time() - 60), $method, $user_id);
+    $r5_query_order($p . 'failed-unknown', 'failed', array($n['track'] => 't9', $n['requested'] => 'm9'), $method, $user_id);
+    $r5_query_order($p . 'quiet', 'pending', array($n['requested'] => 'm10'), $method, $user_id);
+    $r5_query_order($p . 'quiet-noted', 'pending', array($n['requested'] => 'm11', '_supcheckout_no_callback_noted_v1' => 1), $method, $user_id);
+    $r5_query_order($p . 'token-mine', 'on-hold', array($n['token'] => $p . 'token-a', $n['subscription'] => 'paused'), $method, $user_id);
+    $r5_query_order($p . 'token-other', 'on-hold', array($n['token'] => $p . 'token-b', $n['subscription'] => 'paused'), $method, $other_user_id);
+
+    if ($r5_is_new) {
+        $r5_cut_over->setValue(null, true);
+    }
+    $r5_labels = function (array $ids) use (&$r5_query_orders, $p) {
+        $labels = array();
+        foreach ($r5_query_orders as $label => $o) {
+            if (strpos($label, $p) === 0 && in_array((int) $o->get_id(), array_map('intval', $ids), true)) {
+                $labels[] = substr($label, strlen($p));
+            }
+        }
+        sort($labels);
+        return $labels;
+    };
+    $r5_before = time() - 6 * $r5_hour;
+    $r5_started = microtime(true);
+    $r5_found = array(
+        'pending, never swept' => $r5_labels(supcheckout_r5_sweep_query('pending')),
+        'pending, swept before' => $r5_labels(supcheckout_r5_sweep_query('pending', $r5_before)),
+        'failed unverified' => $r5_labels(supcheckout_r5_sweep_query('failed_unverified')),
+        'failed unverified, swept before' => $r5_labels(supcheckout_r5_sweep_query('failed_unverified', $r5_before)),
+        'failed declined' => $r5_labels(supcheckout_r5_sweep_query('failed_declined')),
+        'failed declined, swept before' => $r5_labels(supcheckout_r5_sweep_query('failed_declined', $r5_before)),
+        'no callback' => $r5_labels($r5_missing->invoke(null, array('pending'), '>' . (time() - DAY_IN_SECONDS), PaymentLifecycle::missing_callback_meta_query(), 100)),
+    );
+    $r5_scan_result = $r5_scan->invoke(null, $user_id, $p . 'token-a');
+    $_GET['subscription_filter'] = 'paused';
+    $r5_account = wc_get_orders(\Simplixi\SUPCheckout\Subscription\Presentation::filter_account_orders_query(array('customer' => $user_id, 'page' => 1, 'limit' => 1, 'paginate' => true, 'return' => 'ids', 'status' => 'on-hold')));
+    unset($_GET['subscription_filter']);
+    $r5_elapsed = microtime(true) - $r5_started;
+    \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+
+    supcheckout_cert_note($r5_names . ' names: order meta queries took ' . round($r5_elapsed, 3) . ' s: ' . wp_json_encode($r5_found));
+    $r5_expected = array(
+        'pending, never swept' => array('pending-trusted', 'pending-unverified'),
+        'pending, swept before' => array('pending-again'),
+        'failed unverified' => array('failed-unverified'),
+        'failed unverified, swept before' => array(),
+        'failed declined' => array('failed-settled', 'failed-unknown'),
+        'failed declined, swept before' => array(),
+        'no callback' => array('quiet'),
+    );
+    foreach ($r5_expected as $r5_label => $r5_orders) {
+        supcheckout_cert_assert($r5_found[$r5_label] === $r5_orders, "{$r5_names} names: the '{$r5_label}' query selects exactly " . wp_json_encode($r5_orders));
+    }
+    supcheckout_cert_assert($r5_scan_result['reason'] === 'cross_user_orders_clear', "{$r5_names} names: the migration scan sees only orders with the customer's token (" . $r5_scan_result['reason'] . ')');
+    // The first round's paused order is still there in the second, under its legacy name.
+    $r5_paused = $r5_is_new ? 2 : 1;
+    supcheckout_cert_assert((int) $r5_account->total === $r5_paused && count($r5_account->orders) === 1, "{$r5_names} names: the My Account filter lists the customer's paused orders only, page by page");
+    supcheckout_cert_assert($r5_elapsed < 15, "{$r5_names} names: the order meta queries finish in time with 40 extra metas per order");
+}
+foreach ($r5_query_orders as $o) {
+    $o->delete(true);
+}
+wp_delete_user($other_user_id);
 
 // --- PENDING ---
 $pending = supcheckout_r5_make_order($user_id, 'pend');
