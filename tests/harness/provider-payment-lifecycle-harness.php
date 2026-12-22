@@ -1947,6 +1947,50 @@ namespace {
     same($order->get_meta('_simplixpay_upayments_reconcile_reason_v1'), 'status_rate_limited', 'A6-05 C17 status_rate_limited is recorded as the reconciliation reason');
     same($order->get_meta('_simplixpay_upayments_unverified_track_v1'), 'track-abc', 'A6-05 C17 status_rate_limited keeps the unverified cursor');
 
+    // N2: a re-check that the local rate gate refused asked UPayments nothing, so it does not
+    // use up one of its four attempts. Only once in a row: a gate that stays full still ends.
+    $c_fill_gate = function ($gateway) { for ($i = 0; $i < 18; $i++) { StatusRateGate::acquire($gateway, 'reconcile'); } };
+    $c_attempt = '_simplixpay_upayments_reconcile_attempt_v1';
+    foreach (array(1, 4) as $n2_used) {
+        list($gateway, $order) = reset_fixture(723);
+        private_call(PaymentLifecycle::class, 'remember_unverified_cursor', array($order, 'track-abc', 'merchant-order-723'));
+        $order->meta[$c_attempt] = $n2_used;
+        $c_fill_gate($gateway);
+        PaymentLifecycle::reconcile_order(723);
+        same(array($c_state()['remote_get_calls'], (int) $order->get_meta($c_attempt), $c_reconcile_scheduled(723)), array(0, $n2_used, true), "N2 a refused re-check is scheduled again and keeps attempt $n2_used of 4");
+        same($order->get_meta('_simplixpay_upayments_reconcile_exhausted_v1'), '', "N2 attempt $n2_used is not exhausted by a refusal");
+    }
+    \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order(723);
+    PaymentLifecycle::reconcile_order(723);
+    same((string) $order->get_meta('_simplixpay_upayments_reconcile_exhausted_v1'), '1', 'N2 a second refusal in a row counts, so the re-checks still end');
+
+    list($gateway, $order) = reset_fixture(724);
+    private_call(PaymentLifecycle::class, 'remember_unverified_cursor', array($order, 'track-abc', 'merchant-order-724'));
+    $order->meta[$c_attempt] = 1;
+    $c_fill_gate($gateway);
+    for ($n2_runs = 1; $n2_runs <= 20; $n2_runs++) {
+        \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order(724);
+        PaymentLifecycle::reconcile_order(724);
+        if (!$c_reconcile_scheduled(724)) { break; }
+    }
+    same($n2_runs, 8, 'N2 a gate that never opens ends after eight runs, two for each attempt');
+
+    list($gateway, $order) = reset_fixture(725);
+    $n2_queue = '_simplixpay_upayments_secondary_pending_v1';
+    $order->meta['_simplixpay_upayments_prior_requested_v1'] = array('merchant-prior');
+    $order->meta[$n2_queue] = array(array('track' => 'track-p', 'requested' => 'merchant-prior', 'runs' => 3, 'kind' => 'retry'));
+    $c_fill_gate($gateway);
+    for ($n2_cycle = 1; $n2_cycle <= 20; $n2_cycle++) {
+        \Simplixi\SUPCheckout\Payment\state()['scheduled'] = array();
+        PaymentLifecycle::reconcile_secondary(725);
+        if ($n2_cycle === 1) {
+            $n2_left = $order->get_meta($n2_queue);
+            same(is_array($n2_left) ? $n2_left[0]['runs'] : 'dropped', 3, 'N2 a refused capture-only check keeps its last run');
+        }
+        if ($order->get_meta($n2_queue) === '') { break; }
+    }
+    same(array($n2_cycle, count($order->notes)), array(8, 1), 'N2 the cycle cap still ends a queue the gate always refuses, with one note');
+
     // R-1 review round 1: a stored total that cannot be read (a passing DB error) is
     // not an amount mismatch. It stays retryable, so the bounded reconcile schedule of
     // an order the provider captured is kept, and the order is never marked paid.

@@ -82,6 +82,8 @@ final class PaymentLifecycle {
     // lifetime is ever set, derive this from it.
     private const NEGATIVE_SETTLE_SECONDS = 2700;
     private const NEGATIVE_RECHECK_REASON = 'provider_negative_nonterminal';
+    // The last re-check was refused by the local rate gate and scheduled again uncounted.
+    private const RECHECK_REFUSED_REASON = 'recheck_rate_limited';
     // The hourly sweep's candidate groups in the order they take its slots, each with the
     // order status it selects (sweep_candidate_meta_query()).
     public const SWEEP_GROUPS = array(
@@ -1264,7 +1266,10 @@ final class PaymentLifecycle {
             if (!self::is_secondary_retryable($outcome)) {
                 continue;
             }
-            $entry['runs'] = $entry['runs'] + 1;
+            // A check the local rate gate refused asked nothing; the cycle cap still ends it.
+            if ($outcome['reason'] !== 'status_rate_limited') {
+                $entry['runs'] = $entry['runs'] + 1;
+            }
             $entry['kind'] = self::secondary_kind($outcome);
             if ($entry['runs'] >= self::MAX_RECONCILE_ATTEMPTS) {
                 $expired[] = $entry;
@@ -2172,6 +2177,15 @@ final class PaymentLifecycle {
         }
 
         $attempt = (int) Keys::read_order_meta($order, self::RECONCILE_ATTEMPT_META);
+        // A re-check the local rate gate refused asked UPayments nothing, so its attempt is
+        // still unused. Not twice in a row, so a gate that stays full still ends the re-checks.
+        $unused = $reason === 'status_rate_limited' && $attempt > 0
+            && Keys::read_order_meta($order, self::RECONCILE_REASON_META) !== self::RECHECK_REFUSED_REASON
+            && (string) Keys::read_order_meta($order, self::RECONCILE_EXHAUSTED_META) !== '1';
+        if ($unused) {
+            $attempt = min($attempt, self::MAX_RECONCILE_ATTEMPTS) - 1;
+            $reason = self::RECHECK_REFUSED_REASON;
+        }
         if ($attempt >= self::MAX_RECONCILE_ATTEMPTS) {
             self::mark_reconciliation_exhausted($order, $reason);
             return false;
