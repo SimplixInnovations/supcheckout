@@ -104,7 +104,8 @@ class Scheduler
         $current_hook = Keys::cron_hook(self::CRON_HOOK);
         if (!$enabled) {
             foreach ($hooks as $hook) {
-                if (wp_next_scheduled($hook)) {
+                // A charge that was sent before is followed to its end (RenewalSettlement).
+                if (wp_next_scheduled($hook) && !RenewalSettlement::has_open_charge()) {
                     wp_clear_scheduled_hook($hook);
                 }
             }
@@ -224,6 +225,9 @@ class Scheduler
 
             if (!$gateway || $gateway->get_option('enable_subscriptions') !== 'yes') {
                 $logger->info('Subscriptions disabled or gateway unavailable', $context);
+                if (CycleClaim::schema_ready()) {
+                    RenewalSettlement::queue_lost();
+                }
                 return;
             }
 
@@ -234,6 +238,9 @@ class Scheduler
                 );
                 return;
             }
+
+            // First, so that nothing below can keep it from a charge that was sent.
+            RenewalSettlement::queue_lost();
 
             // R4: bounded historical enrollment feeder. This tick must not
             // enumerate the full historical order population. Action Scheduler
@@ -251,11 +258,6 @@ class Scheduler
                     'cursor'    => $enrollment['cursor'],
                 ]
             );
-
-            // No charge is sent while the gate is closed, so there is nothing to look for.
-            if (AutoDeductResultVerifier::can_verify_success()) {
-                RenewalSettlement::queue_lost();
-            }
 
             $logger->info('Cron execution finished successfully', $context);
 

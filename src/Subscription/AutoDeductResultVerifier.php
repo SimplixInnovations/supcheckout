@@ -66,8 +66,18 @@ final class AutoDeductResultVerifier
      *    paid: SUPCheckout has no track to verify it by, and a person never marks a renewal as
      *    paid. The merchant refunds it there and closes the renewal.
      *
-     * Before the switch, also: add the admin-post action of RenewalReviewBox to the list of
-     * entry points in docs/project (it is registered only while this returns true).
+     * When this is changed back to false after charges were sent:
+     *
+     * - No new charge is sent, and no next one is queued after a payment.
+     * - A charge that was already sent is still followed to its end. The hourly tick looks for
+     *   lost checks whatever this and the subscription setting say, and it stays scheduled until
+     *   no sent charge waits for a result (Scheduler::init(), RenewalSettlement::queue_lost()).
+     *   A webhook still pays the waiting renewal order and settles its cycle.
+     * - The merchant can still check or close every cycle that this engine charged or held
+     *   (RenewalReviewBox). Claims of an earlier version, which recorded neither the order of
+     *   the charge nor a reason, are left alone (RenewalSettlement::is_followed()).
+     * - WooCommerce > Reports counts a renewal order that still waits as a sale until it ends:
+     *   its filter runs only while this returns true, so that no other store's reports change.
      *
      * Already in place, and to be kept:
      *
@@ -75,8 +85,13 @@ final class AutoDeductResultVerifier
      *   payment. A job asks Get Payment Status about the track, five times in 24 hours. Success
      *   needs CAPTURED, isTerminalStatus strictly true, a payment ID that no other order has,
      *   and the track, provider order ID, reference, amount and currency of that one renewal
-     *   order. It works with a webhook that comes first, in between or after the hold, stops
-     *   while a takeover is running, and follows a claim that changes tables.
+     *   order. The same holds for a webhook, a browser return and the sweep
+     *   (RenewalOrder::capture_refusal()): with less, a renewal order that waits stays as it is
+     *   and is asked about again. It works with a webhook that comes first, in between or after
+     *   the hold, stops while a takeover is running, and follows a claim that changes tables.
+     *   What is owed to the merchant and to the orders is written before the claim is closed, so
+     *   a process that ends in between loses nothing. A check that this plugin's own request
+     *   limit refused is made later and not counted, for as long as all checks may take.
      * - Every charge that was sent ends as paid, declined or held, also without a track or when
      *   its job was lost, so none blocks a takeover for good.
      * - After a payment the last billed date of the parent is the START of the period that was

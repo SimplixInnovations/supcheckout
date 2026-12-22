@@ -73,6 +73,14 @@
     },
     {
         "kind": "action",
+        "hook": "admin_footer",
+        "priority": 10,
+        "accepted_args": 1,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "action",
         "hook": "admin_init",
         "priority": 10,
         "accepted_args": 1,
@@ -110,6 +118,14 @@
         "accepted_args": 1,
         "registered_in": "plugins_loaded",
         "contexts": "no_woocommerce"
+    },
+    {
+        "kind": "action",
+        "hook": "admin_post_supcheckout_renewal_review",
+        "priority": 10,
+        "accepted_args": 1,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
     },
     {
         "kind": "action",
@@ -262,6 +278,14 @@
         "accepted_args": 1,
         "registered_in": "load",
         "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
+        "hook": "woocommerce_admin_order_data_after_billing_address",
+        "priority": 20,
+        "accepted_args": 1,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
     },
     {
         "kind": "action",
@@ -434,6 +458,14 @@
     {
         "kind": "action",
         "hook": "woocommerce_order_status_processing",
+        "priority": 20,
+        "accepted_args": 1,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "action",
+        "hook": "woocommerce_payment_complete",
         "priority": 20,
         "accepted_args": 1,
         "registered_in": "woocommerce_init",
@@ -1857,6 +1889,14 @@
         "group": "supcheckout",
         "args": "[]",
         "unique": true,
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_unschedule_action",
+        "hook": "supcheckout_renewal_settlement",
+        "group": "supcheckout",
+        "args": "[cycle_key:string]",
         "contexts": "static"
     },
     {

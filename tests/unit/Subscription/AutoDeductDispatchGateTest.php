@@ -113,23 +113,26 @@ final class AutoDeductDispatchGateTest extends TestCase {
         }), 'no claim is written');
     }
 
-    /** No charge is sent, so nothing listens for one, looks for a lost one or changes a report. */
-    public function test_settlement_and_reports_stay_out_of_the_store_while_the_gate_is_closed(): void {
+    /** Only a charge that was sent before is looked for, with one search per tick, and no report changes. */
+    public function test_the_store_is_only_searched_for_charges_that_were_sent_before(): void {
         $hooks_before = count($GLOBALS['supcheckout_test_hook_calls']);
         RenewalSettlement::register();
         RenewalOrder::register();
         $hooks = array_column(array_slice($GLOBALS['supcheckout_test_hook_calls'], $hooks_before), 1);
         self::assertContains(RenewalSettlement::JOB, $hooks);
-        self::assertNotContains('woocommerce_payment_complete', $hooks);
         self::assertNotContains('woocommerce_reports_get_order_report_query', $hooks);
 
         self::parent(self::PARENT_ID, self::legacy_meta());
         $GLOBALS['supcheckout_test_wpdb_queries'] = array();
         Scheduler::process();
 
-        self::assertSame(array(), array_values(array_filter($GLOBALS['supcheckout_test_wpdb_queries'], static function ($statement) {
+        $searches = array_values(array_filter($GLOBALS['supcheckout_test_wpdb_queries'], static function ($statement) {
             return strpos($statement, 'next_verify_gmt') !== false;
-        })), 'the hourly tick does not search for lost checks');
+        }));
+        self::assertCount(1, $searches);
+        self::assertStringContainsString('(%d = 1 OR provider_order_id IS NOT NULL)', $searches[0]);
+        self::assertStringContainsString('"dispatching",', $searches[0]);
+        self::assertStringEndsWith(',0,25]}', $searches[0], 'not the charges of an earlier version');
         self::assertSame(array(), $GLOBALS['supcheckout_as_calls']['scheduled']);
     }
 
@@ -529,6 +532,9 @@ final class AutoDeductDispatchGateTest extends TestCase {
                 $statement = $this->record('get_col', $prepared);
                 if (strpos($statement['query'], 'SELECT DISTINCT') === 0) {
                     return \supcheckout_test_enrollment_ids($statement);
+                }
+                if (strpos($statement['query'], 'SELECT cycle_key') === 0) {
+                    return array(); // Nothing was ever sent.
                 }
                 return CycleClaim::required_columns();
             }

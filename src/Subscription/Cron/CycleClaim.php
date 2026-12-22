@@ -872,19 +872,21 @@ class CycleClaim
      * Charges that should have been settled or held by now: their job was lost, or the worker
      * ended before it could save the answer.
      *
-     * @param string $before_gmt MySQL datetime, GMT.
-     * @param int    $limit      Most rows to return.
+     * @param string $before_gmt  MySQL datetime, GMT.
+     * @param int    $limit       Most rows to return.
+     * @param bool   $include_old Also charges of a version that did not record their order.
      * @return list<string> Cycle keys, the oldest first.
      */
-    public static function overdue_charges(string $before_gmt, int $limit): array
+    public static function overdue_charges(string $before_gmt, int $limit, bool $include_old = true): array
     {
         global $wpdb;
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a bounded search of the plugin-owned billing-attempt journal for live state.
         $keys = $wpdb->get_col($wpdb->prepare(
-            'SELECT cycle_key FROM %i WHERE state = %s AND COALESCE(next_verify_gmt, updated_gmt) < %s ORDER BY updated_gmt ASC LIMIT %d',
+            'SELECT cycle_key FROM %i WHERE state = %s AND COALESCE(next_verify_gmt, updated_gmt) < %s AND (%d = 1 OR provider_order_id IS NOT NULL) ORDER BY updated_gmt ASC LIMIT %d',
             self::table_name(),
             self::STATE_DISPATCHING,
             $before_gmt,
+            $include_old ? 1 : 0,
             $limit
         ));
         return array_values(array_map('strval', $keys));

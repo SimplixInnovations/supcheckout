@@ -7,6 +7,7 @@ defined('ABSPATH') || exit;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleHistory;
 use Simplixi\SUPCheckout\Subscription\Cron\OpenCycles;
+use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
  * The automatic renewal that waits for the merchant, on the order screen of its
@@ -32,10 +33,6 @@ final class RenewalReviewBox {
 
     /** @return void */
     public static function register(): void {
-        // While automatic charges are blocked there is no box, no form and no query for them.
-        if (!AutoDeductResultVerifier::can_verify_success()) {
-            return;
-        }
         add_action('woocommerce_admin_order_data_after_billing_address', array(self::class, 'render'), 20, 1);
         add_action('admin_footer', array(self::class, 'render_forms'));
         add_action('admin_post_' . self::ACTION, array(self::class, 'handle'));
@@ -49,14 +46,21 @@ final class RenewalReviewBox {
         if (!$order instanceof \WC_Order || !self::may_decide((int) $order->get_id())) {
             return;
         }
+        // Only a subscription is worth the queries below.
+        if ((string) Keys::read_order_meta($order, '_upay_subscription_plan') === '') {
+            return;
+        }
         self::render_result();
         try {
-            $open = CycleHistory::of((int) $order->get_id())->open;
+            // While automatic charges are blocked, the table may not be there at all.
+            $open = AutoDeductResultVerifier::can_verify_success() || CycleClaim::schema_ready()
+                ? CycleHistory::of((int) $order->get_id())->open
+                : array();
         } catch (\RuntimeException $e) {
             return; // The engine sends no charge either while the table cannot be read.
         }
         foreach ($open as $claim) {
-            if (in_array((string) $claim['state'], array(CycleClaim::STATE_HELD, CycleClaim::STATE_DISPATCHING), true)) {
+            if (in_array((string) $claim['state'], array(CycleClaim::STATE_HELD, CycleClaim::STATE_DISPATCHING), true) && RenewalSettlement::is_followed($claim)) {
                 self::render_claim($order, $claim);
             }
         }

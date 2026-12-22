@@ -38,7 +38,7 @@ final class RenewalOrder {
         add_filter('woocommerce_analytics_is_test_order', array(self::class, 'is_no_sale'), 10, 2);
         add_action('woocommerce_order_status_on-hold_to_processing', array(self::class, 'send_new_order_email'), 20, 2);
         add_action('woocommerce_order_status_on-hold_to_completed', array(self::class, 'send_new_order_email'), 20, 2);
-        // While charges are blocked there is no renewal order, and the reports stay as they are.
+        // While charges are blocked the reports stay as they are.
         if (AutoDeductResultVerifier::can_verify_success()) {
             add_filter('woocommerce_reports_get_order_report_query', array(self::class, 'leave_out_of_reports'));
         }

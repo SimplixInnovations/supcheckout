@@ -102,6 +102,12 @@ function get_option($name, $default = false) {
 }
 PHP
     );
+    // A store that never had the billing table: none of its columns is found.
+    $GLOBALS['wpdb'] = new class() {
+        public $prefix = 'wp_';
+        public function prepare($query, ...$args) { return $query; }
+        public function get_col($query) { return array(); }
+    };
     require_once $root . '/src/Takeover/TakeoverState.php';
     require_once $root . '/src/Takeover/Keys.php';
     require $root . '/src/Subscription/Cron/Scheduler.php';

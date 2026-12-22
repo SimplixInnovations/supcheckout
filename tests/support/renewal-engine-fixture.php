@@ -251,7 +251,7 @@ final class SUPCheckout_Test_Engine_Gateway extends \Simplixi\SUPCheckout\Gatewa
         $this->apiKey = 'merchant-key';
         $this->hmacSecret = 'merchant-secret';
     }
-    public function get_option($key, $default = '') { return $key === 'enable_subscriptions' ? 'yes' : $default; }
+    public function get_option($key, $default = '') { return $key === 'enable_subscriptions' ? ($GLOBALS['supcheckout_test_gateway_subscriptions'] ?? 'yes') : $default; }
     public function getSavedCards($customer_token) {
         ++$this->card_reads;
         return array('result' => 'success', 'data' => array(array('token' => 'card-A')));

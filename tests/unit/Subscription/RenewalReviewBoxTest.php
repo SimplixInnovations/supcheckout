@@ -55,16 +55,6 @@ final class RenewalReviewBoxTest extends TestCase {
         return 'no answer';
     }
 
-    /** Charges are blocked today: no hook, so no box, no form and no new query. */
-    public function test_nothing_is_there_while_the_gate_is_closed(): void {
-        self::held();
-        $before = $GLOBALS['supcheckout_test_hook_calls'];
-
-        RenewalReviewBox::register();
-
-        self::assertSame($before, $GLOBALS['supcheckout_test_hook_calls']);
-    }
-
     public function test_the_box_says_what_happened_and_what_closing_means(): void {
         $key = self::held();
 

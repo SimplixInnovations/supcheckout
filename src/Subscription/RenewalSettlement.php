@@ -63,10 +63,28 @@ final class RenewalSettlement {
     /** @return void */
     public static function register(): void {
         add_action(self::JOB, array(self::class, 'run'), 10, 1);
-        // While charges are blocked there is no renewal order, so nothing to look for.
-        if (AutoDeductResultVerifier::can_verify_success()) {
-            add_action('woocommerce_payment_complete', array(self::class, 'after_payment'), 20, 1);
-        }
+        add_action('woocommerce_payment_complete', array(self::class, 'after_payment'), 20, 1);
+    }
+
+    /**
+     * While automatic charges are blocked, only what this engine itself charged or held is
+     * worked on. A claim of an earlier version stays as it is until the switch: it recorded
+     * neither the order it was charged with nor a reason.
+     *
+     * @param array<string, mixed> $claim Claim.
+     */
+    public static function is_followed(array $claim): bool {
+        return AutoDeductResultVerifier::can_verify_success() || !empty($claim['provider_order_id']) || !empty($claim['hold_reason']);
+    }
+
+    /** A charge was sent and has no result yet: the hourly tick is still needed. */
+    public static function has_open_charge(): bool {
+        return CycleClaim::schema_ready() && self::sent_charges('9999-12-31 00:00:00', 1) !== array();
+    }
+
+    /** @return list<string> */
+    private static function sent_charges(string $before_gmt, int $limit): array {
+        return CycleClaim::overdue_charges($before_gmt, $limit, AutoDeductResultVerifier::can_verify_success());
     }
 
     /**
@@ -83,7 +101,7 @@ final class RenewalSettlement {
                 return;
             }
             foreach (CycleHistory::of((int) Keys::read_order_meta($order, 'UPayments_ParentOrderID'))->open as $claim) {
-                if ((string) $claim['state'] === CycleClaim::STATE_HELD && (int) $claim['renewal_order_id'] === (int) $order->get_id()) {
+                if ((string) $claim['state'] === CycleClaim::STATE_HELD && (int) $claim['renewal_order_id'] === (int) $order->get_id() && self::is_followed($claim)) {
                     self::queue((string) $claim['cycle_key'], self::SHORT_DELAY);
                 }
             }
@@ -114,17 +132,24 @@ final class RenewalSettlement {
     }
 
     /**
-     * Queue the checks whose job was lost. Called by the hourly tick.
+     * Queue the checks whose job was lost. Called by the hourly tick, also while automatic
+     * charges or subscriptions are switched off: it follows charges that were sent before, and
+     * never sends one. Never throws.
      *
      * @return void
      */
     public static function queue_lost(): void {
-        foreach (CycleClaim::overdue_charges(gmdate('Y-m-d H:i:s', time() - self::OVERDUE_SECONDS), self::LOST_JOBS_PER_RUN) as $cycle_key) {
-            if (ActionSchedulerBridge::is_ready()
-                && !as_has_scheduled_action(self::JOB, self::args($cycle_key), ActionSchedulerBridge::GROUP)
-            ) {
-                self::queue($cycle_key, 0);
+        try {
+            foreach (self::sent_charges(gmdate('Y-m-d H:i:s', time() - self::OVERDUE_SECONDS), self::LOST_JOBS_PER_RUN) as $cycle_key) {
+                if (ActionSchedulerBridge::is_ready()
+                    && !as_has_scheduled_action(self::JOB, self::args($cycle_key), ActionSchedulerBridge::GROUP)
+                ) {
+                    self::queue($cycle_key, 0);
+                }
             }
+        } catch (\Throwable $e) {
+            // The next tick looks again.
+            self::log('lost_checks_not_read', '');
         }
     }
 
