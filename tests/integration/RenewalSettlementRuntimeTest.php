@@ -22,7 +22,8 @@ if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) 
 }
 
 supcheckout_cert_assert(has_action(RenewalSettlement::JOB) !== false, 'the settlement job has its callback');
-supcheckout_cert_assert(has_action('admin_post_' . RenewalReviewBox::ACTION) === false, 'the merchant tool is not registered while charges are blocked');
+supcheckout_cert_assert(has_action('admin_post_' . RenewalReviewBox::ACTION) !== false, 'the merchant tool can be reached while charges are blocked');
+supcheckout_cert_assert(has_action('admin_post_nopriv_' . RenewalReviewBox::ACTION) === false, 'but not without a login');
 supcheckout_cert_assert(has_filter('woocommerce_reports_get_order_report_query') === false, 'the old reports are not changed while charges are blocked');
 
 $posts = array();
@@ -161,12 +162,39 @@ try {
 
     // --- A webhook comes first ---
     list($parent, $row) = $charged();
+    $webhook = static function (array $row) use ($gateway) {
+        return PaymentLifecycle::process_order_status($gateway(), wc_get_order((int) $row['renewal_order_id']), $row['track_id'], 'webhook');
+    };
+    // At most three callbacks of one order are looked up in a minute.
     $says($row, 'CAPTURED', 'pay-runtime-2');
-    PaymentLifecycle::process_order_status($gateway(), wc_get_order((int) $row['renewal_order_id']), $row['track_id'], 'webhook');
+    $status['isTerminalStatus'] = 'true';
+    $outcome = $webhook($row);
+    supcheckout_cert_assert($outcome['reason'] === 'renewal_not_final' && wc_get_order((int) $row['renewal_order_id'])->get_status() === 'on-hold', 'a capture that is not strictly final pays nothing: ' . wp_json_encode($outcome));
+    $says($row, 'CAPTURED', 'pay-runtime-1');
+    $outcome = $webhook($row);
+    supcheckout_cert_assert($outcome['reason'] === 'renewal_other_payment' && wc_get_order((int) $row['renewal_order_id'])->get_status() === 'on-hold', 'and neither does the payment ID of another order: ' . wp_json_encode($outcome));
+    $says($row, 'CAPTURED', 'pay-runtime-2');
+    $webhook($row);
     supcheckout_cert_assert(wc_get_order((int) $row['renewal_order_id'])->is_paid() && $claim($parent)['state'] === 'dispatching', 'the webhook pays the order');
     $emails = array();
     $check($row);
     supcheckout_cert_assert($claim($parent)['state'] === 'resolved' && $claim($parent)['payment_id'] === 'pay-runtime-2' && $emails === array(), 'the job ends the cycle and pays nothing again: ' . wp_json_encode($emails));
+
+    // --- A lost check, with automatic charges and subscriptions switched off ---
+    list($parent, $row) = $charged();
+    $jobs = array('cycle_key' => $row['cycle_key']);
+    as_unschedule_all_actions(RenewalSettlement::JOB, $jobs);
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- disposable certification database only
+    $GLOBALS['wpdb']->update(CycleClaim::table_name(), array('next_verify_gmt' => gmdate('Y-m-d H:i:s', time() - 7200)), array('cycle_key' => $row['cycle_key']));
+    foreach (array('yes', 'no') as $setting) {
+        as_unschedule_all_actions(RenewalSettlement::JOB, $jobs);
+        $gateway()->settings['enable_subscriptions'] = $setting;
+        Scheduler::process();
+        supcheckout_cert_assert(as_has_scheduled_action(RenewalSettlement::JOB, $jobs), 'the hourly tick finds the sent charge, subscriptions: ' . $setting);
+    }
+    $says($row, 'CAPTURED', 'pay-runtime-3');
+    $check($row);
+    supcheckout_cert_assert($claim($parent)['payment_id'] === 'pay-runtime-3' && !RenewalSettlement::has_open_charge(), 'and it is settled');
 
     // --- The payment ID of another order ---
     list($parent, $row) = $charged();
@@ -216,7 +244,7 @@ try {
         $_POST = array();
         $_REQUEST = array();
     }
-    supcheckout_cert_assert(strpos($location, 'supcheckout_renewal=closed') !== false, 'the renewal is closed: ' . $location);
+    supcheckout_cert_assert(strpos($location, 'supcheckout_renewal=closed_unconfirmed') !== false, 'the renewal is closed: ' . $location);
     $ended = $claim($parent);
     supcheckout_cert_assert($ended['state'] === 'resolved' && $ended['payment_id'] === null && strtotime($ended['period_end_gmt'] . ' UTC') > time(), 'its cycle is over: ' . wp_json_encode($ended));
     supcheckout_cert_assert(wc_get_order((int) $row['renewal_order_id'])->get_status() === 'failed', 'its order is not paid');
@@ -228,7 +256,7 @@ try {
     supcheckout_cert_assert($screen($parent) === '', 'and the box is gone');
     supcheckout_cert_assert(RenewalReview::close($parent, $row['cycle_key']) === RenewalReview::GONE, 'a second click changes nothing');
 
-    supcheckout_cert_assert(count($posts) === 5, 'five subscriptions, five charges: ' . count($posts));
+    supcheckout_cert_assert(count($posts) === 6, 'six subscriptions, six charges: ' . count($posts));
 } finally {
     global $wpdb;
     wp_set_current_user($user_before);
