@@ -6,6 +6,16 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### Payments whose notification and return never arrived
+
+- **SUPCheckout looks for the payment itself.** If neither the UPayments notification nor the customer's return reaches the store, the hourly sweep asks UPayments which track the payment session of the accepted Charge has, from 45 minutes after the Charge. That track then goes through the same authenticated status check as every callback. The lookup answer itself never marks an order paid or failed. A verified capture can complete an order that WooCommerce cancelled in the meantime, as a late UPayments notification already does.
+- **The lookups are bounded.** At most 10 orders an hour and two requests per order (the lookup and the status check), two tries that find no payment, six runs without an answer, and nothing after 48 hours. When the lookups end without a payment, the order gets the existing "no callback received" note once and its status stays as it is. When the answer is about another payment, the note asks for a review instead.
+- **What is stored.** The order keeps the payment session ID, or the track ID UPayments already gave, for at most 48 hours in `_supcheckout_charge_lookup_v1` and `_supcheckout_charge_lookup_due_v1`. They are never logged, and the Erase Personal Data tool removes them.
+- **Not covered:** orders charged before this version, a Charge that timed out, and saved-card or white-label responses that name neither a session nor a track. See the limits in `docs/project/PROVIDER-PAYMENT-LIFECYCLE.md`.
+- **A Charge accepted while the order was being paid is remembered.** Its own capture is now recorded as a second payment in an order note, instead of being refused as unknown. The paid order's current attempt, amount and status do not change.
+- **A Charge that could not be recorded leaves a note.** When the order stays locked after UPayments accepted a Charge, a private note names the payment request and asks the merchant to check the UPayments dashboard before taking another payment.
+- **A re-check refused by the local rate limit keeps its attempt.** It is scheduled again without using one of the four attempts, once in a row.
+
 ### Long UPayments payment links
 
 - **Payment links up to 2048 characters are accepted.** SUPCheckout refused any link over 250 characters, but the UPayments white-label examples for KNET, Apple Pay, Google Pay, Samsung Pay and saved cards are longer, so those checkouts would fail after UPayments had accepted the payment request. The 250-character limit still applies to the URLs SUPCheckout sends. The hosted payment page uses short links and was not affected.

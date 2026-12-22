@@ -254,6 +254,34 @@ The hourly sweep looks up at most 10 orders per run, each at most once every 6 h
 
 A binding mismatch clears the unverified cursor and does not schedule blind retries.
 
+A re-check that the local rate gate refused asked UPayments nothing, so it is scheduled again on the same attempt. This happens at most once in a row: a gate that stays full still ends after eight runs. In the capture-only queue such a refusal does not count as a run; the queue still ends at its cycle cap.
+
+### Lost callbacks: finding the track of an accepted Charge
+
+When neither the notification nor the browser return arrives, the order has no track to check. UPayments documents a lookup by session for this ([Get payment status by query](https://developers.upayments.com/reference/checkpaymentstatusbyquery)): `GET get-payment-status?session_id=…`. The lookup **only names a track**. `StatusVerifier::discover_track()` drops the result, amount and payment ID of its answer, and `verify()` with that track, bound as for every callback, is the only thing that can change the order.
+
+1. An accepted Charge stores its session (from the `session_id` of an https `upayments.com` link) or its track (`trackId`, `transactionData.track_id`) with its provider order identity in `ChargeLookup`: at most three Charges per order.
+2. The hourly sweep takes the 10 orders longest due, after its other re-checks, and handles one Charge per order. A Charge is first due 45 minutes after it was accepted. The order status does not matter: WooCommerce may have cancelled the order already.
+3. The answer must match the session, the provider order identity and the order reference. Anything else is not used, ends that lookup and leaves one note that asks for a review in the UPayments dashboard.
+4. A pending or failed order whose current Charge it is takes the primary route: unverified cursor, then the authenticated check. Every other case takes the capture-only queue, so only a capture is ever applied.
+5. A Charge that a callback or an authenticated check already resolved is removed without a request.
+
+| Answer | Counts as | Next |
+|---|---|---|
+| `track_id` null, or HTTP 404 | a try | after 6 hours; two tries at most |
+| Network error, HTTP 429 or 5xx, unusable answer | a run | next hourly sweep; six runs at most |
+| Refused by the local rate gate | nothing | next hourly sweep; the batch stops |
+| Older than 48 hours | the end | removed without a request |
+
+When every lookup of the order has ended without a payment, the order gets the "no callback received" note once, and its status is unchanged. Until then `_supcheckout_no_callback_noted_v1` = `lookup` holds that note back.
+
+Limits:
+
+- An order charged before this version, or whose Charge timed out, has no identifier. It keeps the plain missing-callback note.
+- At most 10 orders an hour. In a longer outage, an order whose turn comes after 48 hours gets the note without a lookup.
+- UPayments does not document which track a session returns after several tries. SUPCheckout checks the one it gets. A second lost payment in a session whose first track is already known is not found.
+- The lookup by session was never used against UPayments before this version. The Provider Sandbox Certification workflow now sends one such request for an unpaid session. A paid session has not been exercised.
+
 ## Concurrency contract
 
 A database-backed per-order lock prevents browser return, webhook and reconciliation workers from concurrently driving the same Woo lifecycle.
@@ -265,7 +293,7 @@ Stale-lock takeover uses compare-and-swap semantics against the exact stored loc
 The verifier:
 
 - accepts only HTTPS UPayments status endpoints under the exact allowed hosts/path;
-- rejects query-bearing/foreign endpoints before sending credentials;
+- rejects query-bearing/foreign endpoints before sending credentials (the session lookup has its own exact allow-list: the same two hosts and path, and only `session_id`);
 - disables redirects;
 - keeps TLS verification enabled;
 - uses a finite 15-second timeout;
