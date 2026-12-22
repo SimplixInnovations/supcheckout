@@ -99,6 +99,7 @@ parameters:
         - src/Subscription/LegacyProductType.php
         - src/Takeover/BackSync.php
         - src/Takeover/BillingTableCopier.php
+        - src/Takeover/BlockedObjects.php
         - src/Takeover/BudgetedSystem.php
         - src/Takeover/CachePurger.php
         - src/Takeover/Cli.php

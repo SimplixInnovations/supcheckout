@@ -99,7 +99,7 @@ final class BackSync {
      * @throws \RuntimeException When the journal entry cannot be stored (nothing is changed).
      */
     public static function repoint_payment_method($order) {
-        if ($order->get_payment_method() !== Keys::GATEWAY) {
+        if (!self::has_new_payment_method($order)) {
             return false;
         }
         Journal::record('order', (int) $order->get_id() . '/payment_method', Keys::GATEWAY, Keys::GATEWAY_LEGACY, self::AUDIT_PAYMENT_METHOD);
