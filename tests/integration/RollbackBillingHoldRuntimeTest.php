@@ -2,6 +2,7 @@
 /**
  * N6 on real WooCommerce: the real Rollback removes one of the two billing copies. A
  * subscription whose copies differ is held afterwards, also when its cycle was not due before.
+ * An order that cannot be saved (N7) does not keep the store from going back.
  * The store's own options are put back at the end. No request leaves the store.
  */
 
@@ -158,13 +159,33 @@ try {
     };
     $later = $parent(array('_supcheckout_last_billed_at' => '2026-12-01 09:00:00'));
     $cancelled = $parent(array('_supcheckout_subscription_status' => 'cancelled'));
+    $unreadable = $parent(array('_supcheckout_subscription_status' => array('x')));
+    $stuck = $parent(array('_supcheckout_last_billed_at' => '2026-12-01 09:00:00'));
+    $after_stuck = $parent(array('_supcheckout_last_billed_at' => '2026-12-01 09:00:00'));
     $equal = $parent(array());
     supcheckout_cert_assert($pass($later, '2026-12-20 09:00:00') === 'not_due' && $claims($later) === array(), 'the cycle is not due before the rollback, so nothing holds it');
 
+    // Another plugin's hook throws before this one order is saved; WooCommerce swallows that.
+    $refuse = static function ($order) use ($stuck) {
+        if ($order->get_id() === $stuck) {
+            throw new Exception('third party');
+        }
+    };
+    add_action('woocommerce_before_order_object_save', $refuse);
+    $result = (new Rollback(null, $system))->run();
+    supcheckout_cert_assert($result['error'] === 'removal_unsettled' && TakeoverState::get()['status'] === 'rolled_back', 'the store is rolled back, only the clean-up is open: ' . wp_json_encode($result));
+    supcheckout_cert_assert(in_array('order_meta:' . $stuck . '/_upay_last_billed_at', array_column($result['conflicts'], 'path'), true), 'the order that cannot be saved is named');
+    $order = wc_get_order($stuck);
+    supcheckout_cert_assert($order->get_meta('_supcheckout_last_billed_at') === '2026-12-01 09:00:00' && $order->get_meta(BillingStateDivergence::RECORD_META) === '', 'it keeps both copies');
+    supcheckout_cert_assert($pass($stuck, '2026-12-22 09:00:00') === 'held', 'and its cycle is held');
+    supcheckout_cert_assert(wc_get_order($after_stuck)->get_meta('_supcheckout_last_billed_at') === '', 'the orders after it are cleaned up');
+    remove_action('woocommerce_before_order_object_save', $refuse);
+
     $result = (new Rollback(null, $system))->run();
     supcheckout_cert_assert($result['error'] === null && TakeoverState::get()['status'] === 'preflight_ok', 'the rollback is complete: ' . wp_json_encode($result));
-    foreach (array($later, $cancelled) as $id) {
+    foreach (array($later, $cancelled, $unreadable, $after_stuck) as $id) {
         $order = wc_get_order($id);
+        supcheckout_cert_assert(count($order->get_meta(BillingStateDivergence::RECORD_META, false)) === 1, 'the difference is recorded once');
         supcheckout_cert_assert($order->get_meta('_supcheckout_last_billed_at') === '' && $order->get_meta('_upay_last_billed_at') === '2026-11-01 09:00:00', 'only the copy under the old name is left');
         supcheckout_cert_assert($claims($id) === array(), 'the subscription has no open claim');
         for ($run = 0; $run < 3; $run++) {
@@ -174,6 +195,8 @@ try {
         supcheckout_cert_assert(count($notes($id)) === 1 && strpos($notes($id)[0], 'during a switch or a rollback') !== false, 'one note: ' . wp_json_encode($notes($id)));
     }
     supcheckout_cert_assert($requests === array(), 'nothing was sent to UPayments: ' . wp_json_encode($requests));
+    supcheckout_cert_assert(count(wc_get_order($stuck)->get_meta(BillingStateDivergence::RECORD_META, false)) === 1 && wc_get_order($stuck)->get_meta('_supcheckout_last_billed_at') === '', 'the order that could not be saved is recorded and cleaned up now');
+    supcheckout_cert_assert($pass($stuck, '2026-12-22 09:00:00') === 'held' && count($notes($stuck)) === 1, 'it stays held, with one note');
     $record = json_decode((string) wc_get_order($later)->get_meta(BillingStateDivergence::RECORD_META), true);
     supcheckout_cert_assert($record === array('_upay_last_billed_at' => array(array('2026-11-01 09:00:00'), array('2026-12-01 09:00:00'))), 'the removed date stays readable: ' . wp_json_encode($record));
 
