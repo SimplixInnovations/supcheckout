@@ -202,6 +202,17 @@ final class TakeoverDivergenceHoldTest extends TestCase {
 
     public static function loses(FakeCrudObject $order): void { $order->lose_saves = true; }
 
+    /** The switch back was refused after the list was saved, and both copies are the same again. */
+    public function test_the_list_of_a_rollback_that_did_not_happen_holds_nothing(): void {
+        self::cut_over_for_real();
+        self::assertTrue(TakeoverState::patch(array(TakeoverState::ROLLBACK_PROGRESS => array(
+            'mode' => 'rollback', 'removal_pending' => true, TakeoverState::ROLLBACK_DIFFERED => array(self::PARENT),
+        ))));
+
+        self::assertSame('cut_over', TakeoverState::get()['status']);
+        self::assertFalse(BillingStateDivergence::found(\wc_get_order(self::PARENT)));
+    }
+
     /** N9: a save that removes the copy and loses the record is noticed, and the order stays held. */
     public function test_the_clean_up_stays_open_while_the_record_is_missing(): void {
         $store = self::cut_over_for_real();
