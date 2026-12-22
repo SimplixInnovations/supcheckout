@@ -2773,6 +2773,62 @@ namespace {
     $nt_webhook($gateway, $order, $nt_tx($order, 'PENDING', false, 'track-second'));
     same($c_queue_pairs($order), array(array('track' => 'track-first', 'requested' => 'merchant-order-' . $nt_id)), 'NT-4b an unapplied capture of the first attempt is not lost when a second attempt starts');
 
+    // NT-4c (review finding 4): the customer pays the declined order with another gateway.
+    // The first payment can still be captured, so its track moves to the capture-only
+    // check, which records a late capture and never touches the order's status or payment.
+    foreach (array('trusted', 'unverified') as $nt_kind) {
+        list($gateway, $order) = reset_fixture(++$nt_id);
+        if ($nt_kind === 'trusted') {
+            $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED'));
+        } else {
+            $nt_state()['remote_response'] = array('code' => 500, 'body' => '');
+            PaymentLifecycle::route_callback($gateway, $order, 'track-nt', 'merchant-order-' . $nt_id, 'webhook');
+        }
+        same($nt_scheduled($nt_id), true, "NT-4c the {$nt_kind} track has a re-check scheduled");
+        $order->payment_method = 'cod';
+        $order->status = 'processing';
+        $order->transaction_id = 'cod-1';
+        $nt_notes = count($order->notes);
+        $nt_updates = $order->update_status_calls;
+        \Simplixi\SUPCheckout\Payment\clear_scheduled_for_order($nt_id);
+        PaymentLifecycle::reconcile_order($nt_id);
+        same(array($c_queue_pairs($order), $c_secondary_scheduled($nt_id), $order->get_meta('_simplixpay_upayments_status_track_v1'), $order->get_meta('_simplixpay_upayments_unverified_track_v1')),
+            array(array(array('track' => 'track-nt', 'requested' => 'merchant-order-' . $nt_id)), true, '', ''), "NT-4c the {$nt_kind} track of an order paid with another gateway moves to the capture-only check");
+        set_provider_transaction($nt_tx($order, 'CAPTURED', true, 'track-nt', 'pay-late'));
+        $c_run_secondary($nt_id);
+        same(array($order->get_status(), $order->get_transaction_id(), $order->get_payment_method(), $order->payment_complete_calls, $order->update_status_calls - $nt_updates, count($order->notes) - $nt_notes, $order->get_meta('_simplixpay_upayments_unapplied_captures_v1')),
+            array('processing', 'cod-1', 'cod', 0, 0, 1, array('pay-late')), "NT-4c a late capture of the {$nt_kind} track is noted once and changes nothing else");
+    }
+    // A decline that was final has nothing left to check.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_webhook($gateway, $order, $nt_tx($order, 'FAILED', true));
+    $order->payment_method = 'cod';
+    PaymentLifecycle::reconcile_order($nt_id);
+    same(array($c_queue_pairs($order), $c_secondary_scheduled($nt_id)), array('', false), 'NT-4c a final decline is not checked again after a gateway change');
+
+    // NT-4d (review finding 5): attempt one's lookup failed, then attempt two reports. The
+    // unverified track is queued like a replaced trusted one, so its capture is still found.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $nt_state()['remote_response'] = array('code' => 500, 'body' => '');
+    PaymentLifecycle::route_callback($gateway, $order, 'track-first', 'merchant-order-' . $nt_id, 'webhook');
+    $rotate($order, 'merchant-order-' . $nt_id . '-b');
+    $nt_webhook($gateway, $order, $nt_tx($order, 'PENDING', false, 'track-second'));
+    same(array($c_queue_pairs($order), $c_secondary_scheduled($nt_id), $order->get_meta('_simplixpay_upayments_status_track_v1')),
+        array(array(array('track' => 'track-first', 'requested' => 'merchant-order-' . $nt_id)), true, 'track-second'), 'NT-4d a replaced unverified track is queued for the capture-only check');
+    // The same gap under the order lock: a trusted cursor of the earlier attempt appears
+    // between the callback and the lock.
+    list($gateway, $order) = reset_fixture(++$nt_id);
+    $rotate($order, 'merchant-order-' . $nt_id . '-b');
+    $u2_unverified($order, 'track-second');
+    set_provider_transaction($nt_tx($order, 'PENDING', false, 'track-second'));
+    $nt_state()['remote_mutator'] = function () use ($order, $c_trust, $nt_id, $nt_result_meta) {
+        $c_trust($order, 'track-first', 'merchant-order-' . $nt_id);
+        $order->meta[$nt_result_meta] = 'FAILED';
+    };
+    PaymentLifecycle::process_order_status($gateway, $order, 'track-second', 'webhook');
+    same(array($c_queue_pairs($order), $c_secondary_scheduled($nt_id), $order->get_meta('_simplixpay_upayments_status_track_v1'), $c_lock_free($nt_id)),
+        array(array(array('track' => 'track-first', 'requested' => 'merchant-order-' . $nt_id)), true, 'track-second', true), 'NT-4d a trusted track replaced under the order lock is queued too, and the lock is released');
+
     // NT-5 (C2): a negative result without the flag fails the order as before, but stays
     // inside the bounded re-checks and the hourly sweep until the payment link has settled.
     $nt_final_meta = '_supcheckout_provider_terminal_v1';

@@ -553,6 +553,9 @@ final class PaymentLifecycle {
         $order = wc_get_order($order_id);
         $gateway = self::gateway();
         if (!self::basic_order_preflight($order, $gateway)) {
+            if (self::is_gateway_switched_order($order, $gateway)) {
+                self::queue_switched_gateway_attempt($order);
+            }
             return null;
         }
 
@@ -597,6 +600,26 @@ final class PaymentLifecycle {
         }
 
         return self::process_order_status($gateway, $order, $track_id, 'reconcile');
+    }
+
+    /**
+     * The order is now paid with another gateway, but its UPayments payment can still be
+     * captured. Its track moves to the capture-only check, which records such a capture
+     * (gateway_changed) and never changes the order's status or payment.
+     */
+    private static function queue_switched_gateway_attempt($order) {
+        $trusted = self::parse_track_id(Keys::read_order_meta($order, self::TRUSTED_TRACK_META));
+        if ($trusted !== null) {
+            self::enqueue_replaced_attempt($order, $trusted, Keys::read_order_meta($order, self::TRUSTED_REQUESTED_META));
+        } else {
+            self::enqueue_secondary(
+                $order,
+                Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META),
+                Keys::read_order_meta($order, self::UNVERIFIED_REQUESTED_META)
+            );
+        }
+        self::reset_attempt_cursor_state($order);
+        self::log('reconcile_gateway_changed');
     }
 
     /**
@@ -735,7 +758,10 @@ final class PaymentLifecycle {
                 if (!hash_equals($existing_requested, $current_requested)) {
                     // process_payment() creates a new provider order identity for every
                     // successful Charge attempt on the same Woo order. Old unpaid
-                    // reconciliation state must not pin the new attempt to its track.
+                    // reconciliation state must not pin the new attempt to its track. The
+                    // earlier attempt may still capture, so its track is queued first
+                    // (this worker already holds the order lock enqueue_secondary() asks for).
+                    self::enqueue_replaced_attempt($fresh_order, $existing_track, $existing_requested);
                     self::reset_attempt_cursor_state($fresh_order);
                     $existing_track = '';
                 } elseif ($existing_track !== $track_id) {
@@ -928,6 +954,8 @@ final class PaymentLifecycle {
             if (is_string($unverified_requested) && $unverified_requested !== ''
                 && !hash_equals($unverified_requested, $current_requested)
             ) {
+                // Its lookup never succeeded, so it may be a capture nobody has seen.
+                self::enqueue_secondary($order, Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META), $unverified_requested);
                 self::reset_attempt_cursor_state($order);
             }
         }
