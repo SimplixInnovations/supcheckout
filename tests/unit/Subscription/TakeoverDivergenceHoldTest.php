@@ -6,7 +6,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
+use Simplixi\SUPCheckout\Takeover\BackSync;
 use Simplixi\SUPCheckout\Takeover\Finalize;
 use Simplixi\SUPCheckout\Takeover\Rollback;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -124,6 +126,30 @@ final class TakeoverDivergenceHoldTest extends TestCase {
 
     public static function interruptions(): array {
         return array('orders synced' => array('orders_synced'), 'rechecked' => array('rechecked'), 'rolled back' => array('rolled_back'), 'copies removed' => array('copies_removed'));
+    }
+
+    /** The process ended after the order was saved and before the rollback saved its place. */
+    public function test_an_order_that_is_read_again_is_recorded_once(): void {
+        self::cut_over_for_real();
+        self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
+
+        for ($run = 0; $run < 2; $run++) {
+            $status = self::with_takeover_order(static function () { return BackSync::order(self::PARENT, true)['status']; });
+            self::assertNotSame(BackSync::FAILED, $status);
+        }
+
+        self::assertCount(1, \WC_Order::$saved[self::PARENT]['meta'][self::RECORD]);
+    }
+
+    /** A hold made after a new switch, whose two copies are equal. */
+    public function test_a_recorded_difference_is_never_over(): void {
+        self::cut_over_for_real();
+        $held_at = gmdate('Y-m-d H:i:s', TakeoverState::get()['cut_over_at'] + 60);
+        self::assertTrue(BillingStateDivergence::is_over(\wc_get_order(self::PARENT), $held_at));
+
+        self::set_copies(array(self::RECORD => '{"_upay_last_billed_at":[["2026-01-01 00:00:00"],["2026-02-05 00:00:00"]]}'));
+
+        self::assertFalse(BillingStateDivergence::is_over(\wc_get_order(self::PARENT), $held_at));
     }
 
     public function test_a_failed_record_stops_the_rollback_with_both_copies_in_place(): void {
