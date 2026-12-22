@@ -482,6 +482,7 @@ namespace {
      * @param string $mode       webhook (POST) or browser (GET with the page marker). A webhook can have
      *                           a signature form after a hyphen (valid, wrong, expired, malformed), and
      *                           "-flood" at the end takes every slot unsigned callbacks may use first.
+     *                           browser-valid is a browser return by POST with a valid signature.
      * @param string $state_file JSON order state of an earlier child, '' for a fresh order.
      */
     function t1_route_child($route, $mode, $state_file) {
@@ -494,6 +495,7 @@ namespace {
         function site_url($path = '') { return 'https://shop.test' . $path; }
         function sanitize_text_field($text) { return trim(strip_tags((string) $text)); }
         function esc_url_raw($url) { return (string) $url; }
+        function update_option($name, $value, $autoload = null) { return \Simplixi\SUPCheckout\Payment\update_option($name, $value, $autoload); }
         function wc_get_page_permalink($page) { return 'https://shop.test/' . $page . '/'; }
         function add_query_arg($key, $value, $url) { return $url . (strpos($url, '?') === false ? '?' : '&') . $key . '=' . $value; }
         eval('namespace Simplixi\SUPCheckout\Takeover; function header($line) { echo "HEADER:" . $line . "\n"; } function headers_sent() { return false; }');
@@ -514,6 +516,8 @@ namespace {
                 // The per-minute callback lookup bucket (gmdate('YmdHi')) is the only clock value.
                 $meta[$key] = is_string($value) ? preg_replace('/^[0-9]{12}:/', 'MINUTE:', $value) : $value;
             }
+            $signature = \Simplixi\SUPCheckout\Provider\WebhookDiagnostics::status(get_option(\Simplixi\SUPCheckout\Provider\WebhookDiagnostics::OPTION));
+            echo 'SIGNATURE:' . ($signature['valid_at'] > 0 ? 'valid' : $signature['reason']) . "\n";
             echo 'REMOTE_CALLS:' . \Simplixi\SUPCheckout\Payment\state()['remote_get_calls'] . "\n";
             echo 'ORDER_STATE:' . json_encode(array(
                 'status' => $order->status,
@@ -535,6 +539,10 @@ namespace {
             $_SERVER['REQUEST_METHOD'] = 'GET';
             $_GET = array('page' => 'success') + $keys;
             $_POST = array();
+            if ($mode === 'browser-valid') {
+                $_SERVER['REQUEST_METHOD'] = 'POST';
+                t1_sign_request($route, $mode, $keys);
+            }
         }
 
         $queue = array();
@@ -585,10 +593,13 @@ namespace {
         fclose($pipes[2]);
         $exit = proc_close($process);
         $state = null;
+        // What the setup checks learned is reported apart: it is the one thing a signature may change.
+        $signature = preg_match('/^SIGNATURE:(.*)\n/m', $stdout, $match) === 1 ? $match[1] : null;
+        $stdout = (string) preg_replace('/^SIGNATURE:.*\n/m', '', $stdout);
         if (preg_match('/^ORDER_STATE:(.*)$/m', $stdout, $match) === 1) {
             $state = json_decode($match[1], true);
         }
-        return array('exit' => (int) $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'state' => $state);
+        return array('exit' => (int) $exit, 'stdout' => $stdout, 'stderr' => $stderr, 'state' => $state, 'signature' => $signature);
     }
 
     if (isset($argv[1]) && $argv[1] === '--t1-route') {
@@ -1393,10 +1404,13 @@ namespace {
     // The UPayments signature of a notification never changes the response, the order or the
     // number of requests. After a flood of made-up callbacks only a valid one gets its lookup now.
     foreach (array('wc_upayments', 'supcheckout') as $route) {
-        foreach (array('valid', 'wrong', 'expired', 'malformed') as $form) {
+        same($t1_runs[$route][0]['signature'], '', "SIG {$route} an unsigned notification stores nothing");
+        foreach (array('valid' => 'valid', 'wrong' => 'mismatch', 'expired' => 'expired', 'malformed' => 'malformed') as $form => $recorded) {
             $signed = t1_run_route_child($route, 'webhook-' . $form);
             same($signed['stdout'] . $signed['stderr'], $t1_runs[$route][0]['stdout'], "SIG {$route} a notification whose signature is {$form} is processed and answered exactly like an unsigned one");
+            same($signed['signature'], $recorded, "SIG {$route} the setup checks learn that a signature was {$form}");
         }
+        same(t1_run_route_child($route, 'browser-valid')['signature'], '', "SIG {$route} the browser return is never checked, not even with a valid signature");
         $unsigned = t1_run_route_child($route, 'webhook-flood');
         $flooded = t1_run_route_child($route, 'webhook-wrong-flood');
         ok(strpos($unsigned['stdout'], 'REMOTE_CALLS:0') !== false && strpos($unsigned['stdout'], "STATUS:200\n") !== false, "SIG {$route} after a flood an unsigned notification waits for its re-check, as before");

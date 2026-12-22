@@ -92,6 +92,12 @@ final class SetupChecksTest extends TestCase {
         self::assertTrue($report['ok']);
     }
 
+    public function test_a_few_failed_signatures_are_no_warning_yet(): void {
+        $check = self::check(self::run_checks(self::env(array(WebhookDiagnostics::OPTION => array('valid_at' => 0, 'failed_at' => 1766059200, 'failures' => 2, 'reason' => 'mismatch')))), 'webhook_signature');
+
+        self::assertSame(array('skipped', 'no_signed_notification'), array($check['result'], $check['code']));
+    }
+
     public function test_the_last_valid_signed_notification_is_shown(): void {
         $check = self::check(self::run_checks(self::env(array(WebhookDiagnostics::OPTION => array('valid_at' => 1766059200, 'failed_at' => 0, 'failures' => 0, 'reason' => '')))), 'webhook_signature');
 
