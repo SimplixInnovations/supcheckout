@@ -33,16 +33,22 @@ final class AutoDeductResultVerifier
      * lookup and before any cycle claim, queues no due-parent work, and the merchant collects
      * renewals manually or by payment link.
      *
-     * Return true only in the same change that makes verify() able to return
-     * VERIFIED_SUCCESS under an approved capture contract.
+     * It stays a literal: no filter, option, constant or setting may open it. Change it to true
+     * only by an owner decision, and only when all of these hold:
      *
-     * Precondition, before automatic renewals are ever enabled (A5-01): the Scheduler must
-     * first hold any cycle whose legacy and SUPCheckout copies of `_upay_last_billed_at`,
-     * `_upay_last_attempt_at` or `_upay_subscription_status` differ on a cut-over or
-     * finalized store, with no POST. That hold is the only protection: since WordPress.org
-     * readiness B1 nothing refuses reactivating the official plugin after the switch (the
-     * administrator may activate it on the Plugins screen at any time), it writes only the
-     * legacy names, and the new-name-first read would otherwise bill the same cycle twice.
+     * 1. Settlement exists: a job takes each `dispatching` claim that has a track and asks
+     *    Get Payment Status. Success needs CAPTURED, isTerminalStatus strictly true, a payment
+     *    ID, and the track, provider order ID, reference, amount and currency of that one
+     *    renewal order. The answer to the auto-deduct POST is never proof of payment.
+     * 2. The merchant can settle a held cycle, without ever sending the charge again.
+     * 3. The renewal card is trustworthy (RenewalCardCapture).
+     * 4. The owner's test in docs/project/RECURRING-LIVE-CERTIFICATION-PLAN.md has passed:
+     *    UPayments enabled auto-deduct for the account, and a real charge returned a track
+     *    whose status shows the reference, the amount and isTerminalStatus.
+     *
+     * Already in place: a cycle whose takeover copies of the billing dates or status differ is
+     * held without a charge (A5-01, BillingStateDivergence), and the search for subscription
+     * parents is bounded (A3-04, HistoricalEnrollment).
      */
     public static function can_verify_success(): bool
     {

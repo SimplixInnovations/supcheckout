@@ -83,6 +83,41 @@ final class AutoDeductDispatchGateTest extends TestCase {
         }
     }
 
+    /** Every way in, with a parent that is due and complete: no request, renewal order or claim. */
+    public function test_gate_is_still_closed_and_sends_no_request(): void {
+        $meta = array('_upay_customer_unique_token' => '12345678') + self::legacy_meta();
+        $parent = self::parent(self::PARENT_ID, $meta);
+        $due = (int) HistoricalEnrollment::next_run_at($parent);
+        self::assertLessThan(time(), $due);
+
+        Scheduler::process_parent_order($parent);
+        $first_cycle = count($GLOBALS['supcheckout_test_wpdb_queries']);
+        $GLOBALS['supcheckout_test_wpdb_queries'] = array();
+        Scheduler::process_parent_order($parent);
+        DueParentWorker::handle(self::PARENT_ID, $due, 0);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_wpdb_queries'], 'a cycle whose parent has its note runs no query at all');
+        self::assertSame(4, $first_cycle, 'the first cycle: the note lock, two reads for its text, and the release');
+
+        $GLOBALS['supcheckout_test_enrollment_queries'] = array();
+        Scheduler::process();
+        self::assertCount(1, $GLOBALS['supcheckout_test_enrollment_queries'], 'one bounded search per hourly tick');
+
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_saved_card_lookups']);
+        self::assertSame(array(self::PARENT_ID), array_keys($GLOBALS['supcheckout_test_status_orders']), 'no renewal order');
+        self::assertSame(array(), $GLOBALS['supcheckout_as_calls']['scheduled']);
+        self::assertSame(array(), array_filter($GLOBALS['supcheckout_test_wpdb_queries'], static function ($statement) {
+            return strpos($statement, 'query ') === 0 && strpos($statement, 'billing_attempts') !== false;
+        }), 'no claim is written');
+    }
+
+    /** The switch is a literal: no filter, option, constant or setting can open it. */
+    public function test_nothing_can_open_the_gate(): void {
+        $method = new \ReflectionMethod(AutoDeductResultVerifier::class, 'can_verify_success');
+        $lines = array_slice((array) file((string) $method->getFileName()), $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1);
+        self::assertSame('publicstaticfunctioncan_verify_success():bool{returnfalse;}', preg_replace('/\s+/', '', implode('', $lines)));
+    }
+
     // --- Review I1: a possible earlier debit changes the note. ---
 
     public function test_a_parent_with_a_held_or_dispatching_cycle_gets_the_check_the_dashboard_note(): void {
@@ -424,6 +459,10 @@ final class AutoDeductDispatchGateTest extends TestCase {
             /** @var string */
             public $options = 'wp_options';
             /** @var string */
+            public $posts = 'wp_posts';
+            /** @var string */
+            public $postmeta = 'wp_postmeta';
+            /** @var string */
             public $last_error = '';
             /** @var \SUPCheckout_Test_WPDB The option-row store behind OrderLock's atomic CAS. */
             public $store;
@@ -465,7 +504,10 @@ final class AutoDeductDispatchGateTest extends TestCase {
 
             /** @return list<string> Every column, so CycleClaim::schema_ready() holds. */
             public function get_col($prepared) {
-                $this->record('get_col', $prepared);
+                $statement = $this->record('get_col', $prepared);
+                if (strpos($statement['query'], 'SELECT DISTINCT') === 0) {
+                    return \supcheckout_test_enrollment_ids($statement);
+                }
                 return CycleClaim::required_columns();
             }
 

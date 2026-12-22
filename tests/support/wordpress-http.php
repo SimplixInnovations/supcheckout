@@ -53,7 +53,9 @@ if (!function_exists('wp_remote_request')) {
             'args' => $args,
         );
 
-        return $GLOBALS['supcheckout_test_http_response'];
+        // A closure answers per URL.
+        $response = $GLOBALS['supcheckout_test_http_response'];
+        return $response instanceof Closure ? $response($url) : $response;
     }
 }
 

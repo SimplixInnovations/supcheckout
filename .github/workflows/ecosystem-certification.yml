@@ -487,6 +487,19 @@ jobs:
       - name: Verify bounded enrollment and stale-action ZERO POST
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/SchedulingEnrollmentRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
+      - name: Verify the renewal order before a charge (emails, stock, customer actions)
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/RenewalOrderRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
+
+      # Both tests removed their orders, so the order storage can be switched.
+      - name: Repeat both on the legacy order storage
+        run: |
+          set -euo pipefail
+          wp=(/tmp/wp-cli.phar --path="$RUNNER_TEMP/wordpress")
+          "${wp[@]}" option update woocommerce_custom_orders_table_enabled no
+          "${wp[@]}" eval-file "$GITHUB_WORKSPACE/tests/integration/SchedulingEnrollmentRuntimeTest.php"
+          "${wp[@]}" eval-file "$GITHUB_WORKSPACE/tests/integration/RenewalOrderRuntimeTest.php"
+          "${wp[@]}" option update woocommerce_custom_orders_table_enabled yes
+
       - name: Verify run_batch >50 traversal and cycle A to B lifecycle
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/SchedulingTraversalRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 

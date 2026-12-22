@@ -476,7 +476,7 @@ if ($phase === 'rerun_verify') {
     $lists = supcheckout_matrix_assert_cut_over_store($manifest);
     $first = supcheckout_matrix_load('first-run.json');
     $status = supcheckout_matrix_wp_json('supcheckout takeover status --format=json');
-    supcheckout_cert_assert(supcheckout_matrix_copied_orders($status) === $first['orders'] + 1, 'the second copy processed the same orders plus the one placed after the first cutover');
+    supcheckout_cert_assert(supcheckout_matrix_copied_orders($status) === $first['orders'] + 2, 'the second copy processed the same orders plus the one placed and the renewal order made after the first cutover');
     $changed = array((string) $manifest['roles']['pending_open_link']);
     foreach ($first['lists'] as $order_id => $order_lists) {
         if (!in_array((string) $order_id, $changed, true)) {

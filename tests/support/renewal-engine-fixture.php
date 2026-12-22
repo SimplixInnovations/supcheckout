@@ -12,6 +12,7 @@
 
 require_once __DIR__ . '/billing-table-wpdb.php';
 require_once __DIR__ . '/action-scheduler-stubs.php';
+require_once __DIR__ . '/renewal-engine-order-query.php';
 
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 use Simplixi\SUPCheckout\Subscription\Cron\Scheduler;
@@ -222,24 +223,12 @@ if (!function_exists('wc_get_logger')) {
         };
     }
 }
+if (!function_exists('wp_generate_uuid4')) {
+    function wp_generate_uuid4() { return bin2hex(random_bytes(16)); }
+}
 if (!function_exists('wc_get_is_paid_statuses')) {
     function wc_get_is_paid_statuses() { return array('processing', 'completed'); }
 }
-if (!function_exists('wc_get_orders')) {
-    /** Orders by one exact meta value; anything else the engine asks is unexpected. */
-    function wc_get_orders($args = array()) {
-        $GLOBALS['supcheckout_test_order_queries'][] = $args;
-        $meta_query = supcheckout_test_effective_meta_query($args, array(array(\Simplixi\SUPCheckout\Payment\OrderMetaQuery::class, 'filter_posts_query')));
-        $found = array();
-        foreach (WC_Order::$saved as $id => $state) {
-            if (supcheckout_test_meta_matches(array_filter($state['meta']), $meta_query)) {
-                $found[] = $id;
-            }
-        }
-        return array_slice($found, 0, $args['limit']);
-    }
-}
-
 /** @return SUPCheckout_Test_Engine_Gateway */
 function supcheckout_test_reset_renewal_engine() {
     supcheckout_test_reset_wp_options();

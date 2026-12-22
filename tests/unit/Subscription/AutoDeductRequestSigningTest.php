@@ -67,8 +67,8 @@ final class AutoDeductRequestSigningTest extends TestCase {
             base64_encode(hash_hmac('sha256', $timestamp . 'POST' . 'auto-deduct' . $args['body'], 'merchant-secret', true)),
             $args['headers']['X-Signature']
         );
-        // The transport policy is unchanged.
-        self::assertSame(15, $args['timeout']);
+        // UPayments gives up after 25 seconds; this call alone waits longer.
+        self::assertSame(30, $args['timeout']);
         self::assertSame(1048576, $args['limit_response_size']);
         self::assertSame(0, $args['redirection']);
         self::assertTrue($args['sslverify']);

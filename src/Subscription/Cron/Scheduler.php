@@ -21,8 +21,10 @@ defined('ABSPATH') || exit;
 require_once __DIR__ . '/CycleClaim.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalCardAuthority.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/CycleEconomics.php';
+require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductPayload.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductResultVerifier.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/BillingStateDivergence.php';
+require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalOrder.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/ActionSchedulerBridge.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/HistoricalEnrollment.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/DueParentWorker.php';
@@ -31,10 +33,12 @@ require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/LifecycleSchedu
 use Simplixi\SUPCheckout\Provider\RequestSigner;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Provider\SigningSecret;
+use Simplixi\SUPCheckout\Subscription\AutoDeductPayload;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
 use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\RenewalCardAuthority;
+use Simplixi\SUPCheckout\Subscription\RenewalOrder;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
@@ -51,6 +55,15 @@ class Scheduler
     const OUTCOME_DISPATCHING_OR_AMBIGUOUS = 'dispatching_or_ambiguous';
     const OUTCOME_NOT_DUE = 'not_due';
     const OUTCOME_NOT_ELIGIBLE = 'not_eligible';
+
+    /**
+     * Seconds to wait for the auto-deduct answer. UPayments itself gives up after 25, so a
+     * shorter wait would turn slow successes into unknown results.
+     */
+    private const AUTO_DEDUCT_TIMEOUT = 30;
+
+    /** Seconds from the charge to its first status check. */
+    private const FIRST_VERIFY_DELAY = 300;
 
     /** @var string */
     protected static $last_outcome = self::OUTCOME_NOT_ELIGIBLE;
@@ -95,6 +108,7 @@ class Scheduler
         }
         DueParentWorker::register();
         LifecycleScheduler::register();
+        RenewalOrder::register();
     }
 
     /**
@@ -248,7 +262,10 @@ class Scheduler
      *   $dispatch_started — true once mark_dispatching() has succeeded
      *
      * Claim cleanup policy:
-     *   - Pre-dispatch failure  : release the CLAIMED row owned by THIS token.
+     *   - Pre-dispatch failure  : remove the renewal order that was never sent,
+     *                             then release the CLAIMED row owned by THIS
+     *                             token. An order that cannot be removed holds
+     *                             the cycle instead.
      *   - Post-dispatch failure : NEVER release; mark_held() is the safest
      *                             fallback. If mark_held() itself fails the
      *                             row remains in `dispatching`, which is
@@ -276,12 +293,24 @@ class Scheduler
         /** @var bool $claim_owned */
         $claim_owned      = false;
         $dispatch_started = false;
+        /** @var string|null $provider_order_id */
+        $provider_order_id = null;
+        /** @var int|null $renewal_order_id */
+        $renewal_order_id = null;
 
-        // Helper: pre-dispatch safe cleanup. Releases the CLAIMED row IF we
-        // still own it. Use only before any provider POST may have been sent.
-        $release_pre_dispatch = function () use (&$cycle_key, &$owner_token, &$claim_owned) {
+        // Helper: pre-dispatch safe cleanup. Removes this attempt's renewal
+        // order and releases the CLAIMED row IF we still own it. Use only
+        // before any provider POST may have been sent.
+        $release_pre_dispatch = function () use ($order, &$cycle_key, &$owner_token, &$claim_owned, &$provider_order_id, &$renewal_order_id) {
+            $order_gone = $provider_order_id === null
+                || RenewalOrder::discard_unsent((int) $order->get_id(), $provider_order_id, $renewal_order_id);
             if ($claim_owned && null !== $cycle_key && null !== $owner_token) {
-                CycleClaim::release_claimed($cycle_key, $owner_token);
+                if ($order_gone) {
+                    CycleClaim::release_claimed($cycle_key, $owner_token);
+                } else {
+                    self::set_outcome(self::OUTCOME_HELD);
+                    CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+                }
             }
             $claim_owned = false;
         };
@@ -407,6 +436,16 @@ class Scheduler
                     $context
                 );
                 return; // Zero POSTs: another plugin may have billed this cycle.
+            }
+
+            // UPayments takes the customer token as an integer. One that does not
+            // fit without loss would name another customer.
+            if (!is_string($customerUnqToken) || AutoDeductPayload::customer_token($customerUnqToken) === null) {
+                $logger->warning(
+                    'Customer token cannot be sent as an integer; no auto-deduct POST.',
+                    $context + ['order_id' => $order->get_id()]
+                );
+                return;
             }
 
             // R3: only an explicitly persisted renewal card token is eligible.
@@ -575,72 +614,84 @@ class Scheduler
                 return;
             }
 
-            // ---- Build provider request ONLY from the persisted claim snapshot ----
-            $unique_order_id = $order->get_id();
-            $ref_id = Keys::read_order_meta($order, 'UPayments_Ref');
-            $phone = preg_replace('/\D+/', '', $order->get_billing_phone());
-            $firstName = $order->get_billing_first_name();
-            $lastName = $order->get_billing_last_name();
-            $fullName = $firstName . ' ' . $lastName;
-            $email = $order->get_billing_email();
-
-            $params = wp_json_encode([
-                'order' => [
-                    'id'          => (string) $unique_order_id,
-                    'amount'      => $dispatch_amount,
-                    'currency'    => $dispatch_currency,
-                    'description' => 'Woocommerce Auto Deduction Order: ' . $unique_order_id,
-                    'reference'   => 'Uniq Order ID: ' . $unique_order_id,
-                ],
-                'reference' => [
-                    'id' => (string) $ref_id,
-                ],
-                'customer' => [
-                    'name'        => $fullName,
-                    'email'       => $email,
-                    'mobile'      => $phone,
-                    'uniqueToken' => $customerUnqToken,
-                ],
-                'language' => 'en',
-                'card' => [
-                    'token' => $credit_card_token,
-                ],
-            ]);
-
-            if (!is_string($params) || $params === '') {
-                $logger->info(
-                    'Request payload encoding failed.',
-                    $context + ['order_id' => $order->get_id()]
+            // ---- An earlier attempt ended before its POST ----
+            // The row is still `claimed`, so its renewal order was never sent.
+            // Remove it; an order that changed since is held for a person.
+            if (isset($claim_row['provider_order_id']) && (string) $claim_row['provider_order_id'] !== ''
+                && !RenewalOrder::discard_unsent(
+                    (int) $order->get_id(),
+                    (string) $claim_row['provider_order_id'],
+                    empty($claim_row['renewal_order_id']) ? null : (int) $claim_row['renewal_order_id']
+                )
+            ) {
+                self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+                $claim_owned = false;
+                $logger->warning(
+                    'The renewal order of an unfinished attempt could not be removed; cycle held. Zero provider POST.',
+                    $context + ['order_id' => $order->get_id(), 'cycle' => substr($cycle_key, 0, 12)]
                 );
-                $release_pre_dispatch();
                 return;
             }
 
-            // ---- Pre-dispatch: fully prepare the WordPress HTTP request ----
-            // This is pure local construction. No provider request occurs until
-            // wp_remote_request() below, after the durable dispatching marker.
+            // ---- Build provider request ONLY from the persisted claim snapshot ----
+            $provider_order_id = RenewalOrder::new_provider_order_id();
             $request_url = $gateway->getAPIUrl('auto-deduct');
-            $request_args = self::auto_deduct_request_args($gateway, $request_url, $params);
+            $prepare_request = static function (int $reference_id) use ($order, $gateway, $request_url, $provider_order_id, $dispatch_amount, $dispatch_currency, $customerUnqToken, $credit_card_token) {
+                $params = AutoDeductPayload::build($order, $provider_order_id, $reference_id, $dispatch_amount, $dispatch_currency, $customerUnqToken, $credit_card_token);
+                return $params === null ? 'invalid_payload' : self::auto_deduct_request_args($gateway, $request_url, $params);
+            };
+            $still_eligible = static function () use ($order, $dispatch_amount, $dispatch_currency, $customerUnqToken, $credit_card_token) {
+                return self::parent_still_eligible_for_dispatch($order, $dispatch_amount, $dispatch_currency, $customerUnqToken, $credit_card_token);
+            };
+
+            // Everything that can refuse the request is tried once with the longest
+            // possible reference, so a refusal creates no order.
+            $request_args = $prepare_request(PHP_INT_MAX);
+            $eligible = !is_string($request_args) && $still_eligible();
+
+            if ($eligible) {
+                // ---- The renewal order exists before the charge ----
+                // The claim gets the provider order ID first, so an order whose
+                // process ends here can still be found.
+                if (!CycleClaim::record_renewal($cycle_key, $owner_token, $provider_order_id, null)) {
+                    throw new \RuntimeException('claim_lost');
+                }
+                $created_id = RenewalOrder::create($order, $provider_order_id, $dispatch_amount, $dispatch_currency);
+                if (!RenewalOrder::is_ready($created_id, $order, $provider_order_id, $dispatch_amount, $dispatch_currency)) {
+                    // Trying again would create and remove an order every hour.
+                    RenewalOrder::discard_unsent((int) $order->get_id(), $provider_order_id, null);
+                    self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, null, null);
+                    $claim_owned = false;
+                    $logger->error(
+                        'The renewal order was not stored as created; cycle held. Zero provider POST.',
+                        $context + ['order_id' => $order->get_id(), 'renewal_order' => $created_id, 'cycle' => substr($cycle_key, 0, 12)]
+                    );
+                    return;
+                }
+                $renewal_order_id = $created_id;
+                if (!CycleClaim::record_renewal($cycle_key, $owner_token, $provider_order_id, $renewal_order_id)) {
+                    throw new \RuntimeException('claim_lost');
+                }
+                $request_args = $prepare_request($renewal_order_id);
+                // ---- T7 final local eligibility revalidation immediately before dispatch ----
+                // Protects races between initial qualification and dispatch. Does
+                // not mutate persisted cycle economics.
+                $eligible = !is_string($request_args) && $still_eligible();
+            }
+
             if (is_string($request_args)) {
-                SigningDiagnostics::refused($request_args);
+                if ($request_args !== 'invalid_payload') {
+                    SigningDiagnostics::refused($request_args);
+                }
                 $logger->info(
-                    'Auto-deduct request cannot be signed; zero provider POST.',
+                    'Auto-deduct request cannot be built or signed; zero provider POST.',
                     $context + ['order_id' => $order->get_id(), 'reason' => $request_args]
                 );
                 $release_pre_dispatch();
                 return;
             }
 
-            // ---- T7 final local eligibility revalidation immediately before dispatch ----
-            // Protects races between initial qualification and dispatch. Does
-            // not mutate persisted cycle economics.
-            if (!self::parent_still_eligible_for_dispatch(
-                $order,
-                $dispatch_amount,
-                $dispatch_currency,
-                $customerUnqToken,
-                $credit_card_token
-            )) {
+            if (!$eligible) {
                 // Still claimed and no POST has been sent: release is safe.
                 $release_pre_dispatch();
                 $logger->info(
@@ -692,6 +743,20 @@ class Scheduler
                 $http_code = (int) wp_remote_retrieve_response_code($http_response);
             }
 
+            // ---- The track is saved before anything else ----
+            // It is the only way to look this charge up again, so no log line,
+            // order write or check may come first and fail.
+            $answer = is_string($response) && $response !== '' && strlen($response) < 1048576
+                ? json_decode($response, true, 512, JSON_BIGINT_AS_STRING)
+                : null;
+            $track_id = AutoDeductPayload::track_id($answer);
+            $track_saved = $track_id !== null && CycleClaim::record_track(
+                $cycle_key,
+                $owner_token,
+                $track_id,
+                gmdate('Y-m-d H:i:s', time() + self::FIRST_VERIFY_DELAY)
+            );
+
             $logger->info(
                 'Auto-deduction HTTP response received.',
                 $context + [
@@ -703,23 +768,21 @@ class Scheduler
 
             // ---- Post-dispatch outcome handling ----
             self::handle_post_dispatch(
-                $order,
+                (int) $order->get_id(),
+                $renewal_order_id,
                 $response,
+                $answer,
+                $track_saved,
                 $http_code,
                 $curl_errno,
                 $cycle_key,
                 $owner_token,
-                $gateway,
-                $credit_card_token,
-                $customerUnqToken,
-                $subscriptionPlan,
-                $subscriptionInterval,
                 $context
             );
 
-            // After handle_post_dispatch returns the cycle is either
-            // resolved (mark_resolved succeeded) or held. Either is safe;
-            // we drop our ownership marker.
+            // After handle_post_dispatch returns the cycle is either held, or
+            // `dispatching` with its track until the status check settles it.
+            // Neither is ever sent again; we drop our ownership marker.
             $claim_owned = false;
 
             // A 401 INVALID_SIGNATURE was held above like every non-2xx answer
@@ -807,7 +870,7 @@ class Scheduler
         }
         return [
             'method'      => 'POST',
-            'timeout'             => 15,
+            'timeout'             => self::AUTO_DEDUCT_TIMEOUT,
             'limit_response_size' => 1048576,
             'redirection'         => 0,
             'sslverify'   => true,
@@ -822,483 +885,78 @@ class Scheduler
     }
 
     /**
-     * Handle the post-dispatch response, structural validation, dedupe,
-     * renewal creation, and final cycle state transition.
+     * Decides what an auto-deduct answer means for the cycle. It never decides that the
+     * customer paid: only an authenticated status check may do that.
      *
-     * Any failure path that has crossed the dispatching boundary must
-     * result in `held` (never a release). Pre-dispatch failures are not
-     * possible here; this runs only after the provider HTTP request returns.
+     * An accepted charge whose track is saved stays `dispatching`, waiting for that check.
+     * Everything else is `held`: the charge may exist and nothing can look it up, or the
+     * answer is a refusal or about something else. Neither state is ever sent again, and the
+     * renewal order stays on-hold and unpaid.
+     *
+     * @param int         $parent_id        Subscription parent ID.
+     * @param int         $renewal_order_id Renewal order ID.
+     * @param string|bool $response         Raw body; false after a transport failure.
+     * @param mixed       $answer           Decoded body.
+     * @param bool        $track_saved      Whether the claim holds the answer's track.
      */
     protected static function handle_post_dispatch(
-        WC_Order $order,
+        int $parent_id,
+        int $renewal_order_id,
         $response,
+        $answer,
+        bool $track_saved,
         int $http_code,
         int $curl_errno,
         string $cycle_key,
         string $owner_token,
-        $gateway,
-        string $credit_card_token,
-        string $customerUnqToken,
-        string $subscriptionPlan,
-        int $subscriptionInterval,
         array $context
     ): void {
-        $logger = wc_get_logger();
-
-        // ---- 1. Transport-level outcome ----
+        $claim_row = CycleClaim::get($cycle_key);
+        $reason = '';
         if ($response === false
             || $response === ''
             || $curl_errno !== 0
             || (is_string($response) && strlen($response) >= 1048576)
         ) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->info(
-                'HTTP transport failure; cycle held.',
-                $context + [
-                    'order_id' => $order->get_id(),
-                    'cycle'    => substr($cycle_key, 0, 12),
-                ]
-            );
-            return;
-        }
-
-        // ---- 2. HTTP status gate (BLOCKER 2) ----
-        // The auto-deduct success-code contract is undocumented. The maximum
-        // safe assumption for this LOCAL transport PR is generic 2xx. Every
-        // non-2xx code holds the cycle, regardless of body shape:
-        //   0, 3xx, 400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 504, ...
-        // Non-2xx may NOT reach wc_create_order(), payment_complete(), or
-        // the parent last_billed update.
-        if ($http_code < 200 || $http_code >= 300) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->info(
-                'Non-2xx HTTP response; cycle held.',
-                $context + [
-                    'order_id'    => $order->get_id(),
-                    'cycle'       => substr($cycle_key, 0, 12),
-                    'http_status' => $http_code,
-                ]
-            );
-            return;
-        }
-
-        $result = json_decode((string) $response, true);
-        if (!is_array($result)) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->info(
-                'Malformed JSON response; cycle held.',
-                $context + [
-                    'order_id' => $order->get_id(),
-                    'cycle'    => substr($cycle_key, 0, 12),
-                ]
-            );
-            return;
-        }
-
-        // ---- R3 verifier: structural + economic/identity binding ----
-        // HTTP 2xx is transport acceptance only. Truthy top-level status is
-        // historical compatibility (Phase 8C), not authenticated capture.
-        // AutoDeductResultVerifier classifies the response against the
-        // expected cycle economics and never invents provider identity.
-        //
-        // Immutable dispatch-time snapshot from CycleClaim is the economic
-        // authority. Do not reconstruct financial intent from a mutable order.
-        $claim_row = CycleClaim::get($cycle_key);
-        if (!CycleClaim::has_dispatchable_snapshot(is_array($claim_row) ? $claim_row : array())) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->warning(
-                'Missing immutable cycle economic snapshot; cycle held.',
-                $context + ['order_id' => $order->get_id(), 'cycle' => substr($cycle_key, 0, 12)]
-            );
-            return;
-        }
-        $expected_snapshot = array(
-            'amount'       => (string) $claim_row['expected_amount'],
-            'currency'     => (string) $claim_row['expected_currency'],
-            'parent_id'    => (int) $order->get_id(),
-            'cycle_key'    => $cycle_key,
-            'reference_id' => (string) Keys::read_order_meta($order, 'UPayments_Ref'),
-        );
-        $verification = AutoDeductResultVerifier::verify($result, $expected_snapshot);
-
-        if ($verification['outcome'] === AutoDeductResultVerifier::DEFINITIVE_FAILURE) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->info(
-                'Provider returned definitive failure; cycle held for reconciliation.',
-                $context + ['order_id' => $order->get_id(), 'cycle' => substr($cycle_key, 0, 12)]
-            );
-            return;
-        }
-
-        if ($verification['outcome'] !== AutoDeductResultVerifier::UNRESOLVED
-            && $verification['outcome'] !== AutoDeductResultVerifier::VERIFIED_SUCCESS
-        ) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->warning(
-                'Auto-deduct response classification not safe for renewal completion; cycle held.',
-                $context + [
-                    'order_id' => $order->get_id(),
-                    'cycle'    => substr($cycle_key, 0, 12),
-                    'outcome'  => $verification['outcome'],
-                    'reason'   => $verification['reason'],
-                ]
-            );
-            return;
-        }
-
-        // Capture authority remains unproven for auto-deduct. Do not create or
-        // complete a paid renewal from transport/status truth alone.
-        if ($verification['outcome'] !== AutoDeductResultVerifier::VERIFIED_SUCCESS) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->warning(
-                'Auto-deduct capture authority unproven; cycle held for reconciliation.',
-                $context + [
-                    'order_id' => $order->get_id(),
-                    'cycle'    => substr($cycle_key, 0, 12),
-                    'reason'   => $verification['reason'],
-                ]
-            );
-            return;
-        }
-
-        $payment_id = $verification['payment_id'];
-        if (!is_string($payment_id) || $payment_id === '') {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            return;
-        }
-
-        $paid_amount = is_string($verification['paid_amount']) ? $verification['paid_amount'] : '';
-        $paid_currency = is_string($verification['paid_currency']) ? $verification['paid_currency'] : '';
-        if ($paid_amount === '' || $paid_currency === '') {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            return;
-        }
-
-        $transaction = isset($result['data']['transaction']) && is_array($result['data']['transaction'])
-            ? $result['data']['transaction']
-            : array();
-
-        // Optional fields — guarded access only.
-        $track_id        = isset($transaction['trackId'])        && is_scalar($transaction['trackId'])        ? (string) $transaction['trackId']        : '';
-        $invoice_id      = isset($transaction['invoiceId'])      && is_scalar($transaction['invoiceId'])      ? (string) $transaction['invoiceId']      : '';
-        $reference_value = isset($transaction['reference'])      && is_scalar($transaction['reference'])      ? (string) $transaction['reference']      : '';
-        $transaction_dt  = isset($transaction['transactionDate']) && is_scalar($transaction['transactionDate']) ? (string) $transaction['transactionDate'] : '';
-        $payment_type    = isset($transaction['paymentType'])    && is_scalar($transaction['paymentType'])    ? (string) $transaction['paymentType']    : '';
-
-        // ---- 5. Local transaction_id dedupe via WooCommerce order query ----
-        // Invariant: a NON-EMPTY transaction_id match is already duplicate /
-        // reconciliation evidence. EVERY possible branch of
-        // if (!empty($existing_order_ids)) MUST return BEFORE
-        // wc_create_order(). Unknown / unloadable classification = HELD.
-        $existing_order_ids = wc_get_orders([
-            'limit'          => 1,
-            'return'         => 'ids',
-            'payment_method' => Keys::payment_method_query(),
-            'transaction_id' => $payment_id,
-        ]);
-
-        if (!empty($existing_order_ids)) {
-            $existing_order_id = absint($existing_order_ids[0]);
-            $existing_order = $existing_order_id > 0
-                ? wc_get_order($existing_order_id)
-                : false;
-
-            if (!$existing_order instanceof WC_Order) {
-                // The matching id could not be loaded as a WC_Order (was
-                // deleted between query and load, is corrupt, is unexpected
-                // order type, has incomplete metadata, or wc_get_order
-                // returned a non-object). Unknown classification = HELD /
-                // reconciliation. Do NOT create a replacement renewal, do
-                // NOT update parent last_billed, do NOT automatically retry.
-                self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-                $logger->warning(
-                    'Existing transaction match could not be loaded; cycle held.',
-                    $context + [
-                        'order_id'    => $order->get_id(),
-                        'existing_id' => $existing_order_id,
-                        'cycle'       => substr($cycle_key, 0, 12),
-                    ]
-                );
-                return;
+            $reason = 'transport_failure';
+        } elseif ($http_code < 200 || $http_code >= 300) {
+            $reason = 'http_status';
+        } elseif (!is_array($answer)) {
+            $reason = 'malformed_json';
+        } elseif (!$track_saved) {
+            $reason = 'no_track';
+        } elseif (!is_array($claim_row) || !CycleClaim::has_dispatchable_snapshot($claim_row)) {
+            $reason = 'snapshot_missing';
+        } else {
+            // The immutable claim snapshot is the economic authority. Do not
+            // reconstruct financial intent from a mutable order.
+            $verification = AutoDeductResultVerifier::verify($answer, array(
+                'amount'       => (string) $claim_row['expected_amount'],
+                'currency'     => (string) $claim_row['expected_currency'],
+                'parent_id'    => $parent_id,
+                'cycle_key'    => $cycle_key,
+                'reference_id' => (string) $renewal_order_id,
+            ));
+            // A shape this version does not know is left to the status check: UPayments
+            // documents the amount fields of this answer in two ways.
+            if (in_array($verification['outcome'], array(AutoDeductResultVerifier::DEFINITIVE_FAILURE, AutoDeductResultVerifier::BINDING_MISMATCH), true)) {
+                $reason = $verification['reason'];
             }
+        }
 
-            $existing_parent = (int) Keys::read_order_meta($existing_order, 'UPayments_ParentOrderID');
-            $existing_is_auto = Keys::read_order_meta($existing_order, 'UPayments_AutoDeduction') === 'yes';
-
-            if ($existing_is_auto && $existing_parent === (int) $order->get_id()) {
-                // Same paymentId seen for the same parent+cycle. The
-                // existing local renewal belongs to a previous attempt;
-                // we cannot prove which billing cycle it belongs to
-                // (Phase 8B explicitly does not implement reconciliation).
-                // Hold the cycle for manual reconciliation, do NOT
-                // mark_resolved, do NOT touch parent last_billed, do
-                // NOT send another POST, do NOT create another renewal.
-                self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-                $logger->warning(
-                    'Existing renewal transaction requires reconciliation; cycle held.',
-                    $context + [
-                        'order_id'      => $order->get_id(),
-                        'renewal_order' => $existing_order_id,
-                        'cycle'         => substr($cycle_key, 0, 12),
-                    ]
-                );
-                return;
-            }
-
-            // Transaction_id collision with a different parent/order.
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->warning(
-                'Transaction collision with a different order; cycle held.',
-                $context + [
-                    'order_id'      => $order->get_id(),
-                    'existing_id'   => $existing_order_id,
-                    'cycle'         => substr($cycle_key, 0, 12),
-                ]
-            );
+        $context += [
+            'order_id'      => $parent_id,
+            'renewal_order' => $renewal_order_id,
+            'cycle'         => substr($cycle_key, 0, 12),
+            'http_status'   => $http_code,
+        ];
+        if ($reason === '') {
+            wc_get_logger()->info('Auto-deduct accepted; the cycle waits for its status check.', $context);
             return;
         }
-
-        // ---- 5. Create renewal order ----
-        $renewal_order = wc_create_order([
-            'customer_id' => $order->get_user_id(),
-        ]);
-
-        if (!$renewal_order instanceof WC_Order) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            return;
-        }
-
-        foreach ($order->get_items('line_item') as $item) {
-            $product = $item->get_product();
-            if (!$product) {
-                continue;
-            }
-            $renewal_order->add_product(
-                $product,
-                $item->get_quantity(),
-                [
-                    'subtotal' => $item->get_total(),
-                    'total'    => $item->get_total(),
-                ]
-            );
-        }
-
-        $renewal_order->set_address($order->get_address('billing'), 'billing');
-        $renewal_order->set_address($order->get_address('shipping'), 'shipping');
-        $renewal_order->set_currency($paid_currency);
-        // Decimal-safe: never cast provider amounts through binary float.
-        $renewal_order->set_total($paid_amount);
-        $renewal_order->set_payment_method(Keys::gateway_id());
-        $renewal_order->set_payment_method_title('UPayments Auto Deduction');
-
-        // UPayments_order_id is protected provider-order identity. Never
-        // fabricate it from payment_id, Woo ids, or cycle keys. Hold closed
-        // when the provider result does not supply a usable provider order id.
-        if (!isset($transaction['orderId']) || !is_scalar($transaction['orderId'])) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->warning(
-                'Provider order identity missing; cycle held. UPayments_order_id is not fabricated.',
-                $context + ['order_id' => $order->get_id(), 'cycle' => substr($cycle_key, 0, 12)]
-            );
-            return;
-        }
-        $provider_order_identity = trim((string) $transaction['orderId']);
-        if ($provider_order_identity === '') {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->warning(
-                'Provider order identity empty; cycle held. UPayments_order_id is not fabricated.',
-                $context + ['order_id' => $order->get_id(), 'cycle' => substr($cycle_key, 0, 12)]
-            );
-            return;
-        }
-        Keys::update_order_meta($renewal_order, 'UPayments_order_id', $provider_order_identity);
-        Keys::update_order_meta($renewal_order, 'UPayments_ParentOrderID', $order->get_id());
-        Keys::update_order_meta($renewal_order, 'UPayments_AutoDeduction', 'yes');
-        Keys::update_order_meta($renewal_order, 'UPayments_PaymentID', $payment_id);
-
-        if ($track_id !== '') {
-            Keys::update_order_meta($renewal_order, 'UPayments_TrackID', $track_id);
-        }
-        if ($invoice_id !== '') {
-            Keys::update_order_meta($renewal_order, 'UPayments_InvoiceID', $invoice_id);
-        }
-        if ($reference_value !== '') {
-            Keys::update_order_meta($renewal_order, 'UPayments_Ref', $reference_value);
-        }
-        if ($transaction_dt !== '') {
-            Keys::update_order_meta($renewal_order, 'UPayments_TransactionDate', $transaction_dt);
-        }
-        if ($payment_type !== '') {
-            Keys::update_order_meta($renewal_order, 'UPayments_payment_type', $payment_type);
-        }
-
-        Keys::update_order_meta($renewal_order, 'UPayments_Result', 'CAPTURED');
-        Keys::update_order_meta($renewal_order, 'UPayments_PostDate', '');
-        // BLOCKER 13: Preserve UPayments_GatewayStatus compatibility.
-        // The legacy code stored $result['status'] directly. Do NOT
-        // intentionally normalize this metadata type in PR 8B. Phase 8C
-        // will replace this only after first-party protocol evidence
-        // exists.
-        Keys::update_order_meta($renewal_order, 'UPayments_GatewayStatus', $result['status']);
-        Keys::update_order_meta($renewal_order, '_upay_credit_card_token', $credit_card_token);
-        Keys::update_order_meta($renewal_order, '_upay_customer_unique_token', $customerUnqToken);
-        Keys::update_order_meta($renewal_order, '_upay_subscription_plan', $subscriptionPlan);
-        Keys::update_order_meta($renewal_order, '_upay_subscription_interval', $subscriptionInterval);
-
-        $renewal_order->payment_complete($payment_id);
-        $renewal_order->update_status(
-            'completed',
-            sprintf(
-                /* translators: %s: UPayments payment ID. */
-                __('Subscription renewal payment completed via UPayments Auto Deduction. PaymentID: %s', 'supcheckout'),
-                $payment_id
-            )
-        );
-        $renewal_order->save();
-
-        // ---- 6. Renewal persistence verification (fresh WooCommerce read) ----
-        // WC_Order::save() catches Exception internally, logs via
-        // handle_exception(), and returns the order id. A normal return
-        // therefore does NOT independently prove that the requested data
-        // was persisted. The CycleClaim definition of RESOLVED requires:
-        //   - renewal locally finalized; AND
-        //   - parent _upay_last_billed_at durably advanced.
-        // We must fresh-read BOTH via WooCommerce APIs and verify the
-        // persisted values BEFORE mark_resolved() is permitted.
-        $renewal_order_id = absint($renewal_order->get_id());
-        if ($renewal_order_id <= 0) {
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->warning(
-                'Renewal persistence verification failed; cycle held for reconciliation.',
-                $context + [
-                    'order_id'    => $order->get_id(),
-                    'renewal_id'  => 0,
-                    'cycle'       => substr($cycle_key, 0, 12),
-                    'http_status' => $http_code,
-                ]
-            );
-            return;
-        }
-
-        $persisted_renewal              = wc_get_order($renewal_order_id);
-        $persisted_renewal_txn_id       = $persisted_renewal instanceof WC_Order
-            ? (string) $persisted_renewal->get_transaction_id()
-            : '';
-        $persisted_renewal_payment_mthd = $persisted_renewal instanceof WC_Order
-            ? (string) $persisted_renewal->get_payment_method()
-            : '';
-        $persisted_renewal_auto         = $persisted_renewal instanceof WC_Order
-            ? (string) Keys::read_order_meta($persisted_renewal, 'UPayments_AutoDeduction')
-            : '';
-        $persisted_renewal_parent       = $persisted_renewal instanceof WC_Order
-            ? (int) Keys::read_order_meta($persisted_renewal, 'UPayments_ParentOrderID')
-            : 0;
-        $persisted_renewal_payment_id   = $persisted_renewal instanceof WC_Order
-            ? (string) Keys::read_order_meta($persisted_renewal, 'UPayments_PaymentID')
-            : '';
-        $persisted_renewal_completed    = $persisted_renewal instanceof WC_Order
-            ? $persisted_renewal->has_status('completed')
-            : false;
-
-        $renewal_verified = $persisted_renewal instanceof WC_Order
-            && $persisted_renewal_txn_id === $payment_id
-            && Keys::is_our_gateway((string) $persisted_renewal_payment_mthd)
-            && $persisted_renewal_auto === 'yes'
-            && $persisted_renewal_parent === (int) $order->get_id()
-            && $persisted_renewal_payment_id === $payment_id
-            && $persisted_renewal_completed;
-
-        if (!$renewal_verified) {
-            // Do NOT update parent _upay_last_billed_at.
-            // Do NOT delete the claim.
-            // Do NOT retry the gateway.
-            // Do NOT create another renewal.
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->warning(
-                'Renewal persistence verification failed; cycle held for reconciliation.',
-                $context + [
-                    'order_id'      => $order->get_id(),
-                    'renewal_order' => $renewal_order_id,
-                    'cycle'         => substr($cycle_key, 0, 12),
-                    'http_status'   => $http_code,
-                ]
-            );
-            return;
-        }
-
-        // ---- 7. Update parent subscription state ----
-        // Capture the billed_at timestamp ONCE so the subsequent parent
-        // persistence verification can compare against the exact value we
-        // just wrote. The CycleClaim journal is the new authoritative
-        // attempt record; the legacy metadata writes below are diagnostic/
-        // backward-compatibility only and do NOT carry charge authority.
-        $billed_at = current_time('mysql');
-        Keys::update_order_meta($order, '_upay_last_billed_at', $billed_at);
-        Keys::delete_order_meta($order, '_upay_retry_count');
-        Keys::delete_order_meta($order, '_upay_last_attempt_at');
-        Keys::delete_order_meta($order, '_upay_last_failed_reason');
-        Keys::update_order_meta($order, '_upay_subscription_status', 'active');
-        $order->save();
-
-        // ---- 8. Parent persistence verification (fresh WooCommerce read) ----
-        // Re-read the parent and verify the exact _upay_last_billed_at
-        // value we just wrote. Any mismatch, missing meta, or inability
-        // to reload the parent order ⇒ HELD. The remote payment / renewal
-        // may already exist, so we MUST NOT automatically retry.
-        $persisted_parent          = wc_get_order($order->get_id());
-        $persisted_parent_billed   = $persisted_parent instanceof WC_Order
-            ? (string) Keys::read_order_meta($persisted_parent, '_upay_last_billed_at')
-            : '';
-        $persisted_parent_status   = $persisted_parent instanceof WC_Order
-            ? (string) (Keys::read_order_meta($persisted_parent, '_upay_subscription_status') ?: 'active')
-            : '';
-
-        $parent_verified = $persisted_parent instanceof WC_Order
-            && $persisted_parent_billed !== ''
-            && $persisted_parent_billed === (string) $billed_at
-            && $persisted_parent_status === 'active';
-
-        if (!$parent_verified) {
-            // Do NOT call mark_resolved() — persistence state is unknown.
-            self::set_outcome(self::OUTCOME_HELD); CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
-            $logger->error(
-                'Parent billing-state persistence verification failed; cycle held for reconciliation.',
-                $context + [
-                    'order_id'      => $order->get_id(),
-                    'renewal_order' => $renewal_order_id,
-                    'cycle'         => substr($cycle_key, 0, 12),
-                    'http_status'   => $http_code,
-                ]
-            );
-            return;
-        }
-
-        // ---- 9. Finalize cycle ----
-        // BLOCKER 11: Check the mark_resolved return value. A failed
-        // journal update AFTER both fresh-read verifications succeeded is
-        // a journal-consistency / observability problem, NOT authority to
-        // recharge. We MUST NOT roll back the paid renewal, MUST NOT roll
-        // back the parent last_billed, and MUST NOT issue another charge.
-        $resolved_ok = CycleClaim::mark_resolved(
-            $cycle_key,
-            $owner_token,
-            $renewal_order_id,
-            $payment_id
-        );
-        if ($resolved_ok) {
-            self::set_outcome(self::OUTCOME_RESOLVED);
-        }
-        if (!$resolved_ok) {
-            $logger->error(
-                'Cycle journal mark_resolved returned false after successful finalization; reconciliation gap.',
-                $context + [
-                    'order_id'      => $order->get_id(),
-                    'renewal_order' => $renewal_order_id,
-                    'cycle'         => substr($cycle_key, 0, 12),
-                    'http_status'   => $http_code,
-                ]
-            );
-        }
+        self::set_outcome(self::OUTCOME_HELD);
+        CycleClaim::mark_held($cycle_key, $owner_token, $curl_errno, $http_code);
+        wc_get_logger()->warning('Auto-deduct result not proven; cycle held for reconciliation.', $context + ['reason' => $reason]);
     }
 
     /**

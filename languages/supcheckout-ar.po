@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-22T07:49:18+00:00\n"
+"PO-Revision-Date: 2026-12-22T08:56:05+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -410,7 +410,9 @@ msgstr "UPayments"
 msgid ""
 "UPayments payment integration for WooCommerce. Available payment methods depend on your UPayments account and provider configuration.\n"
 "            Supports Classic and Block Checkout. Automatic subscription renewal charges are paused; collect renewals manually or by payment link."
-msgstr "تكامل مدفوعات UPayments مع WooCommerce. تعتمد طرق الدفع المتاحة على حسابك في UPayments وإعدادات مزوّد الدفع.\n            يدعم صفحة الدفع الكلاسيكية وصفحة الدفع بالمكوّنات (Blocks). عمليات الخصم التلقائي لتجديد الاشتراكات متوقفة مؤقتًا؛ حصّل مبالغ التجديد يدويًا أو عبر رابط دفع."
+msgstr ""
+"تكامل مدفوعات UPayments مع WooCommerce. تعتمد طرق الدفع المتاحة على حسابك في UPayments وإعدادات مزوّد الدفع.\n"
+"            يدعم صفحة الدفع الكلاسيكية وصفحة الدفع بالمكوّنات (Blocks). عمليات الخصم التلقائي لتجديد الاشتراكات متوقفة مؤقتًا؛ حصّل مبالغ التجديد يدويًا أو عبر رابط دفع."
 
 #: src/Gateway/Gateway.php:250
 msgid "Go to My Account"
@@ -1109,12 +1111,6 @@ msgstr "نوع الدفع المحدد غير صالح."
 #: src/Subscription/Checkout/Fields.php:66
 msgid "Invalid billing interval selected for the chosen plan."
 msgstr "فترة الفوترة المحددة غير صالحة للخطة المختارة."
-
-#. translators: %s: UPayments payment ID.
-#: src/Subscription/Cron/Scheduler.php:1147
-#, php-format
-msgid "Subscription renewal payment completed via UPayments Auto Deduction. PaymentID: %s"
-msgstr "اكتملت دفعة تجديد الاشتراك عبر الخصم التلقائي في UPayments. معرّف الدفع: %s"
 
 #: src/Subscription/Presentation.php:36
 msgid "Subscription Product"

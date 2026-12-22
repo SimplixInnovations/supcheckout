@@ -52,11 +52,13 @@ final class AutoDeductIdentityHonestyTest extends TestCase
         self::assertStringNotContainsString('Parent/cycle identity binding when provided', $source);
     }
 
+    /** The provider order ID is made before the charge, so it can come from no answer. */
     public function test_provider_order_id_is_not_fabricated_from_payment_id(): void
     {
         $scheduler = file_get_contents(dirname(__DIR__, 3) . '/src/Subscription/Cron/Scheduler.php');
-        self::assertStringContainsString('is not fabricated', $scheduler);
-        self::assertStringNotContainsString("orderId'] + 1", $scheduler);
-        self::assertStringNotContainsString('$provider_order_identity = $payment_id', $scheduler);
+        self::assertSame(1, substr_count($scheduler, '$provider_order_id = RenewalOrder::new_provider_order_id();'));
+        self::assertSame(2, substr_count($scheduler, '$provider_order_id = '), 'null, then the new ID, and nothing else');
+        self::assertStringNotContainsString("orderId'", $scheduler);
+        self::assertStringNotContainsString('payment_id', $scheduler);
     }
 }

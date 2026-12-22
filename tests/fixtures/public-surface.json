@@ -617,6 +617,14 @@
     },
     {
         "kind": "filter",
+        "hook": "woocommerce_order_needs_payment",
+        "priority": 10,
+        "accepted_args": 2,
+        "registered_in": "woocommerce_init",
+        "contexts": "admin cli frontend"
+    },
+    {
+        "kind": "filter",
         "hook": "woocommerce_payment_gateways",
         "priority": 10,
         "accepted_args": 1,
@@ -1471,6 +1479,14 @@
         "kind": "hook_reference",
         "type": "filter",
         "hook": "woocommerce_order_data_store_cpt_get_orders_query",
+        "priority": 10,
+        "accepted_args": 2,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "filter",
+        "hook": "woocommerce_order_needs_payment",
         "priority": 10,
         "accepted_args": 2,
         "contexts": "static"

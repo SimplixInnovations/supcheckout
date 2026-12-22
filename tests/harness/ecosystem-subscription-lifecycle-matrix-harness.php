@@ -84,9 +84,16 @@ r3t_assert(strpos($scheduler, 'acquire_with_snapshot') !== false, 'T6 acquire_wi
 r3t_assert(strpos($scheduler, 'has_dispatchable_snapshot') !== false, 'T6 dispatch requires complete snapshot');
 r3t_assert(strpos($cycle, "SCHEMA_VERSION = '3'") !== false, 'T6 schema version is 3');
 r3t_assert(strpos($cycle, 'expected_amount') !== false && strpos($cycle, 'expected_currency') !== false, 'T6 expected economics columns exist');
-r3t_assert(strpos($scheduler, 'UPayments_order_id') !== false, 'provider-order identity remains protected field');
-r3t_assert(strpos($scheduler, 'is not fabricated') !== false, 'UPayments_order_id is never fabricated');
-r3t_assert(strpos($scheduler, "set_total(\$paid_amount)") !== false || strpos($scheduler, 'set_total($paid_amount)') !== false, 'renewal total uses validated decimal string');
+$renewal_order = file_get_contents($root . '/src/Subscription/RenewalOrder.php');
+r3t_assert(strpos($renewal_order, "Keys::update_order_meta(\$order, 'UPayments_order_id', \$provider_order_id);") !== false, 'provider-order identity is stored on the renewal order');
+r3t_assert(substr_count($scheduler, '$provider_order_id = ') === 2 && strpos($scheduler, '$provider_order_id = RenewalOrder::new_provider_order_id();') !== false, 'the provider order ID is made before the charge, never taken from an answer');
+r3t_assert(strpos($renewal_order, '$order->set_total($amount);') !== false && strpos($renewal_order, '(float)') === false, 'renewal total uses the validated decimal string of the claim snapshot');
+r3t_assert(strpos($scheduler, 'payment_complete(') === false && strpos($renewal_order, '->payment_complete(') === false, 'the renewal engine completes no payment');
+r3t_assert(substr_count($scheduler, 'wp_remote_request(') === 1 && preg_match('/\\b(for|while)\\b[^;]*wp_remote_request/', $scheduler) === 0, 'one auto-deduct request in the code, and no loop around it');
+$dispatch_at = strpos($scheduler, 'CycleClaim::mark_dispatching($cycle_key, $owner_token)');
+$post_at = strpos($scheduler, '= wp_remote_request(');
+$track_at = strpos($scheduler, 'CycleClaim::record_track(');
+r3t_assert($dispatch_at < $post_at && $post_at < $track_at && strpos(substr($scheduler, $post_at, $track_at - $post_at), '$logger') === false, 'the track is saved right after the charge, before any log line');
 r3t_assert(strpos($scheduler, '(float)') === false, 'no float payment authority in Scheduler');
 
 // T6 immutable snapshot dispatch: request economics come from the claim row.

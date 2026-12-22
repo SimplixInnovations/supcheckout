@@ -78,6 +78,7 @@ parameters:
         - src/Rest/Routes.php
         - src/Rest/SetupController.php
         - src/Security/PublicOrderStatus.php
+        - src/Subscription/AutoDeductPayload.php
         - src/Subscription/AutoDeductResultVerifier.php
         - src/Subscription/BillingStateDivergence.php
         - src/Subscription/Checkout/Fields.php
@@ -91,6 +92,7 @@ parameters:
         - src/Subscription/RenewalCardAuthority.php
         - src/Subscription/RenewalCardBaseline.php
         - src/Subscription/RenewalCardCapture.php
+        - src/Subscription/RenewalOrder.php
         - src/Subscription/SchedulerBootstrap.php
         - src/Subscription/Scheduling/ActionSchedulerBridge.php
         - src/Subscription/Scheduling/DueParentWorker.php
