@@ -152,10 +152,13 @@ final class ReconciliationSweep {
      */
     private static function lookups_due() {
         $due = ChargeLookup::due_meta_query(time());
-        return self::order_ids(array(
+        return self::positive_ids(wc_get_orders(array(
             'limit' => self::LOOKUP_BATCH,
+            'return' => 'ids',
             'orderby' => array(key($due) => 'ASC'),
-        ), $due);
+            'meta_query' => OrderMetaQuery::hpos($due),
+            OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($due),
+        )));
     }
 
     /**
@@ -196,27 +199,24 @@ final class ReconciliationSweep {
      * @return list<int>
      */
     private static function query(array $statuses, $date_created, array $meta_query, $limit) {
-        return self::order_ids(array(
+        return self::positive_ids(wc_get_orders(array(
             'limit' => (int) $limit,
+            'return' => 'ids',
             'status' => $statuses,
             'payment_method' => Keys::payment_method_query(),
             'date_created' => $date_created,
             'orderby' => 'date',
             'order' => 'ASC',
-        ), $meta_query);
+            'meta_query' => OrderMetaQuery::hpos($meta_query),
+            OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($meta_query),
+        )));
     }
 
     /**
-     * @param array<string,mixed> $args       wc_get_orders() arguments.
-     * @param array               $meta_query
+     * @param mixed $order_ids wc_get_orders() result.
      * @return list<int>
      */
-    private static function order_ids(array $args, array $meta_query) {
-        $order_ids = wc_get_orders($args + array(
-            'return' => 'ids',
-            'meta_query' => OrderMetaQuery::hpos($meta_query),
-            OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($meta_query),
-        ));
+    private static function positive_ids($order_ids) {
         if (!is_array($order_ids)) {
             return array();
         }
