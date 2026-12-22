@@ -17,7 +17,8 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  */
 final class BillingStateDivergence {
     private const STATUS = '_upay_subscription_status';
-    private const FIELDS = array('_upay_last_billed_at', '_upay_last_attempt_at', self::STATUS);
+    private const BILLED = '_upay_last_billed_at';
+    private const FIELDS = array(self::BILLED, '_upay_last_attempt_at', self::STATUS);
 
     /**
      * @param \WC_Order $order Subscription parent.
@@ -48,6 +49,34 @@ final class BillingStateDivergence {
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a difference seen earlier is certainly over. A copy that is gone proves nothing:
+     * Rollback and Finalize remove one of the two, and the next takeover makes a new one from
+     * whatever is left. So both must still be the copies that were seen to differ.
+     *
+     * @param \WC_Order $order    Subscription parent.
+     * @param string    $seen_gmt When they differed (MySQL datetime, GMT).
+     * @return bool True only when both copies exist, can be read and are the same.
+     */
+    public static function is_over($order, $seen_gmt) {
+        $state = TakeoverState::get();
+        $seen = strtotime($seen_gmt . ' UTC');
+        if (!in_array($state['status'], array(TakeoverState::CUT_OVER, TakeoverState::FINALIZED), true)
+            || $state['cut_over_at'] <= 0 || $seen === false || $seen <= $state['cut_over_at']
+        ) {
+            return false;
+        }
+        $names = Keys::order_meta();
+        foreach (self::FIELDS as $legacy) {
+            $old = self::values($order, $legacy);
+            // Many parents have no status and no attempt. Without a billing date the copies prove nothing.
+            if ($old === null || $old !== self::values($order, $names[$legacy]) || ($legacy === self::BILLED && $old === array())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

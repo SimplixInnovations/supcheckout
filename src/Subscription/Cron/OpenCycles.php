@@ -167,7 +167,7 @@ final class OpenCycles {
             return false;
         }
         if ($row['hold_reason'] === self::COPIES_DIFFER) {
-            return !BillingStateDivergence::found($order);
+            return BillingStateDivergence::is_over($order, (string) $row['created_gmt']);
         }
         return $row['hold_reason'] === self::CUSTOMER_DETAILS && AutoDeductPayload::missing_customer_details($order) === array();
     }
@@ -236,12 +236,12 @@ final class OpenCycles {
     private static function note($order, array $row): string {
         $reason = self::was_never_sent($row) ? (string) $row['hold_reason'] : self::RESULT_UNKNOWN;
         if ($reason === self::COPIES_DIFFER) {
-            return __('This automatic renewal is on hold and no charge was sent. The billing dates or the status saved by SUPCheckout and by the official UPayments plugin differ, so the customer may already have paid. Check the UPayments dashboard. When both are the same again, SUPCheckout continues by itself.', 'supcheckout');
+            return __('This automatic renewal is on hold and no charge was sent. The billing dates or the status saved by SUPCheckout and by the official UPayments plugin differ, so the customer may already have paid. Check the UPayments dashboard. SUPCheckout continues by itself only if both copies are still there and are the same again before the next billing date.', 'supcheckout');
         }
         if ($reason === self::CUSTOMER_DETAILS) {
             return sprintf(
                 /* translators: %s: list of the missing details, for example "name, phone number". */
-                __('This automatic renewal is on hold and no charge was sent, because UPayments needs customer details that this order does not have: %s. Add them to the billing details of this order. SUPCheckout then continues by itself.', 'supcheckout'),
+                __('This automatic renewal is on hold and no charge was sent, because UPayments needs customer details that this order does not have: %s. Add them to the billing details of this order. If you do this before the next billing date, SUPCheckout continues by itself.', 'supcheckout'),
                 self::missing_details($order)
             );
         }

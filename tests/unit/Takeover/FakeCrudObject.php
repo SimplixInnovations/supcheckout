@@ -147,6 +147,15 @@ final class FakeCrudObject {
         return $values;
     }
 
+    /** @return array<string, list<mixed>> Every persisted value by key. */
+    public function persisted_meta(): array {
+        $meta = array();
+        foreach ($this->persisted as $row) {
+            $meta[$row->key][] = $row->value;
+        }
+        return $meta;
+    }
+
     /** @return list<string> Distinct keys written (add, update or delete). */
     public function written_keys(): array {
         return array_values(array_unique(array_map(static function ($write) {
