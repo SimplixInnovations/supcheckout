@@ -18,8 +18,9 @@ defined('ABSPATH') || exit;
  *  0 OK                    done (or nothing to do);
  *  1 ERROR                 declined confirmation, or an unexpected failure; rerun;
  *  2 BLOCKED               Preflight reported a blocking finding, or the official plugin is
- *                          active (without --deactivate-official, or reactivated during the
- *                          cutover: Cutover's `official_active`); not cut over;
+ *                          active (`official_active`, also when it was reactivated during
+ *                          the cutover); not cut over; deactivate it on the Plugins screen
+ *                          and rerun;
  *  3 MISMATCH              verification found a mismatch (copy runner or cutover); the
  *                          store is not cut over; fix the reported names and rerun (for
  *                          `finalize`: its pre-transition verification refused);
@@ -30,15 +31,15 @@ defined('ABSPATH') || exit;
  *  6 STATE                 the takeover state does not allow this (rolled_back, finalized,
  *                          unreadable, or changed by another process; `finalize` before
  *                          30 days without --force-after-review);
- *  7 OFFICIAL_STILL_ACTIVE a store already cut over whose official plugin is active again:
- *                          without --deactivate-official, or the deactivation failed;
- *                          SUPCheckout stays paused; deactivate it and rerun;
+ *  7 OFFICIAL_STILL_ACTIVE a store already cut over whose official plugin is active again;
+ *                          SUPCheckout stays paused; deactivate it on the Plugins screen;
  *  8 CONFLICTS             `rollback`/`abort` completed, but later edits were kept
  *                          (journal "later edits win"), or `finalize` completed but kept
  *                          legacy values that did not verify equal; review the printed names;
- *  9 OFFICIAL_NOT_REACTIVATED `rollback`/`abort --reactivate-official` completed, but the
- *                          official plugin could not be reactivated (none or several
- *                          installed, or activation failed); activate it yourself.
+ *  9 OFFICIAL_NOT_REACTIVATED retired (WordPress.org B1): it meant a consented reactivation
+ *                          failed; SUPCheckout no longer activates anything, so it is never
+ *                          returned. A completed rollback or abort that leaves an installed
+ *                          UPayments inactive exits 0 with a `next:` line instead.
  *
  * `rollback` (cut_over → rolled_back → preflight_ok) and `abort` (verified → preflight_ok)
  * run Rollback; both are rerunnable after a crash at any step. Their errors map to the
@@ -53,34 +54,27 @@ defined('ABSPATH') || exit;
  *
  * `run` is rerunnable after a crash at any step: every step resumes from persisted state.
  * idle → preflight_ok → copying (CopyRunner, cursor per object) → verified → official
- * plugin deactivated → cut_over (Cutover, idempotent before its compare-and-swap).
+ * plugin inactive → cut_over (Cutover, idempotent before its compare-and-swap).
  * Preflight runs again on every rerun before cutover, so a store that became blocked
  * meanwhile is never switched.
  *
- * Official plugin (amended after review): never cut over while it is active. It runs its
- * own renewal cron and callbacks, ignores the Quiesce lease and writes legacy-only meta
- * (`_upay_last_billed_at`, billing state); a renewal it charged between Cutover's final
- * verify and a later deactivation would be read from the stale new-name copy after cutover
- * and could be charged again. So, once the copy is `verified` and BEFORE Cutover takes the
- * lease and runs its final verify:
- * - active and --deactivate-official given: deactivate it here. From the next request on,
- *   SUPCheckout's full runtime boots in `verified`: it reads legacy, writes both names,
- *   respects the quiesce and serves the permanent `wc_upayments` route, so callbacks keep
- *   being served with no gap, and Cutover's final verify runs with only lock-respecting
- *   writers. A failed deactivation exits ERROR with nothing cut over;
- * - active without --deactivate-official: refuse with BLOCKED (copying, read-only towards
- *   legacy, has still run and stays `verified` for the rerun);
- * - already inactive (a rerun after a crash past this step): nothing to do.
+ * Official plugin (amended after review; WordPress.org B1): never cut over while it is
+ * active. It runs its own renewal cron and callbacks, ignores the Quiesce lease and writes
+ * legacy-only meta (`_upay_last_billed_at`, billing state); a renewal it charged between
+ * Cutover's final verify and a later deactivation would be read from the stale new-name
+ * copy after cutover and could be charged again. SUPCheckout never changes another
+ * plugin's activation, so once the copy is `verified` and BEFORE Cutover takes the lease:
+ * - active: refuse with BLOCKED (`official_active`; copying, read-only towards legacy, has
+ *   still run and stays `verified`). The administrator deactivates it on the Plugins screen
+ *   (or with `wp plugin deactivate`) and reruns `run`, which continues from `verified`. From
+ *   that deactivation on, SUPCheckout's full runtime boots in `verified`: it reads legacy,
+ *   writes both names, respects the quiesce and serves the permanent `wc_upayments` route,
+ *   so callbacks keep being served with no gap, and Cutover's final verify runs with only
+ *   lock-respecting writers;
+ * - inactive: cut over.
  * Defense in depth: Cutover itself refuses to switch while the official plugin is active
  * (`official_active`, checked in its recheck and right before the swap), so a plugin
- * reactivated during the cutover leaves the store `verified` (exit 2; a rerun deactivates
- * it again). Deactivation after a switch exists only for a store already cut over.
- *
- * In this CLI process the official plugin's code stays loaded after deactivate_plugins():
- * the cutover path never calls do_action() itself, writes only through the CopyStore,
- * options and the CutoverSystem, takes no billing claim, and only schedules cron twins
- * (no cron callback runs in a WP-CLI process); billing claims and cron run in later
- * requests, which boot without the official plugin.
+ * reactivated during the cutover leaves the store `verified` (exit 2).
  */
 final class CliCommands {
     public const OK = Outcome::OK;
@@ -145,25 +139,24 @@ final class CliCommands {
     }
 
     /**
-     * @param bool $yes                 Skip the confirmation.
-     * @param bool $deactivate_official Owner consent to deactivate the official plugin before cutover.
+     * An argument from an older caller (the retired deactivation consent) is ignored.
+     *
+     * @param bool $yes Skip the confirmation.
      * @return int Exit code.
      */
-    public function run($yes, $deactivate_official) {
-        $plan = $this->onboarding->plan_run((bool) $deactivate_official);
+    public function run($yes) {
+        $plan = $this->onboarding->plan_run();
         if (!$plan->is_ok() || $plan->data()['next'] === 'done') {
             return $this->finish($plan);
         }
-        if ($plan->data()['next'] === 'cutover_tail') {
-            return $this->finish($this->onboarding->cutover(true));
+        if ($plan->data()['next'] === 'finish_purge') {
+            return $this->finish($this->onboarding->cutover());
         }
         $preflight = $this->onboarding->check_preflight();
         if (!$preflight->is_ok()) {
             return $this->finish($preflight);
         }
-        $question = $deactivate_official
-            ? 'Copy every UPayments record, switch the store to SUPCheckout and deactivate the official UPayments plugin?'
-            : 'Copy every UPayments record and switch the store to SUPCheckout?';
+        $question = 'Copy every UPayments record and switch the store to SUPCheckout?';
         if (!$yes && !call_user_func($this->confirm, $question)) {
             return $this->fail(self::ERROR, 'aborted; nothing changed');
         }
@@ -175,11 +168,11 @@ final class CliCommands {
         if ($copied !== self::OK) {
             return $copied;
         }
-        $official = $this->step($this->onboarding->retire_official((bool) $deactivate_official, 'switch'));
-        if ($official !== self::OK) {
-            return $official;
+        $official = $this->onboarding->require_official_inactive('switch');
+        if (!$official->is_ok()) {
+            return $this->finish($official);
         }
-        return $this->finish($this->onboarding->cutover((bool) $deactivate_official));
+        return $this->finish($this->onboarding->cutover());
     }
 
     /**
@@ -226,42 +219,37 @@ final class CliCommands {
 
     /**
      * cut_over → rolled_back → preflight_ok (Task 10); resumes an interrupted rollback.
+     * Arguments from an older caller (the retired consent flags) are ignored.
      *
-     * @param bool $yes                 Skip the confirmation.
-     * @param bool $reactivate_official Owner consent to reactivate the official install the takeover deactivated.
-     * @param bool $deactivate_official Owner consent to deactivate an active official plugin first.
+     * @param bool $yes Skip the confirmation.
      * @return int Exit code.
      */
-    public function rollback($yes, $reactivate_official, $deactivate_official = false) {
-        $question = 'Roll the store back to the UPayments identities' . ($reactivate_official ? ' and reactivate the official UPayments plugin' : '')
-            . '? Orders paid through SUPCheckout stay paid and keep their payment IDs.';
-        return $this->rewind(Rollback::MODE_ROLLBACK, (bool) $yes, (bool) $reactivate_official, $question, (bool) $deactivate_official);
+    public function rollback($yes) {
+        $question = 'Roll the store back to the UPayments identities? Orders paid through SUPCheckout stay paid and keep their payment IDs.';
+        return $this->rewind(Rollback::MODE_ROLLBACK, (bool) $yes, $question);
     }
 
     /**
-     * verified → preflight_ok (Task 10); resumes an interrupted abort.
+     * verified → preflight_ok (Task 10); resumes an interrupted abort. An argument from an
+     * older caller (the retired reactivation consent) is ignored.
      *
-     * @param bool $yes                 Skip the confirmation.
-     * @param bool $reactivate_official Owner consent to reactivate the official plugin `run` deactivated.
+     * @param bool $yes Skip the confirmation.
      * @return int Exit code.
      */
-    public function abort($yes, $reactivate_official) {
-        $question = 'Abort the verified takeover and remove its copies' . ($reactivate_official ? ' and reactivate the official UPayments plugin' : '') . '?';
-        return $this->rewind(Rollback::MODE_ABORT, (bool) $yes, (bool) $reactivate_official, $question);
+    public function abort($yes) {
+        return $this->rewind(Rollback::MODE_ABORT, (bool) $yes, 'Abort the verified takeover and remove its copies?');
     }
 
     /**
-     * A rollback from cut_over first retires an active official plugin (with consent): it
-     * writes the same legacy names the rollback back-syncs and ignores the Quiesce lease.
+     * A rollback from cut_over first requires the official plugin to be inactive: it writes
+     * the same legacy names the rollback back-syncs and ignores the Quiesce lease.
      *
-     * @param string $mode       Rollback::MODE_ROLLBACK or Rollback::MODE_ABORT.
-     * @param bool   $yes        Skip the confirmation.
-     * @param bool   $reactivate Consent.
-     * @param string $question   Confirmation question.
-     * @param bool   $deactivate Consent to deactivate an active official plugin (rollback only).
+     * @param string $mode     Rollback::MODE_ROLLBACK or Rollback::MODE_ABORT.
+     * @param bool   $yes      Skip the confirmation.
+     * @param string $question Confirmation question.
      * @return int Exit code.
      */
-    private function rewind($mode, $yes, $reactivate, $question, $deactivate = false) {
+    private function rewind($mode, $yes, $question) {
         $plan = $this->onboarding->plan_rewind($mode);
         if (!$plan->is_ok()) {
             return $this->finish($plan);
@@ -269,13 +257,13 @@ final class CliCommands {
         if (!$yes && !call_user_func($this->confirm, $question)) {
             return $this->fail(self::ERROR, 'aborted; nothing changed');
         }
-        if ($plan->data()['retire_official']) {
-            $official = $this->step($this->onboarding->retire_official($deactivate, 'rollback'));
-            if ($official !== self::OK) {
-                return $official;
+        if ($plan->data()['requires_official_inactive']) {
+            $official = $this->onboarding->require_official_inactive($mode);
+            if (!$official->is_ok()) {
+                return $this->finish($official);
             }
         }
-        return $this->finish($this->onboarding->rewind($mode, $reactivate));
+        return $this->finish($this->onboarding->rewind($mode));
     }
 
     /**

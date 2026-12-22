@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-21T09:28:58+00:00\n"
+"PO-Revision-Date: 2026-12-21T19:33:23+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Generator: WP-CLI 2.12.0\n"
@@ -26,8 +26,8 @@ msgstr ""
 
 #. Description of the plugin
 #: supcheckout.php:5
-msgid "Independently engineered UPayments payment integration for WooCommerce by Simplix Innovations."
-msgstr ""
+msgid "Take UPayments payments in WooCommerce checkout. Built and maintained by Simplix Innovations."
+msgstr "استقبل مدفوعات UPayments في صفحة الدفع في WooCommerce. من تطوير Simplix Innovations وصيانتها."
 
 #. Author of the plugin
 #: supcheckout.php:7
@@ -39,31 +39,31 @@ msgstr ""
 msgid "https://simplixi.com"
 msgstr ""
 
-#: src/Account/SubscriptionActions.php:52
+#: src/Account/SubscriptionActions.php:58
 msgid "Unauthorized request."
 msgstr "طلب غير مصرّح به."
 
-#: src/Account/SubscriptionActions.php:74
+#: src/Account/SubscriptionActions.php:80
 msgid "Invalid subscription request."
 msgstr "طلب اشتراك غير صالح."
 
-#: src/Account/SubscriptionActions.php:84
+#: src/Account/SubscriptionActions.php:90
 msgid "Invalid subscription state transition."
 msgstr "انتقال غير صالح لحالة الاشتراك."
 
-#: src/Account/SubscriptionActions.php:101
+#: src/Account/SubscriptionActions.php:107
 msgid "Invalid request."
 msgstr "طلب غير صالح."
 
-#: src/Account/SubscriptionActions.php:108
+#: src/Account/SubscriptionActions.php:114
 msgid "Your subscription has been cancelled."
 msgstr "تم إلغاء اشتراكك."
 
-#: src/Account/SubscriptionActions.php:111
+#: src/Account/SubscriptionActions.php:117
 msgid "Subscription paused."
 msgstr "تم إيقاف الاشتراك مؤقتًا."
 
-#: src/Account/SubscriptionActions.php:114
+#: src/Account/SubscriptionActions.php:120
 msgid "Subscription resumed."
 msgstr "تم استئناف الاشتراك."
 
@@ -72,7 +72,7 @@ msgid "Choose your payment method and complete your payment on the secure UPayme
 msgstr "اختر طريقة الدفع وأكمل الدفع على صفحة UPayments الآمنة."
 
 #: src/Admin/GatewaySettings.php:91
-#: src/Subscription/Presentation.php:560
+#: src/Subscription/Presentation.php:616
 msgid "Active"
 msgstr "نشط"
 
@@ -248,136 +248,136 @@ msgid "Select"
 msgstr ""
 
 #: src/Blocks/PaymentMethodType.php:233
-#: src/Blocks/PaymentMethodType.php:311
+#: src/Blocks/PaymentMethodType.php:313
 #: templates/new-design-form.php:131
 msgid "Saved card"
 msgstr "البطاقة المحفوظة"
 
-#: src/Blocks/PaymentMethodType.php:275
+#: src/Blocks/PaymentMethodType.php:277
 #: src/Subscription/Checkout/Fields.php:80
 msgid "Purchase Type"
 msgstr "نوع الشراء"
 
-#: src/Blocks/PaymentMethodType.php:276
+#: src/Blocks/PaymentMethodType.php:278
 #: src/Subscription/Checkout/Fields.php:95
 msgid "Billing Interval"
 msgstr "فترة الفوترة"
 
-#: src/Blocks/PaymentMethodType.php:277
+#: src/Blocks/PaymentMethodType.php:279
 #: src/Gateway/CheckoutAssets.php:198
 #: src/Subscription/Checkout/Fields.php:83
 msgid "One-time"
 msgstr "مرة واحدة"
 
-#: src/Blocks/PaymentMethodType.php:279
+#: src/Blocks/PaymentMethodType.php:281
 #: src/Subscription/Checkout/Fields.php:84
 msgid "Daily Subscription"
 msgstr "اشتراك يومي"
 
-#: src/Blocks/PaymentMethodType.php:280
+#: src/Blocks/PaymentMethodType.php:282
 #: src/Subscription/Checkout/Fields.php:85
 msgid "Weekly Subscription"
 msgstr "اشتراك أسبوعي"
 
-#: src/Blocks/PaymentMethodType.php:281
+#: src/Blocks/PaymentMethodType.php:283
 #: src/Subscription/Checkout/Fields.php:86
 msgid "Monthly Subscription"
 msgstr "اشتراك شهري"
 
-#: src/Blocks/PaymentMethodType.php:282
+#: src/Blocks/PaymentMethodType.php:284
 #: src/Subscription/Checkout/Fields.php:87
 msgid "Quarterly Subscription"
 msgstr "اشتراك ربع سنوي"
 
-#: src/Blocks/PaymentMethodType.php:283
+#: src/Blocks/PaymentMethodType.php:285
 #: src/Subscription/Checkout/Fields.php:88
 msgid "Yearly Subscription"
 msgstr "اشتراك سنوي"
 
-#: src/Blocks/PaymentMethodType.php:285
+#: src/Blocks/PaymentMethodType.php:287
 #: src/Subscription/Checkout/Fields.php:98
 msgid "Select interval"
 msgstr "اختر الفترة"
 
-#: src/Blocks/PaymentMethodType.php:288
+#: src/Blocks/PaymentMethodType.php:290
 #: src/Gateway/CheckoutAssets.php:201
-#: src/Subscription/Presentation.php:506
+#: src/Subscription/Presentation.php:562
 msgid "Every Day"
 msgstr "كل يوم"
 
-#: src/Blocks/PaymentMethodType.php:291
+#: src/Blocks/PaymentMethodType.php:293
 #: src/Gateway/CheckoutAssets.php:203
-#: src/Subscription/Presentation.php:508
+#: src/Subscription/Presentation.php:564
 msgid "Every Week"
 msgstr "كل أسبوع"
 
-#: src/Blocks/PaymentMethodType.php:292
+#: src/Blocks/PaymentMethodType.php:294
 #: src/Gateway/CheckoutAssets.php:204
-#: src/Subscription/Presentation.php:509
+#: src/Subscription/Presentation.php:565
 msgid "Every 2 Weeks"
 msgstr "كل أسبوعين"
 
-#: src/Blocks/PaymentMethodType.php:293
+#: src/Blocks/PaymentMethodType.php:295
 #: src/Gateway/CheckoutAssets.php:205
-#: src/Subscription/Presentation.php:510
+#: src/Subscription/Presentation.php:566
 msgid "Every 3 Weeks"
 msgstr "كل 3 أسابيع"
 
-#: src/Blocks/PaymentMethodType.php:296
+#: src/Blocks/PaymentMethodType.php:298
 #: src/Gateway/CheckoutAssets.php:208
-#: src/Subscription/Presentation.php:513
+#: src/Subscription/Presentation.php:569
 msgid "Every Month"
 msgstr "كل شهر"
 
-#: src/Blocks/PaymentMethodType.php:297
+#: src/Blocks/PaymentMethodType.php:299
 #: src/Gateway/CheckoutAssets.php:209
-#: src/Subscription/Presentation.php:514
+#: src/Subscription/Presentation.php:570
 msgid "Every 2 Months"
 msgstr "كل شهرين"
 
-#: src/Blocks/PaymentMethodType.php:300
+#: src/Blocks/PaymentMethodType.php:302
 #: src/Gateway/CheckoutAssets.php:212
-#: src/Subscription/Presentation.php:517
+#: src/Subscription/Presentation.php:573
 msgid "Every Quarter"
 msgstr "كل 3 أشهر"
 
-#: src/Blocks/PaymentMethodType.php:301
+#: src/Blocks/PaymentMethodType.php:303
 #: src/Gateway/CheckoutAssets.php:213
-#: src/Subscription/Presentation.php:518
+#: src/Subscription/Presentation.php:574
 msgid "Every 2 Quarters"
 msgstr "كل 6 أشهر"
 
-#: src/Blocks/PaymentMethodType.php:302
+#: src/Blocks/PaymentMethodType.php:304
 #: src/Gateway/CheckoutAssets.php:214
-#: src/Subscription/Presentation.php:519
+#: src/Subscription/Presentation.php:575
 msgid "Every 3 Quarters"
 msgstr "كل 9 أشهر"
 
-#: src/Blocks/PaymentMethodType.php:305
+#: src/Blocks/PaymentMethodType.php:307
 #: src/Gateway/CheckoutAssets.php:216
-#: src/Subscription/Presentation.php:521
+#: src/Subscription/Presentation.php:577
 msgid "Every Year"
 msgstr "كل سنة"
 
-#: src/Blocks/PaymentMethodType.php:308
+#: src/Blocks/PaymentMethodType.php:310
 msgid "Saved card selected"
 msgstr "تم اختيار البطاقة المحفوظة"
 
-#: src/Blocks/PaymentMethodType.php:309
+#: src/Blocks/PaymentMethodType.php:311
 #: templates/new-design-form.php:190
 msgid "For faster and more secure checkout. Save your card details."
 msgstr "لدفع أسرع وأكثر أمانًا، احفظ بيانات بطاقتك."
 
-#: src/Blocks/PaymentMethodType.php:310
+#: src/Blocks/PaymentMethodType.php:312
 #: templates/new-design-form.php:124
 msgid "Saved Cards"
 msgstr "البطاقات المحفوظة"
 
-#: src/Blocks/PaymentMethodType.php:312
+#: src/Blocks/PaymentMethodType.php:314
 msgid "Choose Payment Method"
 msgstr "اختر طريقة الدفع"
 
-#: src/Blocks/PaymentMethodType.php:313
+#: src/Blocks/PaymentMethodType.php:315
 #: templates/new-design-form.php:144
 msgid "Other Options"
 msgstr "خيارات أخرى"
@@ -489,27 +489,39 @@ msgstr ""
 msgid "Google Pay"
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:146
-#: src/Gateway/OfficialPluginConflict.php:156
+#: src/Gateway/OfficialPluginConflict.php:171
+msgid "UPayments is network-activated, which pauses SUPCheckout on every site of this network; only a network administrator can deactivate it, on the Network Admin Plugins screen."
+msgstr "إضافة UPayments مفعّلة على مستوى الشبكة، وهذا يوقف SUPCheckout مؤقتًا على كل مواقع هذه الشبكة؛ ولا يستطيع تعطيلها إلا مسؤول الشبكة، من شاشة الإضافات في إدارة الشبكة."
+
+#: src/Gateway/OfficialPluginConflict.php:176
+#: src/Gateway/OfficialPluginConflict.php:187
+#: src/Gateway/OfficialPluginConflict.php:198
 msgid "SUPCheckout is paused."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:148
-msgid "The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the UPayments plugin to switch to SUPCheckout; your gateway settings stay in place."
-msgstr ""
+#: src/Gateway/OfficialPluginConflict.php:178
+msgid "The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the plugin named \"UPayments\" (by UPayments Company), not \"SUPCheckout for UPayments\", to switch to SUPCheckout; your gateway settings stay in place."
+msgstr "إضافة UPayments مفعّلة أيضًا، ولا يمكن تشغيل الإضافتين معًا. تواصل UPayments معالجة المدفوعات إلى أن تنتقل. عطّل الإضافة المسماة \"UPayments\" (من UPayments Company)، وليس \"SUPCheckout for UPayments\"، للانتقال إلى SUPCheckout؛ تبقى إعدادات بوابة الدفع كما هي."
 
-#: src/Gateway/OfficialPluginConflict.php:153
+#: src/Gateway/OfficialPluginConflict.php:189
+msgid "This store has used SUPCheckout from the start, and the UPayments plugin is now active. Payments started with SUPCheckout cannot complete while SUPCheckout is paused, and UPayments does not have SUPCheckout's gateway settings, saved cards or orders. Deactivate the plugin named \"UPayments\" (by UPayments Company), not \"SUPCheckout for UPayments\", now to resume SUPCheckout."
+msgstr "يستخدم هذا المتجر SUPCheckout منذ البداية، وإضافة UPayments مفعّلة الآن. لا يمكن إكمال المدفوعات التي بدأت عبر SUPCheckout ما دام SUPCheckout متوقفًا مؤقتًا، ولا تملك UPayments إعدادات بوابة SUPCheckout ولا بطاقاته المحفوظة ولا طلباته. عطّل الإضافة المسماة \"UPayments\" (من UPayments Company)، وليس \"SUPCheckout for UPayments\"، الآن لاستئناف SUPCheckout."
+
+#: src/Gateway/OfficialPluginConflict.php:195
 msgid "To go back to UPayments, deactivate it first and then roll back the switch in SUPCheckout."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:154
-#: src/Takeover/ReactivationGuard.php:363
+#: src/Gateway/OfficialPluginConflict.php:196
 msgid "The switch is final, so the UPayments plugin cannot take this store back."
 msgstr ""
 
-#: src/Gateway/OfficialPluginConflict.php:158
-msgid "This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the UPayments plugin now to resume SUPCheckout."
-msgstr ""
+#: src/Gateway/OfficialPluginConflict.php:200
+msgid "This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the plugin named \"UPayments\" (by UPayments Company), not \"SUPCheckout for UPayments\", now to resume SUPCheckout."
+msgstr "انتقل هذا المتجر بالفعل إلى SUPCheckout، وإضافة UPayments مفعّلة مرة أخرى. لا يمكن إكمال المدفوعات التي بدأت بعد الانتقال ما دام SUPCheckout متوقفًا مؤقتًا، ولا تملك UPayments إعدادات البوابة التي تغيّرت بعد الانتقال. عطّل الإضافة المسماة \"UPayments\" (من UPayments Company)، وليس \"SUPCheckout for UPayments\"، الآن لاستئناف SUPCheckout."
+
+#: src/Gateway/OfficialPluginConflict.php:216
+msgid "Go to the Plugins screen"
+msgstr "الانتقال إلى شاشة الإضافات"
 
 #: src/Gateway/OrderPresentation.php:43
 msgid "Payment Status:"
@@ -531,77 +543,77 @@ msgstr ""
 msgid "You do not have permission to run SUPCheckout migration tools."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:107
+#: src/Migration/MigrationAdmin.php:119
 msgid "SUPCheckout for UPayments — Historical Identity Migration"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:108
+#: src/Migration/MigrationAdmin.php:120
 msgid "Run a bounded identity-nonmutating preflight first. Dry-run records only redacted operations-result checkpoints; execute mode creates only verified legacy provenance. Neither path contacts UPayments."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:109
+#: src/Migration/MigrationAdmin.php:121
 msgid "Credentials are read from the existing UPayments gateway settings and are never displayed or submitted by this form."
 msgstr ""
 
 #. translators: %s: internal fail-closed migration rejection reason code.
-#: src/Migration/MigrationAdmin.php:113
+#: src/Migration/MigrationAdmin.php:125
 #, php-format
 msgid "Migration request rejected: %s"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:119
+#: src/Migration/MigrationAdmin.php:131
 msgid "Result"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:127
+#: src/Migration/MigrationAdmin.php:139
 msgid "User IDs"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:129
+#: src/Migration/MigrationAdmin.php:141
 msgid "Comma or whitespace separated positive customer IDs. Maximum 500 IDs per submitted list."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:130
+#: src/Migration/MigrationAdmin.php:142
 msgid "Explicit offset"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:132
+#: src/Migration/MigrationAdmin.php:144
 msgid "Use an explicit offset to deliberately re-evaluate a known position. Leave at 0 when using durable resume."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:133
+#: src/Migration/MigrationAdmin.php:145
 msgid "Durable resume"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:134
+#: src/Migration/MigrationAdmin.php:146
 msgid "Resume from the first user without a matching durable operations-result checkpoint."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:135
+#: src/Migration/MigrationAdmin.php:147
 msgid "Resume is credential/mode/list scoped and cannot be combined with a nonzero explicit offset."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:136
+#: src/Migration/MigrationAdmin.php:148
 msgid "Batch limit"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:138
+#: src/Migration/MigrationAdmin.php:150
 msgid "Mode"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:139
+#: src/Migration/MigrationAdmin.php:151
 msgid "Dry-run preflight + result checkpoint"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:140
+#: src/Migration/MigrationAdmin.php:152
 msgid "Execute verified migrations"
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:141
+#: src/Migration/MigrationAdmin.php:153
 msgid "I explicitly confirm execute mode. This is required only when Execute is selected."
 msgstr ""
 
-#: src/Migration/MigrationAdmin.php:144
+#: src/Migration/MigrationAdmin.php:156
 msgid "Run migration batch"
 msgstr ""
 
@@ -863,17 +875,82 @@ msgstr ""
 msgid "SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2044
+#: src/Payment/PaymentLifecycle.php:2055
 msgid "Your payment was cancelled. You can try again when you are ready."
 msgstr "تم إلغاء عملية الدفع. يمكنك المحاولة مرة أخرى متى شئت."
 
-#: src/Payment/PaymentLifecycle.php:2053
+#: src/Payment/PaymentLifecycle.php:2064
 msgid "We are confirming your payment with UPayments. You will receive your order confirmation once it is verified."
 msgstr "نؤكد عملية الدفع مع UPayments. ستصلك رسالة تأكيد الطلب فور التحقق منها."
 
-#: src/Payment/PaymentLifecycle.php:2068
+#: src/Payment/PaymentLifecycle.php:2079
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr "لم تكتمل عملية الدفع. يرجى المحاولة مرة أخرى أو اختيار طريقة دفع أخرى."
+
+#: src/Privacy/PersonalData.php:58
+#: src/Privacy/PersonalData.php:71
+msgid "UPayments payment tokens (SUPCheckout)"
+msgstr "رموز الدفع في UPayments (SUPCheckout)"
+
+#: src/Privacy/PersonalData.php:125
+#: src/Privacy/PersonalData.php:132
+#: src/Privacy/PersonalData.php:150
+msgid "UPayments customer token"
+msgstr "رمز العميل في UPayments"
+
+#: src/Privacy/PersonalData.php:126
+msgid "Saved on (UTC)"
+msgstr "تاريخ الحفظ (بالتوقيت العالمي UTC)"
+
+#: src/Privacy/PersonalData.php:133
+msgid "Saved by"
+msgstr "حفظه"
+
+#: src/Privacy/PersonalData.php:133
+msgid "The UPayments plugin. SUPCheckout only reads it; an administrator or the UPayments plugin removes it."
+msgstr "إضافة UPayments. يقرؤه SUPCheckout فقط؛ ويحذفه المسؤول أو إضافة UPayments."
+
+#: src/Privacy/PersonalData.php:148
+msgid "Order"
+msgstr "الطلب"
+
+#: src/Privacy/PersonalData.php:153
+msgid "UPayments card token"
+msgstr "رمز البطاقة في UPayments"
+
+#: src/Privacy/PersonalData.php:176
+msgid "Kept the UPayments customer token the UPayments plugin saved in the user profile: it is that plugin's data, so SUPCheckout does not erase it. An administrator or the UPayments plugin removes it."
+msgstr "تم الإبقاء على رمز عميل UPayments الذي حفظته إضافة UPayments في ملف المستخدم: إنه من بيانات تلك الإضافة، لذا لا يمحوه SUPCheckout. يحذفه المسؤول أو إضافة UPayments."
+
+#: src/Privacy/PersonalData.php:218
+msgid "Kept the UPayments customer token in the user profile: SUPCheckout could not confirm that no active subscription needs it. Run the erase again, or cancel the subscriptions first."
+msgstr "أُبقي على رمز العميل في UPayments في ملف المستخدم: تعذّر على SUPCheckout التأكد من أن أي اشتراك نشط لا يحتاج إليه. شغّل المسح مرة أخرى، أو ألغِ الاشتراكات أولًا."
+
+#. translators: %s: order number of the subscription.
+#: src/Privacy/PersonalData.php:225
+#, php-format
+msgid "Kept the UPayments customer token in the user profile: the active subscription in order #%s needs it to renew."
+msgstr "أُبقي على رمز العميل في UPayments في ملف المستخدم: يحتاج إليه الاشتراك النشط في الطلب رقم %s ليتجدد."
+
+#. translators: %s: order number.
+#: src/Privacy/PersonalData.php:250
+#, php-format
+msgid "Kept the UPayments card and customer tokens of order #%s: its subscription is active and needs them to renew."
+msgstr "أُبقي على رمزي البطاقة والعميل في UPayments للطلب رقم %s: اشتراكه نشط ويحتاج إليهما ليتجدد."
+
+#. translators: %s: order number.
+#: src/Privacy/PersonalData.php:266
+#, php-format
+msgid "Kept the UPayments payment references of order #%s: they are the payment record of the order."
+msgstr "أُبقي على مراجع الدفع في UPayments للطلب رقم %s: فهي سجل الدفع الخاص بالطلب."
+
+#: src/Privacy/PersonalData.php:427
+msgid "UPayments (SUPCheckout)"
+msgstr "UPayments (SUPCheckout)"
+
+#: src/Privacy/PersonalData.php:428
+msgid "UPayments customer and card tokens for saved cards and subscriptions, on the shopper's orders and profile, whether SUPCheckout or the UPayments plugin saved them. Shown masked."
+msgstr "رموز عميل وبطاقات UPayments للبطاقات المحفوظة والاشتراكات، في طلبات المتسوق وملفه، سواء حفظها SUPCheckout أو إضافة UPayments. معروضةً بشكل مُقنَّع."
 
 #: src/Provider/SigningDiagnostics.php:195
 msgid "UPayments payments are blocked."
@@ -895,6 +972,60 @@ msgstr ""
 msgid "Signature rejected: check the Secret Key (HMAC) in the gateway settings and the server clock (UPayments accepts a signature for 60 seconds). No order was marked paid or failed because of it. Saving the gateway settings dismisses this notice."
 msgstr ""
 
+#: src/Rest/OnboardingController.php:298
+msgid "The request failed unexpectedly; check the status, then retry."
+msgstr "فشل الطلب على نحو غير متوقع؛ تحقق من الحالة، ثم أعد المحاولة."
+
+#: src/Rest/OnboardingController.php:345
+msgid "Another onboarding operation is running; follow it on the status route."
+msgstr "تعمل عملية إعداد أخرى الآن؛ تابعها عبر مسار الحالة."
+
+#: src/Rest/OnboardingController.php:346
+msgid "The operation could not be started; check the status route, then retry."
+msgstr "تعذّر بدء العملية؛ تحقق من مسار الحالة، ثم أعد المحاولة."
+
+#: src/Rest/OnboardingController.php:355
+msgid "The operation could not be scheduled; nothing was changed."
+msgstr "تعذّرت جدولة العملية؛ لم يتغير شيء."
+
+#: src/Rest/RequestGuard.php:61
+msgid "Sorry, you are not allowed to manage the SUPCheckout switch."
+msgstr "عذرًا، غير مسموح لك بإدارة الانتقال إلى SUPCheckout."
+
+#: src/Rest/RequestGuard.php:74
+msgid "The request is missing a valid WordPress REST nonce (X-WP-Nonce); reload the admin page and try again."
+msgstr "ينقص الطلبَ رمزُ تحقق REST صالح من ووردبريس (X-WP-Nonce)؛ أعد تحميل صفحة الإدارة وحاول مرة أخرى."
+
+#: src/Rest/RequestGuard.php:78
+msgid "Unknown parameter(s); nothing was done."
+msgstr "معامل (أو معاملات) غير معروفة؛ لم يُنفَّذ شيء."
+
+#: src/Rest/RequestGuard.php:100
+msgid "Finalizing the switch needs the activate_plugins capability (an administrator); nothing was done."
+msgstr "يحتاج إنهاء الانتقال إلى صلاحية activate_plugins (مسؤول)؛ لم يُنفَّذ شيء."
+
+#. translators: %s: the confirmation word, FINALIZE (sent as is, never translated).
+#: src/Rest/RequestGuard.php:132
+#, php-format
+msgid "Finalize is irreversible: send confirm \"%s\" (or dry_run true for the plan only)."
+msgstr "لا يمكن التراجع عن الإنهاء: أرسل confirm بالقيمة \"%s\" (أو dry_run بالقيمة true لعرض الخطة فقط)."
+
+#: src/Rest/RequestGuard.php:137
+msgid "Send confirm true to start this step; nothing was done."
+msgstr "أرسل confirm بالقيمة true لبدء هذه الخطوة؛ لم يُنفَّذ شيء."
+
+#. translators: %d: seconds to wait before retrying.
+#: src/Rest/RequestGuard.php:157
+#, php-format
+msgid "Too many requests; retry in %d second."
+msgid_plural "Too many requests; retry in %d seconds."
+msgstr[0] "طلبات كثيرة جدًا؛ أعد المحاولة بعد %d ثانية."
+msgstr[1] "طلبات كثيرة جدًا؛ أعد المحاولة بعد ثانية واحدة."
+msgstr[2] "طلبات كثيرة جدًا؛ أعد المحاولة بعد ثانيتين."
+msgstr[3] "طلبات كثيرة جدًا؛ أعد المحاولة بعد %d ثوانٍ."
+msgstr[4] "طلبات كثيرة جدًا؛ أعد المحاولة بعد %d ثانية."
+msgstr[5] "طلبات كثيرة جدًا؛ أعد المحاولة بعد %d ثانية."
+
 #: src/Subscription/Checkout/Fields.php:50
 msgid "Please select a payment type."
 msgstr "يرجى اختيار نوع الدفع."
@@ -913,200 +1044,200 @@ msgstr "فترة الفوترة المحددة غير صالحة للخطة ال
 msgid "Subscription renewal payment completed via UPayments Auto Deduction. PaymentID: %s"
 msgstr ""
 
-#: src/Subscription/Presentation.php:29
+#: src/Subscription/Presentation.php:35
 msgid "Subscription Product"
 msgstr ""
 
-#: src/Subscription/Presentation.php:61
+#: src/Subscription/Presentation.php:75
 msgid "Custom Settings"
 msgstr ""
 
-#: src/Subscription/Presentation.php:77
+#: src/Subscription/Presentation.php:93
 msgid "Custom Field"
 msgstr ""
 
-#: src/Subscription/Presentation.php:78
+#: src/Subscription/Presentation.php:94
 msgid "Enter value here"
 msgstr ""
 
-#: src/Subscription/Presentation.php:80
+#: src/Subscription/Presentation.php:96
 msgid "This is a description of the field."
 msgstr ""
 
-#: src/Subscription/Presentation.php:149
-#: src/Subscription/Presentation.php:172
+#: src/Subscription/Presentation.php:204
+#: src/Subscription/Presentation.php:227
 msgid "Special Feature"
 msgstr ""
 
 #. translators: %d: subscription billing interval multiplier.
-#: src/Subscription/Presentation.php:237
+#: src/Subscription/Presentation.php:292
 #, php-format
 msgid "Every %d billing period(s)"
 msgstr "كل %d من فترات الفوترة"
 
-#: src/Subscription/Presentation.php:242
-#: src/Subscription/Presentation.php:370
+#: src/Subscription/Presentation.php:297
+#: src/Subscription/Presentation.php:425
 msgid "Subscription Details"
 msgstr "تفاصيل الاشتراك"
 
-#: src/Subscription/Presentation.php:244
+#: src/Subscription/Presentation.php:299
 msgid "Subscription Status"
 msgstr "حالة الاشتراك"
 
-#: src/Subscription/Presentation.php:246
-#: src/Subscription/Presentation.php:373
+#: src/Subscription/Presentation.php:301
+#: src/Subscription/Presentation.php:428
 msgid "Plan"
 msgstr "الخطة"
 
-#: src/Subscription/Presentation.php:247
-#: src/Subscription/Presentation.php:374
+#: src/Subscription/Presentation.php:302
+#: src/Subscription/Presentation.php:429
 msgid "Interval"
 msgstr "الفترة"
 
-#: src/Subscription/Presentation.php:249
+#: src/Subscription/Presentation.php:304
 msgid "Auto Deduction Order"
 msgstr "طلب خصم تلقائي"
 
-#: src/Subscription/Presentation.php:249
+#: src/Subscription/Presentation.php:304
 msgid "Yes"
 msgstr "نعم"
 
-#: src/Subscription/Presentation.php:255
-#: src/Subscription/Presentation.php:379
+#: src/Subscription/Presentation.php:310
+#: src/Subscription/Presentation.php:434
 msgid "Automatic Renewal"
 msgstr "التجديد التلقائي"
 
-#: src/Subscription/Presentation.php:257
+#: src/Subscription/Presentation.php:312
 msgid "Paused. An earlier automatic charge could not be confirmed: check the UPayments dashboard before you collect this renewal manually or send a payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:258
+#: src/Subscription/Presentation.php:313
 msgid "Paused. Collect this renewal manually or send the customer a payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:261
-#: src/Subscription/Presentation.php:381
+#: src/Subscription/Presentation.php:316
+#: src/Subscription/Presentation.php:436
 msgid "Next Billing Date"
 msgstr "تاريخ الفوترة التالي"
 
-#: src/Subscription/Presentation.php:264
+#: src/Subscription/Presentation.php:319
 msgid "Last Billed at"
 msgstr "آخر فوترة في"
 
-#: src/Subscription/Presentation.php:288
+#: src/Subscription/Presentation.php:343
 msgid "Automatic subscription renewals are paused."
 msgstr "التجديد التلقائي للاشتراكات متوقف مؤقتًا."
 
-#: src/Subscription/Presentation.php:301
+#: src/Subscription/Presentation.php:356
 msgid "SUPCheckout does not send automatic renewal charges until a verified UPayments capture contract is approved. Collect renewals manually or by payment link."
 msgstr ""
 
-#: src/Subscription/Presentation.php:317
+#: src/Subscription/Presentation.php:372
 msgid "You can only add subscription products to the cart when a subscription item is present."
 msgstr "لا يمكنك إضافة منتجات الاشتراك إلى السلة إلا إذا كانت تحتوي على منتج اشتراك."
 
-#: src/Subscription/Presentation.php:321
+#: src/Subscription/Presentation.php:376
 msgid "Subscription products cannot be added together with normal products. Please complete your current purchase first."
 msgstr "لا يمكن إضافة منتجات الاشتراك مع المنتجات العادية. يرجى إكمال عملية الشراء الحالية أولًا."
 
-#: src/Subscription/Presentation.php:333
+#: src/Subscription/Presentation.php:388
 msgid "Subscription"
 msgstr "اشتراك"
 
-#: src/Subscription/Presentation.php:375
+#: src/Subscription/Presentation.php:430
 msgid "Started On"
 msgstr "تاريخ البدء"
 
-#: src/Subscription/Presentation.php:377
+#: src/Subscription/Presentation.php:432
 msgid "Last Billed On"
 msgstr "تاريخ آخر فوترة"
 
-#: src/Subscription/Presentation.php:379
+#: src/Subscription/Presentation.php:434
 msgid "Paused. Renewals are not charged to your card automatically."
 msgstr "متوقف مؤقتًا. لا تُخصم رسوم التجديد من بطاقتك تلقائيًا."
 
-#: src/Subscription/Presentation.php:394
+#: src/Subscription/Presentation.php:449
 msgid "Resume Subscription"
 msgstr "استئناف الاشتراك"
 
-#: src/Subscription/Presentation.php:395
+#: src/Subscription/Presentation.php:450
 msgid "Pause Subscription"
 msgstr "إيقاف الاشتراك مؤقتًا"
 
-#: src/Subscription/Presentation.php:399
+#: src/Subscription/Presentation.php:455
 msgid "Unsubscribe"
 msgstr "إلغاء الاشتراك"
 
-#: src/Subscription/Presentation.php:400
-#: src/Subscription/Presentation.php:406
+#: src/Subscription/Presentation.php:456
+#: src/Subscription/Presentation.php:462
 msgid "Confirm unsubscribe"
 msgstr "تأكيد إلغاء الاشتراك"
 
-#: src/Subscription/Presentation.php:401
+#: src/Subscription/Presentation.php:457
 msgid "Are you sure you want to unsubscribe? This stops future scheduled renewals for this subscription."
 msgstr "هل تريد بالتأكيد إلغاء الاشتراك؟ سيؤدي ذلك إلى إيقاف عمليات التجديد المجدولة القادمة لهذا الاشتراك."
 
-#: src/Subscription/Presentation.php:431
+#: src/Subscription/Presentation.php:487
 msgid "Select Order Type:"
 msgstr "اختر نوع الطلب:"
 
-#: src/Subscription/Presentation.php:433
+#: src/Subscription/Presentation.php:489
 msgid "All orders"
 msgstr "جميع الطلبات"
 
-#: src/Subscription/Presentation.php:434
+#: src/Subscription/Presentation.php:490
 msgid "Active subscriptions"
 msgstr "الاشتراكات النشطة"
 
-#: src/Subscription/Presentation.php:435
+#: src/Subscription/Presentation.php:491
 msgid "Paused subscriptions"
 msgstr "الاشتراكات المتوقفة مؤقتًا"
 
-#: src/Subscription/Presentation.php:436
+#: src/Subscription/Presentation.php:492
 msgid "Cancelled subscriptions"
 msgstr "الاشتراكات الملغاة"
 
-#: src/Subscription/Presentation.php:462
+#: src/Subscription/Presentation.php:518
 msgid "Type"
 msgstr "النوع"
 
-#: src/Subscription/Presentation.php:463
+#: src/Subscription/Presentation.php:519
 msgid "Status"
 msgstr "الحالة"
 
-#: src/Subscription/Presentation.php:475
+#: src/Subscription/Presentation.php:531
 msgid "Auto Deduction"
 msgstr "الخصم التلقائي"
 
-#: src/Subscription/Presentation.php:476
+#: src/Subscription/Presentation.php:532
 msgid "Regular"
 msgstr "عادي"
 
-#: src/Subscription/Presentation.php:495
+#: src/Subscription/Presentation.php:551
 msgid "Daily"
 msgstr "يومي"
 
-#: src/Subscription/Presentation.php:496
+#: src/Subscription/Presentation.php:552
 msgid "Weekly"
 msgstr "أسبوعي"
 
-#: src/Subscription/Presentation.php:497
+#: src/Subscription/Presentation.php:553
 msgid "Monthly"
 msgstr "شهري"
 
-#: src/Subscription/Presentation.php:498
+#: src/Subscription/Presentation.php:554
 msgid "Quarterly"
 msgstr "ربع سنوي"
 
-#: src/Subscription/Presentation.php:499
+#: src/Subscription/Presentation.php:555
 msgid "Yearly"
 msgstr "سنوي"
 
-#: src/Subscription/Presentation.php:561
+#: src/Subscription/Presentation.php:617
 msgid "Paused"
 msgstr "متوقف مؤقتًا"
 
-#: src/Subscription/Presentation.php:562
+#: src/Subscription/Presentation.php:618
 msgid "Cancelled"
 msgstr "ملغى"
 
@@ -1201,6 +1332,24 @@ msgstr ""
 msgid "No multilingual gateway setting needs attention."
 msgstr ""
 
+#. translators: %s: the official plugin's basename, e.g. upayments/UPayments.php.
+#: src/Takeover/Onboarding/Onboarding.php:330
+#, php-format
+msgid "the official UPayments plugin (%s) is active; the copy is verified but the store was not switched."
+msgstr "إضافة UPayments الرسمية (%s) مفعّلة؛ تم التحقق من النسخة لكن المتجر لم يُنقل."
+
+#. translators: %s: the official plugin's basename, e.g. upayments/UPayments.php.
+#: src/Takeover/Onboarding/Onboarding.php:332
+#, php-format
+msgid "the official UPayments plugin (%s) is active; nothing was rolled back."
+msgstr "إضافة UPayments الرسمية (%s) مفعّلة؛ لم يُتراجع عن أي شيء."
+
+#. translators: %s: the official plugin's basename, e.g. upayments/UPayments.php.
+#: src/Takeover/Onboarding/Onboarding.php:354
+#, php-format
+msgid "Deactivate the plugin named \"UPayments\" (by UPayments Company), not \"SUPCheckout for UPayments\", on the Plugins screen (or run `wp plugin deactivate %s`), then rerun"
+msgstr "عطّل الإضافة المسماة \"UPayments\" (من UPayments Company)، وليس \"SUPCheckout for UPayments\"، من شاشة الإضافات (أو شغّل `wp plugin deactivate %s`)، ثم أعد التشغيل"
+
 #: src/Takeover/Onboarding/SelfTest.php:68
 msgid "The SUPCheckout gateway is registered with WooCommerce."
 msgstr ""
@@ -1221,11 +1370,15 @@ msgstr ""
 msgid "The payment event journal is not built yet, so it is not checked."
 msgstr ""
 
-#: src/Takeover/Onboarding/SelfTest.php:87
+#: src/Takeover/Onboarding/SelfTest.php:88
+msgid "This store has used SUPCheckout from the start."
+msgstr "يستخدم هذا المتجر SUPCheckout منذ البداية."
+
+#: src/Takeover/Onboarding/SelfTest.php:91
 msgid "The switch to SUPCheckout is complete."
 msgstr ""
 
-#: src/Takeover/Onboarding/SelfTest.php:90
+#: src/Takeover/Onboarding/SelfTest.php:94
 msgid "The switch to SUPCheckout has not completed, so the checks below describe a store that is not using it yet."
 msgstr ""
 
@@ -1241,9 +1394,45 @@ msgstr ""
 msgid "No cache layer needs a manual step."
 msgstr ""
 
+#: src/Takeover/PluginsScreen.php:62
+msgid "Deactivate the plugin named \"UPayments\" (by UPayments Company) on the Plugins screen, not \"SUPCheckout for UPayments\"."
+msgstr "عطّل الإضافة المسماة \"UPayments\" (من UPayments Company) من شاشة الإضافات، وليس \"SUPCheckout for UPayments\"."
+
+#: src/Takeover/PluginsScreen.php:63
+msgid "Ask an administrator to deactivate the plugin named \"UPayments\" (by UPayments Company) on the Plugins screen, not \"SUPCheckout for UPayments\"."
+msgstr "اطلب من مسؤول الموقع تعطيل الإضافة المسماة \"UPayments\" (من UPayments Company) من شاشة الإضافات، وليس \"SUPCheckout for UPayments\"."
+
+#. translators: %s: the WP-CLI command that runs the rollback.
+#: src/Takeover/PluginsScreen.php:67
+#, php-format
+msgid "Then run the rollback again (%s)."
+msgstr "ثم شغّل التراجع مرة أخرى (%s)."
+
+#. translators: %s: the WP-CLI command that runs the abort.
+#: src/Takeover/PluginsScreen.php:71
+#, php-format
+msgid "Then run the abort again (%s)."
+msgstr "ثم شغّل الإلغاء مرة أخرى (%s)."
+
+#. translators: %s: the WP-CLI command that runs Finalize.
+#: src/Takeover/PluginsScreen.php:75
+#, php-format
+msgid "Then run Finalize again (%s)."
+msgstr "ثم شغّل الإنهاء مرة أخرى (%s)."
+
+#. translators: %s: the WP-CLI command that runs the switch.
+#: src/Takeover/PluginsScreen.php:79
+#, php-format
+msgid "Then run the switch again (%s)."
+msgstr "ثم شغّل الانتقال مرة أخرى (%s)."
+
+#: src/Takeover/PluginsScreen.php:92
+msgid "The store is back on the UPayments gateway settings and SUPCheckout keeps taking payments. Activating the plugin named \"UPayments\" (by UPayments Company) is optional: an administrator can activate it on the Plugins screen if it should take payments instead. SUPCheckout then pauses, so do it only after the payments started before the rollback have completed."
+msgstr "عاد المتجر إلى إعدادات بوابة UPayments ويواصل SUPCheckout استلام المدفوعات. تفعيل الإضافة المسماة \"UPayments\" (من UPayments Company) اختياري: يمكن لمسؤول الموقع تفعيلها من شاشة الإضافات إذا أردت أن تستلم المدفوعات بدلًا منه. عندها يتوقف SUPCheckout مؤقتًا، لذا لا تفعل ذلك إلا بعد اكتمال المدفوعات التي بدأت قبل التراجع."
+
 #: src/Takeover/Preflight.php:275
-msgid "The official UPayments plugin is active. SUPCheckout stays paused until the switch deactivates it."
-msgstr ""
+msgid "The official UPayments plugin is active. SUPCheckout stays paused until UPayments is deactivated on the Plugins screen; the switch stops before its last step until then."
+msgstr "إضافة UPayments الرسمية مفعّلة. يبقى SUPCheckout متوقفًا مؤقتًا حتى تُعطَّل UPayments من شاشة الإضافات؛ وحتى ذلك الحين يتوقف التحويل قبل خطوته الأخيرة."
 
 #: src/Takeover/Preflight.php:299
 msgid "The official UPayments plugin is network-activated. The switch works one site at a time and deactivating the plugin would turn it off on every site, so it is not supported. Activate the official plugin per site first."
@@ -1260,8 +1449,8 @@ msgstr ""
 #. translators: %s: comma-separated option names.
 #: src/Takeover/Preflight.php:362
 #, php-format
-msgid "SUPCheckout options kept from an earlier switch differ from the UPayments values the switch would copy: %s. The switch would stop at the last step, after copying every order and deactivating the official plugin, so it is blocked now; nothing was changed. Before switching nothing reads these options: reconcile the UPayments gateway settings first if you want to keep a change made after the earlier switch, then delete each listed option (for example: wp option delete woocommerce_supcheckout_settings) and run the preflight again."
-msgstr ""
+msgid "SUPCheckout options kept from an earlier switch differ from the UPayments values the switch would copy: %s. The switch would stop at the last step, after copying every order, so it is blocked now; nothing was changed. Before switching nothing reads these options: reconcile the UPayments gateway settings first if you want to keep a change made after the earlier switch, then delete each listed option (for example: wp option delete woocommerce_supcheckout_settings) and run the preflight again."
+msgstr "خيارات SUPCheckout المحفوظة من تحويل سابق تختلف عن قيم UPayments التي سينسخها التحويل: %s. سيتوقف التحويل عند الخطوة الأخيرة بعد نسخ كل الطلبات، لذا فهو محظور الآن؛ ولم يتغيّر شيء. قبل التحويل لا يقرأ أي شيء هذه الخيارات: وفّق أولًا إعدادات بوابة UPayments إن أردت الاحتفاظ بتغيير أُجري بعد التحويل السابق، ثم احذف كل خيار مذكور (مثلًا: wp option delete woocommerce_supcheckout_settings) وشغّل الفحص المسبق مرة أخرى."
 
 #. translators: %d: number of orders.
 #: src/Takeover/Preflight.php:398
@@ -1355,40 +1544,20 @@ msgstr ""
 msgid "A cache answered the payment callback test request. Exclude wc-api requests from page, server and CDN caching so every callback reaches the store."
 msgstr ""
 
-#: src/Takeover/Preflight.php:854
-msgid "Data written only by the official UPayments plugin was found. It is left in place until Finalize."
-msgstr ""
+#: src/Takeover/Preflight.php:857
+msgid "Data written only by the official UPayments plugin was found. SUPCheckout never deletes another plugin's data, not even at Finalize: Finalize lists what remains so you can remove it with that plugin's own tools or leave it."
+msgstr "عُثر على بيانات كتبتها إضافة UPayments الرسمية وحدها. لا يحذف SUPCheckout أبدًا بيانات إضافة أخرى، ولا حتى عند الإنهاء: يعرض الإنهاء ما تبقى لتتمكن من حذفه بأدوات تلك الإضافة نفسها أو تركه."
 
-#: src/Takeover/Preflight.php:877
+#: src/Takeover/Preflight.php:902
 msgid "User meta customer_unique_token (written by the official UPayments plugin 3.2+) is kept; SUPCheckout never reads or deletes it. The count covers every user of this WordPress installation (the whole network on multisite)."
 msgstr ""
 
-#: src/Takeover/Preflight.php:901
+#: src/Takeover/Preflight.php:927
 msgid "An unused UPayments subscriptions table exists. It is reported only and never changed."
 msgstr ""
 
-#: src/Takeover/Preflight.php:918
+#: src/Takeover/Preflight.php:944
 msgid "Leftovers from the official UPayments plugin were found. Review them; the switch never deletes pages or changes checkout fields."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:347
-msgid "SUPCheckout kept the UPayments plugin switched off for the network."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:348
-msgid "SUPCheckout kept the UPayments plugin switched off."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:359
-msgid "A network-activated UPayments plugin would pause SUPCheckout on every site of this network, which SUPCheckout does not support. Activate UPayments on individual sites instead."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:361
-msgid "This store has already switched to SUPCheckout. Activating the UPayments plugin again would pause SUPCheckout and strand the payments started after the switch."
-msgstr ""
-
-#: src/Takeover/ReactivationGuard.php:364
-msgid "To go back to UPayments, roll back the switch in SUPCheckout instead."
 msgstr ""
 
 #. translators: %s: order total with its currency, as the store formats prices.
@@ -1435,7 +1604,7 @@ msgid "Ctrl"
 msgstr ""
 
 #: assets/admin/build/app.js:1
-#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
+#: assets/admin/build/chunks/command-palette.e5033f77.js:1
 msgid "Search commands"
 msgstr "البحث في الأوامر"
 
@@ -1472,22 +1641,22 @@ msgstr "لا يوجد ما يمكن إدارته هنا بعد"
 msgid "The SUPCheckout dashboard arrives in a later update. Until then, manage UPayments in the WooCommerce payment settings."
 msgstr "ستتوفر لوحة تحكم SUPCheckout في تحديث لاحق. حتى ذلك الحين، أدِر UPayments من إعدادات الدفع في WooCommerce."
 
-#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
+#: assets/admin/build/chunks/command-palette.e5033f77.js:1
 msgid "Commands"
 msgstr "الأوامر"
 
-#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
+#: assets/admin/build/chunks/command-palette.e5033f77.js:1
 msgid "Type a command or search…"
 msgstr "اكتب أمرًا أو ابحث…"
 
-#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
+#: assets/admin/build/chunks/command-palette.e5033f77.js:1
 msgid "No commands yet"
 msgstr "لا توجد أوامر بعد"
 
-#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
+#: assets/admin/build/chunks/command-palette.e5033f77.js:1
 msgid "No matching commands"
 msgstr "لا توجد أوامر مطابقة"
 
-#: assets/admin/build/chunks/command-palette.5850d7b4.js:1
+#: assets/admin/build/chunks/command-palette.e5033f77.js:1
 msgid "Use the arrow keys to choose a command, then press Enter."
 msgstr "استخدم مفاتيح الأسهم لاختيار أمر، ثم اضغط Enter."

@@ -11,6 +11,10 @@ require_once __DIR__ . '/bootstrap.php';
 
 use Simplixi\SUPCheckout\Payment\CheckoutOrchestrator;
 
+// WordPress.org readiness B3: the gateway id and callback route this store runs under
+// (`supcheckout` on the fresh install a clean activation makes, else the legacy names).
+$supcheckout_identity = supcheckout_cert_identity();
+
 if (! WC()->session) {
     WC()->session = new WC_Session_Handler();
     WC()->session->init();
@@ -38,7 +42,7 @@ function supcheckout_e2_order($items, $currency = 'KWD') {
         $order->add_product($product, $quantity);
     }
 
-    $order->set_payment_method('upayments');
+    $order->set_payment_method(\Simplixi\SUPCheckout\Takeover\Keys::gateway_id());
     $order->set_billing_first_name('Economics');
     $order->set_billing_last_name('Certification');
     $order->set_billing_email('economics@example.invalid');
@@ -89,7 +93,7 @@ function supcheckout_e2_run($order, &$calls) {
                 if (!is_object($woocommerce) || !method_exists($woocommerce, "api_request_url")) {
                     return null;
                 }
-                $url = $woocommerce->api_request_url("wc_upayments");
+                $url = $woocommerce->api_request_url(\Simplixi\SUPCheckout\Takeover\Keys::callback_route());
                 return is_string($url) ? $url : null;
             }
         );

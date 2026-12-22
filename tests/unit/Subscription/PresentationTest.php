@@ -27,7 +27,8 @@ final class PresentationTest extends TestCase {
             array('simple' => 'Simple', 'custom_type' => 'Subscription Product'),
             Presentation::add_custom_product_type(array('simple' => 'Simple'))
         );
-        self::assertSame('WCProductCustomType', Presentation::map_custom_product_class('WC_Product_Simple', 'custom_type'));
+        self::assertSame('Simplixi\\SUPCheckout\\Subscription\\LegacyProductType', Presentation::map_custom_product_class('WC_Product_Simple', 'custom_type'));
+        self::assertSame('Simplixi\\SUPCheckout\\Subscription\\ProductType', Presentation::map_custom_product_class('WC_Product_Simple', 'supcheckout_subscription'));
         self::assertSame('OtherClass', Presentation::map_custom_product_class('OtherClass', 'simple'));
         self::assertSame(array(
             'label' => 'Custom Settings',
@@ -47,14 +48,129 @@ final class PresentationTest extends TestCase {
             'placeholder' => 'Enter value here',
             'desc_tip' => 'true',
             'description' => 'This is a description of the field.',
+            // The value is read through Keys (no product in this call: empty).
+            'value' => '',
         )), $GLOBALS['supcheckout_test_subscription_presentation']['field_args']);
     }
 
-    public function test_product_class_registration_remains_guarded_and_loads_exact_legacy_type(): void {
+    public function test_product_class_registration_remains_guarded_and_loads_both_namespaced_types(): void {
         Presentation::register_product_class();
 
-        self::assertTrue(class_exists('WCProductCustomType', false));
-        self::assertSame('custom_type', (new \WCProductCustomType())->get_type());
+        self::assertTrue(class_exists('Simplixi\\SUPCheckout\\Subscription\\LegacyProductType', false));
+        self::assertSame('custom_type', (new \Simplixi\SUPCheckout\Subscription\LegacyProductType())->get_type());
+        self::assertSame('supcheckout_subscription', (new \Simplixi\SUPCheckout\Subscription\ProductType())->get_type());
+        self::assertFalse(class_exists('WCProductCustomType', false), 'the global class is retired (WordPress.org B3)');
+    }
+
+    public function test_a_fresh_install_writes_and_reads_only_the_new_names(): void {
+        // WordPress.org readiness B3: a store that started on SUPCheckout (FreshInstall).
+        \supcheckout_test_reset_wp_options();
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        self::assertTrue(\Simplixi\SUPCheckout\Takeover\TakeoverState::record_classification(true));
+        $GLOBALS['thepostid'] = 12;
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][12]['_supcheckout_subscription_note'] = 'Gold';
+
+        self::assertSame(
+            array('simple' => 'Simple', 'supcheckout_subscription' => 'Subscription Product'),
+            Presentation::add_custom_product_type(array('simple' => 'Simple'))
+        );
+        self::assertSame(array('show_if_supcheckout_subscription'), Presentation::add_custom_data_tab(array())['custom_settings']['class']);
+        // Final review F9: only the new type maps to a SUPCheckout class on a fresh store.
+        self::assertSame('Simplixi\\SUPCheckout\\Subscription\\ProductType', Presentation::map_custom_product_class('WC_Product_Simple', 'supcheckout_subscription'));
+        self::assertSame('WC_Product_Simple', Presentation::map_custom_product_class('WC_Product_Simple', 'custom_type'), 'another plugin\'s custom_type keeps its class');
+
+        ob_start();
+        Presentation::add_custom_data_panel();
+        ob_end_clean();
+        self::assertSame(array(array(
+            'id' => '_supcheckout_subscription_note',
+            'label' => 'Custom Field',
+            'placeholder' => 'Enter value here',
+            'desc_tip' => 'true',
+            'description' => 'This is a description of the field.',
+            'value' => 'Gold',
+        )), $GLOBALS['supcheckout_test_subscription_presentation']['field_args']);
+
+        ob_start();
+        Presentation::custom_product_types();
+        $script = ob_get_clean();
+        self::assertStringContainsString('show_if_supcheckout_subscription', $script);
+        self::assertStringNotContainsString('custom_type', $script);
+
+        $_POST = array('woocommerce_meta_nonce' => 'valid', 'post_ID' => '12', '_supcheckout_subscription_note' => ' Platinum ');
+        Presentation::save_custom_field_data(12);
+        self::assertSame(array(array(12, '_supcheckout_subscription_note', 'Platinum')), $GLOBALS['supcheckout_test_subscription_presentation']['meta_writes']);
+
+        $GLOBALS['product'] = new \WC_Product();
+        $GLOBALS['product']->type = 'supcheckout_subscription';
+        ob_start();
+        Presentation::display_custom_field_on_frontend();
+        self::assertStringContainsString('Gold', (string) ob_get_clean());
+        self::assertSame(array(array('key' => 'Special Feature', 'value' => 'Gold', 'display' => '')), Presentation::display_custom_data_in_cart(array(), array('product_id' => 12)));
+
+        $order = $this->subscriptionOrder();
+        ob_start();
+        Presentation::render_account_order_details($order);
+        $output = (string) ob_get_clean();
+        self::assertStringContainsString('name="supcheckout_subscription_action" value="unsubscribe"', $output);
+        self::assertStringNotContainsString('upay_action', $output);
+    }
+
+    public function test_the_other_note_name_is_read_only_on_subscription_products(): void {
+        // Review H1: a fresh store writes _supcheckout_subscription_note; the generic legacy
+        // name is read as a fallback only when the product is a subscription product.
+        \supcheckout_test_reset_wp_options();
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        self::assertTrue(\Simplixi\SUPCheckout\Takeover\TakeoverState::record_classification(true));
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][12]['_custom_field_id'] = 'other-plugin';
+        $product = new \WC_Product();
+        $GLOBALS['supcheckout_test_subscription_presentation']['product'] = $product;
+
+        $product->type = 'simple';
+        self::assertSame(array(), Presentation::display_custom_data_in_cart(array(), array('product_id' => 12)));
+        $item = new \SUPCheckout_Test_Presentation_Item();
+        Presentation::save_custom_data_to_order_items($item, 'k', array('product_id' => 12), null);
+        self::assertSame(array(), $item->writes);
+
+        // Final review F9: on a fresh store another plugin's generic custom_type is not ours either.
+        $product->type = 'custom_type';
+        self::assertSame(array(), Presentation::display_custom_data_in_cart(array(), array('product_id' => 12)));
+        Presentation::save_custom_data_to_order_items($item, 'k', array('product_id' => 12), null);
+        self::assertSame(array(), $item->writes);
+
+        $product->type = 'supcheckout_subscription';
+        self::assertSame(array(array('key' => 'Special Feature', 'value' => 'other-plugin', 'display' => '')), Presentation::display_custom_data_in_cart(array(), array('product_id' => 12)));
+        Presentation::save_custom_data_to_order_items($item, 'k', array('product_id' => 12), null);
+        self::assertSame(array(array('Special Feature', 'other-plugin')), $item->writes);
+
+        // The store's own name wins over the other one.
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][12]['_supcheckout_subscription_note'] = 'Gold';
+        self::assertSame('Gold', Presentation::display_custom_data_in_cart(array(), array('product_id' => 12))[0]['value']);
+    }
+
+    public function test_a_legacy_store_never_writes_the_new_note_name_after_its_switch(): void {
+        $GLOBALS['supcheckout_test_options']['supcheckout_takeover_state_v1'] = (string) json_encode(array('status' => 'finalized', 'cut_over_at' => 1700000000, 'cursor' => 0, 'totals' => array()));
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        $_POST = array('woocommerce_meta_nonce' => 'valid', 'post_ID' => '12', '_custom_field_id' => 'Gold');
+        Presentation::save_custom_field_data(12);
+        self::assertSame(array(array(12, '_custom_field_id', 'Gold')), $GLOBALS['supcheckout_test_subscription_presentation']['meta_writes']);
+        ob_start();
+        Presentation::add_custom_data_panel();
+        ob_end_clean();
+        self::assertSame('_custom_field_id', $GLOBALS['supcheckout_test_subscription_presentation']['field_args'][0]['id']);
+    }
+
+    public function test_a_legacy_store_keeps_reading_the_legacy_note_after_its_switch(): void {
+        $GLOBALS['supcheckout_test_options']['supcheckout_takeover_state_v1'] = (string) json_encode(array('status' => 'finalized', 'cut_over_at' => 1700000000, 'cursor' => 0, 'totals' => array()));
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][12]['_custom_field_id'] = 'Legacy';
+        $GLOBALS['product'] = new \WC_Product();
+        $GLOBALS['product']->type = 'custom_type';
+
+        ob_start();
+        Presentation::display_custom_field_on_frontend();
+        self::assertStringContainsString('Legacy', (string) ob_get_clean(), 'an uncopied legacy note is still read');
+        self::assertSame(array('simple' => 'Simple', 'custom_type' => 'Subscription Product'), Presentation::add_custom_product_type(array('simple' => 'Simple')), 'a switched store never retypes');
     }
 
     public function test_product_meta_write_requires_exact_nonce_post_and_capability_boundaries(): void {

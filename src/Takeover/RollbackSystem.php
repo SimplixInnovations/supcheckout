@@ -6,7 +6,9 @@ defined('ABSPATH') || exit;
 
 /**
  * What Rollback (Sub-project 0b Task 10) needs beyond CutoverSystem: removing a WP-Cron
- * event and reactivating the official plugin. WordPressCutoverSystem binds it to WordPress.
+ * event and listing the installed official plugins, so a completed rollback can tell the
+ * administrator to activate UPayments on the Plugins screen (it never activates it itself,
+ * WordPress.org B1). WordPressCutoverSystem binds it to WordPress.
  */
 interface RollbackSystem extends CutoverSystem {
     /**
@@ -22,13 +24,4 @@ interface RollbackSystem extends CutoverSystem {
      *                      directory's `UPayments.php`), active or not.
      */
     public function installed_official_plugins();
-
-    /**
-     * Activate an installed official plugin on this site only (never network-wide), without
-     * loading its code in this process: it boots on the next request.
-     *
-     * @param string $basename Plugin basename.
-     * @return bool True when it is active afterwards.
-     */
-    public function activate_plugin($basename);
 }

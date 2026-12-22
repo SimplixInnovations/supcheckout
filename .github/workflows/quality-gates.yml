@@ -70,6 +70,7 @@ jobs:
             tests/integration/OperationsRuntimeTest.php
             tests/integration/UpgradeCompatibilityTest.php
             tests/integration/CallbackPortabilityRuntimeTest.php
+            tests/integration/StoreApiRouteSanitizationTest.php
             docs/COMPATIBILITY.md docs/ENGINEERING-ROADMAP.md
             docs/history/H12-ENGINEERING-CHANGELOG.md
             docs/project/PROJECT-STATUS.md

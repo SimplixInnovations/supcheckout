@@ -40,6 +40,7 @@ const { registerPaymentMethod } = wc.wcBlocksRegistry;
         save_card_enabled,
         is_subscription_enabled,
         product_type,
+        subscription_product_types,
         plugin_url,
         translation
     } = settings;
@@ -51,9 +52,14 @@ const { registerPaymentMethod } = wc.wcBlocksRegistry;
         const liveCartItems = props && props.cartData && Array.isArray(props.cartData.cartItems)
             ? props.cartData.cartItems
             : null;
+        // WordPress.org readiness B3: every subscription product type name (Keys).
+        const subscriptionTypes = Array.isArray(subscription_product_types)
+            ? subscription_product_types.filter(type => typeof type === 'string')
+            : ['custom_type'];
+        const isSubscriptionLine = product => !!product && subscriptionTypes.indexOf(product.type) !== -1;
         const hasCustomTypeProduct = Array.isArray(liveCartItems)
-            ? liveCartItems.some(product => product && product.type === 'custom_type')
-            : Array.isArray(product_type) && product_type.some(product => product && product.type === 'custom_type');
+            ? liveCartItems.some(isSubscriptionLine)
+            : Array.isArray(product_type) && product_type.some(isSubscriptionLine);
 
         // Section AI: Current-store helper for event handlers.
         const getCurrentUpayData = () => {

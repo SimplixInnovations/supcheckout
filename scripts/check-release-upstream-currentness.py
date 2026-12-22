@@ -6,8 +6,10 @@ patch in each supported minor, and fails closed when upstream has a stable
 minor line newer than the highest certified line (printed as
 `NEW_UPSTREAM_LINE wp 7.3` / `NEW_UPSTREAM_LINE wc 11.5`). Fail closed when
 upstream truth cannot be established (network/malformed, or a stable upstream
-version the tool cannot parse, such as a four-part `11.4.1.1`). Never used in
-ordinary PR CI.
+version the tool cannot parse, such as `11.4.1-hotfix` or a five-part version).
+A fourth version number (`11.4.1.1`, an emergency build) is a newer patch and is
+reported STALE; `-a.N` tags are pre-releases. The GitHub API call is
+authenticated with a read-only GITHUB_TOKEN when the environment provides one.
 
 Usage:
   python3 scripts/check-release-upstream-currentness.py \
@@ -21,9 +23,11 @@ line, or a newer stable line) / 3 UNKNOWN_UPSTREAM / 64 usage
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -31,22 +35,52 @@ WP_API = "https://api.wordpress.org/core/version-check/1.7/"
 WC_RELEASES_API = (
     "https://api.github.com/repos/woocommerce/woocommerce/releases?per_page=100"
 )
-# Prerelease markers that must never be treated as stable.
-PRERELEASE = re.compile(r"(alpha|beta|rc|dev|nightly)", re.IGNORECASE)
+GITHUB_API_HOST = "api.github.com"
+# Prerelease markers that must never be treated as stable; `-a.N` is WooCommerce's
+# pre-release ("alpha") tag form.
+PRERELEASE = re.compile(r"(alpha|beta|rc|dev|nightly|-a\.\d+)", re.IGNORECASE)
 # A WooCommerce core version starts with <major>.<minor>; the WooCommerce repository also
 # publishes releases of other packages (for example `purple-1.1.0`), which are not core.
 CORE_VERSION_LIKE = re.compile(r"^\d+\.\d+")
 
 
 def parse_version(v: str) -> tuple[int, ...]:
-    m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?$", v.strip())
+    """major.minor[.patch[.build]] as a 4-tuple; a missing number is 0, so 7.2 == 7.2.0.0
+    and 11.4.1.1 sorts above 11.4.1."""
+    m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?$", v.strip())
     if not m:
         raise ValueError(f"malformed version: {v!r}")
     return tuple(int(x or 0) for x in m.groups())
 
 
+def is_github_api(url: str) -> bool:
+    return urllib.parse.urlsplit(url).hostname == GITHUB_API_HOST
+
+
+def request_headers(url: str, env=None) -> dict[str, str]:
+    """The non-secret headers for one upstream call; they may follow a redirect."""
+    headers = {"User-Agent": "supcheckout-r6-currentness"}
+    if is_github_api(url):
+        headers["Accept"] = "application/vnd.github+json"
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+    return headers
+
+
+def build_request(url: str, env=None) -> urllib.request.Request:
+    """One upstream request. Only api.github.com gets the read-only token, and only as an
+    unredirected header: urllib copies ordinary headers onto a redirected request, even to
+    another host, but never an unredirected one."""
+    env = os.environ if env is None else env
+    req = urllib.request.Request(url, headers=request_headers(url, env))
+    if is_github_api(url):
+        token = str(env.get("GITHUB_TOKEN") or "").strip()
+        if token:
+            req.add_unredirected_header("Authorization", "Bearer " + token)
+    return req
+
+
 def fetch_json(url: str, timeout: int = 20):
-    req = urllib.request.Request(url, headers={"User-Agent": "supcheckout-r6-currentness"})
+    req = build_request(url)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 

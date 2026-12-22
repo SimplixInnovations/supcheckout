@@ -2,6 +2,7 @@
 """Deterministic tests for release upstream currentness logic."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -78,6 +79,51 @@ def check_pins_in_sync() -> None:
     # 11.0 and 11.1 sit between the verified lines: no matrix row may run them.
     for line in ("11.0.", "11.1."):
         check(f"woocommerce: '{line}" not in matrix, f"compatibility matrix has no WC {line}x row")
+
+
+def load_tool():
+    spec = importlib.util.spec_from_file_location("currentness_tool", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_github_auth() -> None:
+    """R2: the GitHub API call is authenticated with a read-only token when one is set
+    (unauthenticated calls share a 60/hour per-IP limit and flaked with 403); WordPress.org
+    never receives it, and nothing prints it."""
+    import urllib.request
+
+    tool = load_tool()
+    token = "ghs_" + "x" * 36
+
+    def auth(req):
+        return req.unredirected_hdrs.get("Authorization")
+
+    gh = tool.build_request(tool.WC_RELEASES_API, {"GITHUB_TOKEN": token})
+    check(auth(gh) == "Bearer " + token, "GitHub API request carries the token when GITHUB_TOKEN is set")
+    check(gh.get_header("Accept") == "application/vnd.github+json", "GitHub API request asks for the GitHub JSON media type")
+    check("Authorization" not in gh.headers, "the token is an unredirected header, never a redirectable one (F7)")
+    check(auth(tool.build_request(tool.WC_RELEASES_API, {})) is None, "no token → unauthenticated GitHub request")
+    check(auth(tool.build_request(tool.WC_RELEASES_API, {"GITHUB_TOKEN": "  "})) is None, "blank token → unauthenticated GitHub request")
+    wp = tool.build_request(tool.WP_API, {"GITHUB_TOKEN": token})
+    check(auth(wp) is None and "Authorization" not in wp.headers, "the token never goes to api.wordpress.org")
+    check(
+        auth(tool.build_request("https://api.github.com.example.org/x", {"GITHUB_TOKEN": token})) is None,
+        "the token goes to api.github.com only (exact host)",
+    )
+    # F7: a redirect, to the same or another host, never carries the token onward.
+    for target in ("https://objects.example.org/releases.json", "https://api.github.com/repositories/1/releases"):
+        followed = urllib.request.HTTPRedirectHandler().redirect_request(gh, None, 302, "Found", {}, target)
+        check(
+            followed is not None and followed.get_header("Authorization") is None and auth(followed) is None,
+            f"a redirect to {target} drops the token",
+        )
+    check("Authorization" not in tool.request_headers(tool.WC_RELEASES_API, {"GITHUB_TOKEN": token}), "the redirectable header set never holds the token")
+    check(token not in TOOL.read_text(encoding="utf-8"), "the tool source holds no token")
+    workflow = (ROOT / ".github" / "workflows" / "release-upstream-currentness.yml").read_text(encoding="utf-8")
+    check("GITHUB_TOKEN: ${{ github.token }}" in workflow, "the currentness workflow passes its token to the tool")
+    check("permissions:\n  contents: read" in workflow, "the workflow token stays read-only")
 
 
 def main() -> int:
@@ -186,14 +232,31 @@ def main() -> int:
     rc, out = run(wp_new_line, [{"tag_name": "11.5.0-beta.1"}])
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "new WP line with no stable WC for a certified line → UNKNOWN")
 
-    # Fail closed on a stable upstream version the tool cannot parse (a four-part
-    # emergency build, a suffixed hotfix): it may be newer than the certified pins.
+    # R2 (WordPress.org readiness): a fourth version number is an emergency build of the
+    # patch (WooCommerce has shipped 8.0.0.1-style point releases). It parses, sorts above
+    # its patch and is reported as a newer patch: STALE with the exact version, not UNKNOWN.
     rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.1.1"}])
-    check(rc == 3 and "UNKNOWN_UPSTREAM" in out and "11.4.1.1" in out, "unparsable stable WC version → UNKNOWN, never CURRENT")
+    check(
+        rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "certified=11.4.1 current=11.4.1.1" in out,
+        "four-part stable WC build of a certified patch → STALE with the build, never CURRENT",
+    )
+    rc, out = run({"offers": WP_BASE["offers"] + [{"version": "7.2.0.1"}]}, WC_BASE)
+    check(
+        rc == 2 and "STALE_UPSTREAM_CERTIFICATION" in out and "certified=7.2 current=7.2.0.1" in out,
+        "four-part WP build of a certified line → STALE, never CURRENT",
+    )
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.1.0"}])
+    check(rc == 0 and "CURRENT" in out, "a zero fourth number equals its patch → CURRENT")
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.5.0.1"}])
+    check(rc == 2 and "NEW_UPSTREAM_LINE wc 11.5" in out, "four-part build of a new WC line → NEW_UPSTREAM_LINE wc")
+    # Still fail closed on what does not parse even with four numbers.
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.1.1.1"}])
+    check(rc == 3 and "UNKNOWN_UPSTREAM" in out and "11.4.1.1.1" in out, "five-part stable WC version → UNKNOWN, never CURRENT")
     rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.1-hotfix"}])
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out and "11.4.1-hotfix" in out, "suffixed stable WC version → UNKNOWN")
-    rc, out = run({"offers": WP_BASE["offers"] + [{"version": "7.2.0.1"}]}, WC_BASE)
-    check(rc == 3 and "UNKNOWN_UPSTREAM" in out and "7.2.0.1" in out, "unparsable WP offer → UNKNOWN, never CURRENT")
+    # R2: `-a.N` is a WooCommerce pre-release ("alpha") tag, never a stable version.
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.5.0-a.1"}, {"tag_name": "11.4.2-a.3"}])
+    check(rc == 0 and "CURRENT" in out and "NEW_UPSTREAM_LINE" not in out, "-a.N pre-release WC tags → ignored, CURRENT")
     rc, out = run({"offers": WP_BASE["offers"] + [{"version": "latest"}]}, WC_BASE)
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "non-version WP offer → UNKNOWN (the WP payload carries core versions only)")
     # The WooCommerce repository also publishes releases of other packages whose tags are
@@ -205,7 +268,11 @@ def main() -> int:
     check(rc == 0 and "CURRENT" in out, "unparsable prerelease WC version → ignored, CURRENT")
     # A newer line or patch still wins over nothing: UNKNOWN is never weaker than STALE.
     rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.2"}, {"tag_name": "11.4.2.1"}])
+    check(rc == 2 and "certified=11.4.1 current=11.4.2.1" in out, "a four-part build above a new patch → STALE with the highest build")
+    rc, out = run(WP_BASE, WC_BASE + [{"tag_name": "11.4.2"}, {"tag_name": "11.4.2-hotfix"}])
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "unparsable stable version alongside a new patch → UNKNOWN (fail closed)")
+
+    check_github_auth()
 
     rc, out = run("not-json", WC_BASE)
     check(rc == 3 and "UNKNOWN_UPSTREAM" in out, "malformed upstream → ERROR never PASS")

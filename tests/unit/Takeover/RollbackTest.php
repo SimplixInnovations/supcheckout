@@ -58,7 +58,7 @@ final class RollbackTest extends TestCase {
         return str_repeat($digit, 64);
     }
 
-    /** A verified store as the copy runner leaves it, official plugin already deactivated by `run`. */
+    /** A verified store as the copy runner leaves it; the administrator already deactivated the official plugin. */
     private function seed_verified(): FakeCrudObject {
         $GLOBALS['supcheckout_test_options']['woocommerce_upayments_settings'] = array('enabled' => 'yes', 'api_key' => 'test-api-key-123');
         $GLOBALS['supcheckout_test_options']['upayments_token_identity_secret_v2'] = hash('sha256', 'secret');
@@ -74,15 +74,13 @@ final class RollbackTest extends TestCase {
         $this->system->events[] = array('timestamp' => self::T0 + 600, 'hook' => 'simplixpay_upayments_reconcile_order', 'args' => array(7), 'schedule' => false);
         $this->system->events[] = array('timestamp' => self::T0 + 3600, 'hook' => 'upay_process_subscriptions', 'args' => array(), 'schedule' => 'hourly');
         $this->system->official = null;
-        // `run --deactivate-official` records which install it deactivated.
-        self::assertTrue(TakeoverState::patch(array('official_deactivated' => 'upayments/UPayments.php')));
         return $order;
     }
 
     /** Cut over through the real Cutover, then 30 days of SUPCheckout traffic. */
     private function seed_cut_over(): FakeCrudObject {
         $this->seed_verified();
-        $cutover = (new Cutover($this->store, $this->system))->run(false);
+        $cutover = (new Cutover($this->store, $this->system))->run();
         self::assertTrue($cutover['ok'], (string) json_encode($cutover));
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
 
@@ -123,28 +121,20 @@ final class RollbackTest extends TestCase {
     }
 
     /**
-     * A5-07: a concurrent state patch (the cache-purge marker, a CLI command) made the single
-     * compare-and-swap lose and the deactivation record was dropped silently, so a consented
-     * reactivation later reported not_deactivated_by_takeover.
+     * WordPress.org B1 retired the A5-07 deactivation record: the takeover never deactivates
+     * the official plugin, so it records nothing to reactivate, and a rollback never
+     * activates it, whatever an older state record says.
      */
-    public function test_a5_07_the_official_deactivation_record_survives_a_lost_compare_and_swap(): void {
-        self::lose_state_swaps(2);
+    public function test_b1_a_rollback_never_activates_the_official_plugin_even_with_an_old_deactivation_record(): void {
+        $this->seed_cut_over();
+        self::assertTrue(TakeoverState::patch(array(Rollback::OFFICIAL_RECORD => 'upayments/UPayments.php')));
 
-        self::assertTrue(Rollback::record_official_deactivated('upayments/UPayments.php'));
+        $result = $this->rollback()->run();
 
-        TakeoverState::refresh();
-        $state = TakeoverState::get();
-        self::assertSame('upayments/UPayments.php', $state[Rollback::OFFICIAL_RECORD]);
-        self::assertSame(2, $state['noise'], 'the concurrent writes are kept');
-    }
-
-    public function test_a5_07_an_official_deactivation_record_that_cannot_be_stored_is_reported(): void {
-        self::lose_state_swaps(PHP_INT_MAX);
-
-        self::assertFalse(Rollback::record_official_deactivated('upayments/UPayments.php'));
-
-        TakeoverState::refresh();
-        self::assertArrayNotHasKey(Rollback::OFFICIAL_RECORD, TakeoverState::get());
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertNull($this->system->official, 'never activated');
+        self::assertSame(array('upayments/UPayments.php'), $result['report']['official_inactive']);
+        self::assertFalse(method_exists(Rollback::class, 'record_official_deactivated'));
     }
 
     public function test_a5_02_the_back_sync_flushes_the_runtime_cache_once_per_order_batch(): void {
@@ -159,7 +149,7 @@ final class RollbackTest extends TestCase {
             $at[$step] = $this->store->runtime_flushes;
         };
 
-        $result = $this->rollback()->run(true);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertSame(3, $at['orders_synced'] - $at['drained'], 'one runtime-cache flush after each order back-sync batch');
@@ -176,7 +166,7 @@ final class RollbackTest extends TestCase {
             $quiesced[$step] = Quiesce::is_active(self::T0);
         };
 
-        $result = $this->rollback()->run(true);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertSame(array(), $result['conflicts']);
@@ -234,17 +224,24 @@ final class RollbackTest extends TestCase {
 
         // Cron: twins gone, legacy events kept.
         self::assertSame(array('simplixpay_upayments_reconcile_order', 'upay_process_subscriptions'), array_column($this->system->events, 'hook'));
-        self::assertSame(array('upayments/UPayments.php'), $this->system->activated, 'the official plugin is reactivated (consented)');
-        self::assertContains('official_reactivated', $result['steps']);
+        self::assertNull($this->system->official, 'WordPress.org B1: the official plugin is never activated');
+        self::assertSame(array('upayments/UPayments.php'), $result['report']['official_inactive'], 'reported for the administrator to activate');
+        self::assertNotContains('official_reactivated', $result['steps']);
+        self::assertArrayNotHasKey(Rollback::OFFICIAL_RECORD, array_filter(TakeoverState::get()), 'nothing recorded');
         self::assertStringNotContainsString('test-api-key-123', (string) json_encode(Journal::entries()));
         self::assertStringNotContainsString('aaaaaaaa', (string) json_encode(Journal::entries()), 'no H12 scope in the journal');
     }
 
-    public function test_rollback_purges_at_the_transition_and_again_after_reactivation(): void {
+    /**
+     * A rollback killed before B1 after it reactivated the official plugin but before that
+     * purge left REACTIVATION_PURGE_PENDING: the rerun still purges once, then never again.
+     */
+    public function test_rollback_honours_a_purge_pending_from_an_older_reactivation_once(): void {
         $this->seed_cut_over();
+        self::assertTrue(TakeoverState::patch(array(Rollback::REACTIVATION_PURGE_PENDING => true)));
         $before = $this->system->purges;
 
-        $result = $this->rollback()->run(true);
+        $result = $this->rollback()->run();
 
         self::assertSame(2, $this->system->purges - $before);
         self::assertSame(array('ran' => array('object_cache'), 'manual' => array(), 'failed' => array()), $result['report']['cache_purge']);
@@ -252,14 +249,17 @@ final class RollbackTest extends TestCase {
         $log = $this->system->log;
         $transition = array_search('rolled_back', $log, true);
         self::assertSame(array('rolled_back', 'purge', 'caches_flushed'), array_slice($log, $transition, 3));
-        self::assertSame(array('official_reactivated', 'purge'), array_slice($log, -2));
+        self::assertNotContains('official_reactivated', $log);
+
+        $this->rollback()->run();
+        self::assertSame(2, $this->system->purges - $before, 'the pending purge ran once');
     }
 
-    public function test_rollback_without_reactivation_purges_once(): void {
+    public function test_rollback_purges_once(): void {
         $this->seed_cut_over();
         $before = $this->system->purges;
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame(1, $this->system->purges - $before);
         self::assertArrayNotHasKey('cache_purge_after_reactivation', $result['report']);
@@ -267,16 +267,17 @@ final class RollbackTest extends TestCase {
 
     public function test_a_throwing_purge_never_fails_a_rollback_that_already_happened(): void {
         $this->seed_cut_over();
+        self::assertTrue(TakeoverState::patch(array(Rollback::REACTIVATION_PURGE_PENDING => true)));
         $this->system->purge_throws = true;
 
-        $result = $this->rollback()->run(true);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertNull($result['error']);
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
         self::assertSame(array('ran' => array(), 'manual' => array(), 'failed' => array('system')), $result['report']['cache_purge']);
         self::assertSame(array('ran' => array(), 'manual' => array(), 'failed' => array('system')), $result['report']['cache_purge_after_reactivation']);
-        self::assertSame(array('upayments/UPayments.php'), $this->system->activated);
+        self::assertNull($this->system->official);
     }
 
     public function test_a_rollback_killed_after_the_transition_purges_once_on_the_rerun_and_never_again(): void {
@@ -287,48 +288,24 @@ final class RollbackTest extends TestCase {
                 throw new \RuntimeException('killed between the transition and the purge');
             }
         };
-        $crashed = $this->rollback()->run(false);
+        $crashed = $this->rollback()->run();
         self::assertSame('error', $crashed['error']);
         self::assertSame(TakeoverState::ROLLED_BACK, TakeoverState::get()['status']);
         self::assertSame(0, $this->system->purges - $before);
         $this->system->on_step = null;
 
-        $rerun = $this->rollback()->run(false);
+        $rerun = $this->rollback()->run();
 
         self::assertTrue($rerun['ok'], (string) json_encode($rerun));
         self::assertSame(1, $this->system->purges - $before);
         self::assertContains('caches_flushed', $rerun['steps']);
         self::assertArrayHasKey('cache_purge', $rerun['report']);
 
-        $again = $this->rollback()->run(false);
+        $again = $this->rollback()->run();
 
         self::assertSame(1, $this->system->purges - $before, 'the recorded purge is not repeated');
         self::assertNotContains('caches_flushed', $again['steps']);
         self::assertArrayNotHasKey('cache_purge', $again['report']);
-    }
-
-    public function test_a_rollback_killed_after_the_reactivation_purges_that_once_on_the_rerun(): void {
-        $this->seed_cut_over();
-        $before = $this->system->purges;
-        $this->system->on_step = static function ($step) {
-            if ($step === 'official_reactivated') {
-                throw new \RuntimeException('killed between the reactivation and its purge');
-            }
-        };
-        $crashed = $this->rollback()->run(true);
-        self::assertSame('error', $crashed['error']);
-        self::assertSame(1, $this->system->purges - $before, 'only the transition purge ran');
-        $this->system->on_step = null;
-
-        $rerun = $this->rollback()->run(false);
-
-        self::assertSame(2, $this->system->purges - $before);
-        self::assertArrayHasKey('cache_purge_after_reactivation', $rerun['report']);
-        self::assertArrayNotHasKey('cache_purge', $rerun['report'], 'the transition purge was already recorded');
-
-        $this->rollback()->run(false);
-
-        self::assertSame(2, $this->system->purges - $before, 'neither purge repeats');
     }
 
     public function test_an_abort_killed_after_the_transition_purges_once_on_the_rerun(): void {
@@ -338,15 +315,15 @@ final class RollbackTest extends TestCase {
                 throw new \RuntimeException('killed between the transition and the purge');
             }
         };
-        self::assertSame('error', $this->rollback()->abort(false)['error']);
+        self::assertSame('error', $this->rollback()->abort()['error']);
         self::assertSame(0, $this->system->purges);
         $this->system->on_step = null;
 
-        $rerun = $this->rollback()->abort(false);
+        $rerun = $this->rollback()->abort();
 
         self::assertSame(1, $this->system->purges);
         self::assertContains('caches_flushed', $rerun['steps']);
-        $this->rollback()->abort(false);
+        $this->rollback()->abort();
         self::assertSame(1, $this->system->purges);
     }
 
@@ -357,7 +334,7 @@ final class RollbackTest extends TestCase {
         $merchant_settings = array('enabled' => 'yes', 'api_key' => 'test-api-key-123', 'title' => 'Edited');
         $GLOBALS['supcheckout_test_options'][Keys::SETTINGS_OPTION] = $merchant_settings;
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertFalse($result['ok']);
         self::assertNull($result['error'], 'conflicts are not an error: the rollback completed');
@@ -369,7 +346,7 @@ final class RollbackTest extends TestCase {
         self::assertSame($merchant_settings, get_option('woocommerce_upayments_settings'));
         self::assertFalse(get_option(Keys::SETTINGS_OPTION, false));
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
-        self::assertSame(array(), $this->system->activated, 'no consent, no reactivation');
+        self::assertNull($this->system->official, 'never activated');
     }
 
     public function test_settings_edited_under_both_names_since_cutover_are_a_settings_conflict(): void {
@@ -379,7 +356,7 @@ final class RollbackTest extends TestCase {
         $legacy_edit = array('enabled' => 'no', 'api_key' => 'test-api-key-123');
         $GLOBALS['supcheckout_test_options']['woocommerce_upayments_settings'] = $legacy_edit;
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertNull($result['error'], (string) json_encode($result));
         self::assertSame(array(array('seq' => -1, 'target' => 'settings_diverged', 'path' => 'woocommerce_upayments_settings')), $result['conflicts']);
@@ -406,7 +383,7 @@ final class RollbackTest extends TestCase {
         $this->store->products[40]->external_write('_supcheckout_disable_subscription', array('no'));
         $GLOBALS['supcheckout_test_options']['upay_subscription_enrollment_cursor'] = 30;
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertNull($result['error'], (string) json_encode($result));
         self::assertFalse($result['ok']);
@@ -445,7 +422,7 @@ final class RollbackTest extends TestCase {
                 };
             }
 
-            $result = $this->rollback()->run(false);
+            $result = $this->rollback()->run();
 
             self::assertSame('official_active', $result['error'], $when);
             self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status'], $when);
@@ -460,7 +437,7 @@ final class RollbackTest extends TestCase {
         $this->seed_cut_over();
         $GLOBALS['supcheckout_test_options']['supcheckout_token_identity_secret_v2'] = hash('sha256', 'other');
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('options_mismatch', $result['error']);
         self::assertArrayNotHasKey(self::LATE_LEGACY_SCOPE_KEY, $this->store->user_meta[5], 'no provenance written');
@@ -475,7 +452,7 @@ final class RollbackTest extends TestCase {
             }
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('lease_lost', $result['error']);
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
@@ -491,7 +468,7 @@ final class RollbackTest extends TestCase {
             }
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertSame(31, get_option('upay_subscription_enrollment_cursor'));
@@ -517,7 +494,7 @@ final class RollbackTest extends TestCase {
             $arrange();
             $legacy_before = $this->store->tables['legacy'];
 
-            $result = $this->rollback()->run(false);
+            $result = $this->rollback()->run();
 
             self::assertSame('table_mismatch', $result['error'], $case . ': ' . json_encode($result));
             self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status'], $case);
@@ -539,7 +516,7 @@ final class RollbackTest extends TestCase {
         $this->store->tables['legacy'] = array(self::key('7') => array('cycle_key' => self::key('7'), 'parent_order_id' => 8, 'owner_token' => 'q', 'state' => 'claimed', 'payment_id' => null));
         $legacy_before = $this->store->tables['legacy'];
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('table_mismatch', $result['error'], (string) json_encode($result));
         self::assertSame('new_table_missing', $result['report']['table']);
@@ -557,7 +534,7 @@ final class RollbackTest extends TestCase {
             $at[$step] = $this->store->runtime_flushes;
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         // Cursor pass: 120 orders (50, 50, 20), users 3 and 5, product 40.
@@ -592,7 +569,7 @@ final class RollbackTest extends TestCase {
             $pending_while_settling[] = Rollback::removal_pending(TakeoverState::get());
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertNotNull($transition);
@@ -616,7 +593,7 @@ final class RollbackTest extends TestCase {
             }
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('removal_unsettled', $result['error'], (string) json_encode($result));
         self::assertSame(TakeoverState::ROLLED_BACK, TakeoverState::get()['status'], 'never preflight_ok with copies still being recreated');
@@ -637,13 +614,13 @@ final class RollbackTest extends TestCase {
                     $order->external_write('_supcheckout_payment_id', array('late'));
                 }
             };
-            $first = $mode === 'rollback' ? $this->rollback()->run(false) : $this->rollback()->abort(false);
+            $first = $mode === 'rollback' ? $this->rollback()->run() : $this->rollback()->abort();
             self::assertSame('removal_unsettled', $first['error'], $mode);
             $settled_at = $this->system->now;
 
             // The late writer has stopped.
             $this->system->on_step = null;
-            $again = $mode === 'rollback' ? $this->rollback()->run(false) : $this->rollback()->abort(false);
+            $again = $mode === 'rollback' ? $this->rollback()->run() : $this->rollback()->abort();
 
             self::assertTrue($again['ok'], $mode . ': ' . json_encode($again));
             self::assertNotContains('settling', $again['steps'], $mode . ': the settle reference time is kept');
@@ -664,7 +641,7 @@ final class RollbackTest extends TestCase {
             }
         };
 
-        $result = $this->rollback()->abort(false);
+        $result = $this->rollback()->abort();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertGreaterThanOrEqual($start + CopyRemoval::SETTLE_SECONDS, $this->system->now);
@@ -676,7 +653,7 @@ final class RollbackTest extends TestCase {
         // Claimed in legacy before cutover (copied), released from the new table after it.
         $this->store->tables['legacy'][self::key('6')] = array('cycle_key' => self::key('6'), 'parent_order_id' => 7, 'owner_token' => 'r', 'state' => 'claimed', 'payment_id' => null);
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertArrayNotHasKey(self::key('6'), $this->store->tables['legacy']);
@@ -688,7 +665,7 @@ final class RollbackTest extends TestCase {
         Journal::record('billing_claim', 'billing_attempts/' . self::key('9'), $released, null, 'none:stale_claim_release');
         Journal::record('option', 'woocommerce_something_audited', 'a', 'b', 'none:other_audit');
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertSame(array(), $result['conflicts'], 'no conflict for audit-only entries');
@@ -702,7 +679,7 @@ final class RollbackTest extends TestCase {
         $paid = $this->seed_cut_over();
         $GLOBALS['supcheckout_test_options'][Journal::OPTION] = '[{"seq":99}]';
 
-        $result = $this->rollback()->run(true);
+        $result = $this->rollback()->run();
 
         self::assertFalse($result['ok']);
         self::assertSame('journal_unreadable', $result['error']);
@@ -710,7 +687,7 @@ final class RollbackTest extends TestCase {
         self::assertSame('supcheckout', $paid->get_payment_method(), 'nothing replayed or back-synced');
         self::assertSame('supcheckout', get_option('woocommerce_default_gateway'));
         self::assertArrayNotHasKey(self::key('2'), $this->store->tables['legacy']);
-        self::assertSame(array(), $this->system->activated);
+        self::assertNull($this->system->official);
         self::assertFalse(Quiesce::is_active(self::T0), 'the lease is released');
     }
 
@@ -723,7 +700,7 @@ final class RollbackTest extends TestCase {
             }
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertFalse($result['ok']);
         self::assertSame('lease_lost', $result['error']);
@@ -735,7 +712,7 @@ final class RollbackTest extends TestCase {
         $this->seed_cut_over();
         self::assertNotNull(Quiesce::acquire(self::T0));
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('busy', $result['error']);
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
@@ -754,7 +731,7 @@ final class RollbackTest extends TestCase {
         $this->store->columns[] = 'updated_gmt';
         $this->store->new_columns[] = 'updated_gmt';
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertGreaterThan(0, $this->system->sleeps, 'the drain waited for the in-flight claim');
@@ -766,7 +743,7 @@ final class RollbackTest extends TestCase {
         $this->seed_cut_over();
         $this->store->tables['new'][self::key('4')] = array('cycle_key' => self::key('4'), 'state' => 'claimed', 'updated_gmt' => gmdate('Y-m-d H:i:s', self::T0 - 3600));
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('stale_claims', $result['error']);
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
@@ -776,7 +753,7 @@ final class RollbackTest extends TestCase {
         $paid = $this->seed_cut_over();
         $this->store->fail_replace = true;
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('table_mismatch', $result['error']);
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
@@ -793,12 +770,12 @@ final class RollbackTest extends TestCase {
                     throw new \RuntimeException('killed');
                 }
             };
-            $crashed = $this->rollback()->run(false);
+            $crashed = $this->rollback()->run();
             self::assertSame('error', $crashed['error'], $crash_at);
             self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status'], $crash_at);
 
             $this->system->on_step = null;
-            $result = $this->rollback()->run(false);
+            $result = $this->rollback()->run();
 
             self::assertTrue($result['ok'], $crash_at . ': ' . json_encode($result));
             self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status'], $crash_at);
@@ -824,13 +801,13 @@ final class RollbackTest extends TestCase {
                     throw new \RuntimeException('killed');
                 }
             };
-            $crashed = $this->rollback()->run(true);
+            $crashed = $this->rollback()->run();
             self::assertSame('error', $crashed['error'], $crash_at);
             self::assertSame(TakeoverState::ROLLED_BACK, TakeoverState::get()['status'], $crash_at . ': rolled_back stays until the removal completes');
             self::assertFalse(TakeoverState::transition(TakeoverState::COPYING), 'no copy can start from rolled_back');
 
             $this->system->on_step = null;
-            $result = $this->rollback()->run(true);
+            $result = $this->rollback()->run();
 
             self::assertFalse($result['ok'], $crash_at);
             self::assertNull($result['error'], $crash_at . ': ' . json_encode($result));
@@ -838,7 +815,8 @@ final class RollbackTest extends TestCase {
             self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status'], $crash_at);
             self::assertSame(array(), $this->store->tables['new'], $crash_at);
             self::assertSame(array(), $GLOBALS['supcheckout_test_status_orders'][7]->persisted_values('_supcheckout_payment_id'), $crash_at);
-            self::assertSame(array('upayments/UPayments.php'), $this->system->activated, $crash_at . ': reactivated once');
+            self::assertNull($this->system->official, $crash_at . ': never activated');
+            self::assertSame(array('upayments/UPayments.php'), $result['report']['official_inactive'], $crash_at);
         }
     }
 
@@ -846,7 +824,7 @@ final class RollbackTest extends TestCase {
         $this->seed_cut_over();
         self::assertTrue(TakeoverState::transition(TakeoverState::ROLLED_BACK), 'rolled back outside Rollback (no progress record)');
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertFalse(get_option('supcheckout_subscription_enrollment_cursor', false), 'every option copy is removed');
@@ -864,7 +842,7 @@ final class RollbackTest extends TestCase {
             }
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertSame('upayments', $GLOBALS['supcheckout_test_status_orders'][9]->get_payment_method());
@@ -878,13 +856,13 @@ final class RollbackTest extends TestCase {
             }
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('removal_incomplete', $result['error']);
         self::assertSame(TakeoverState::ROLLED_BACK, TakeoverState::get()['status']);
 
         $this->system->on_step = null;
-        $again = $this->rollback()->run(false);
+        $again = $this->rollback()->run();
         self::assertTrue($again['ok'], (string) json_encode($again));
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
     }
@@ -898,7 +876,7 @@ final class RollbackTest extends TestCase {
         // A reconcile the runtime scheduled under the new name after cutover.
         $this->system->events[] = array('timestamp' => self::T0 + 900, 'hook' => 'supcheckout_reconcile_order', 'args' => array(8), 'schedule' => false);
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         $events = array();
@@ -917,44 +895,35 @@ final class RollbackTest extends TestCase {
         $this->seed_cut_over();
         $GLOBALS['supcheckout_test_options']['supcheckout_token_identity_secret_v2'] = hash('sha256', 'other');
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('options_mismatch', $result['error']);
         self::assertSame(TakeoverState::CUT_OVER, TakeoverState::get()['status']);
         self::assertSame(hash('sha256', 'secret'), get_option('upayments_token_identity_secret_v2'), 'never overwritten');
     }
 
-    public function test_only_the_install_the_takeover_deactivated_is_reactivated(): void {
+    public function test_every_inactive_official_install_is_reported_and_none_is_activated(): void {
         $this->seed_cut_over();
         $this->system->installed = array('upayments/UPayments.php', 'upayments-old/UPayments.php');
 
-        $result = $this->rollback()->run(true);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
-        self::assertSame(array('upayments/UPayments.php'), $this->system->activated, 'the recorded one, although two are installed');
-        self::assertArrayNotHasKey('official_deactivated', array_filter(TakeoverState::get(), static function ($value) {
-            return $value !== null;
-        }), 'the record is cleared once reactivated');
+        self::assertNull($this->system->official);
+        self::assertSame(array('upayments/UPayments.php', 'upayments-old/UPayments.php'), $result['report']['official_inactive']);
+        self::assertSame(array(), $result['warnings']);
     }
 
-    public function test_without_a_deactivation_record_or_an_install_nothing_is_reactivated(): void {
-        foreach (array('no record', 'not installed') as $case) {
-            $this->setUp();
-            $this->seed_cut_over();
-            if ($case === 'no record') {
-                self::assertTrue(TakeoverState::patch(array('official_deactivated' => null)));
-            } else {
-                $this->system->installed = array('upayments-old/UPayments.php');
-            }
+    public function test_without_an_official_install_nothing_is_reported(): void {
+        $this->seed_cut_over();
+        $this->system->installed = array();
 
-            $result = $this->rollback()->run(true);
+        $result = $this->rollback()->run();
 
-            self::assertFalse($result['ok'], $case);
-            self::assertNull($result['error'], $case);
-            self::assertSame(array('official_not_reactivated'), $result['warnings'], $case);
-            self::assertSame(array(), $this->system->activated, $case);
-            self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status'], $case . ': the rollback itself completed');
-        }
+        self::assertTrue($result['ok'], (string) json_encode($result));
+        self::assertArrayNotHasKey('official_inactive', $result['report']);
+        self::assertSame(array(), $result['warnings']);
+        self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
     }
 
     /**
@@ -979,14 +948,21 @@ final class RollbackTest extends TestCase {
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function test_m3_reactivating_the_official_plugin_stops_the_hourly_sweep(): void {
+    public function test_m3_an_official_plugin_the_administrator_activated_during_the_rollback_stops_the_hourly_sweep(): void {
         $this->seed_cut_over();
         self::seed_sweep();
+        $system = $this->system;
+        $this->system->on_step = static function ($step) use ($system) {
+            if ($step === 'preflight_ok') {
+                $system->official = 'upayments/UPayments.php';
+            }
+        };
 
-        $result = $this->rollback()->run(true);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
-        self::assertSame(array('upayments/UPayments.php'), $this->system->activated);
+        self::assertSame('active', $result['report']['official']);
+        self::assertArrayNotHasKey('official_inactive', $result['report']);
         self::assertSame(array('woocommerce-db-updates:woocommerce_cleanup_draft_orders'), self::pending_actions(), 'only the sweep is removed');
         self::assertContains(array(ReconciliationSweep::HOOK, array(), 'supcheckout'), $GLOBALS['supcheckout_as_calls']['unscheduled_all'], 'exact hook, arguments and group');
         self::assertArrayNotHasKey('supcheckout_sweep_ensured_at', $GLOBALS['supcheckout_test_options'], 'a resumed SUPCheckout re-ensures the sweep at once');
@@ -994,16 +970,23 @@ final class RollbackTest extends TestCase {
 
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
-    public function test_m3_an_abort_that_reactivates_the_official_plugin_stops_the_hourly_sweep(): void {
-        foreach (array('reactivated', 'already active') as $case) {
+    public function test_m3_an_abort_with_the_official_plugin_active_stops_the_hourly_sweep(): void {
+        foreach (array('activated during the abort', 'already active') as $case) {
             $this->setUp();
             $this->seed_verified();
             self::seed_sweep();
+            $system = $this->system;
             if ($case === 'already active') {
                 $this->system->official = 'upayments/UPayments.php';
+            } else {
+                $this->system->on_step = static function ($step) use ($system) {
+                    if ($step === 'copies_removed') {
+                        $system->official = 'upayments/UPayments.php';
+                    }
+                };
             }
 
-            $result = $this->rollback()->abort(true);
+            $result = $this->rollback()->abort();
 
             self::assertTrue($result['ok'], $case . ' ' . (string) json_encode($result));
             self::assertSame(array('woocommerce-db-updates:woocommerce_cleanup_draft_orders'), self::pending_actions(), $case);
@@ -1014,13 +997,13 @@ final class RollbackTest extends TestCase {
     #[RunInSeparateProcess]
     #[PreserveGlobalState(false)]
     public function test_m3_the_sweep_keeps_running_while_supcheckout_stays_active(): void {
-        foreach (array('no consent', 'activation failed') as $case) {
+        foreach (array('official installed but inactive', 'no official install') as $case) {
             $this->setUp();
             $this->seed_cut_over();
             self::seed_sweep();
-            $this->system->activate_fails = $case === 'activation failed';
+            $this->system->installed = $case === 'no official install' ? array() : $this->system->installed;
 
-            $this->rollback()->run($case !== 'no consent');
+            $this->rollback()->run();
 
             self::assertContains('supcheckout:' . ReconciliationSweep::HOOK, self::pending_actions(), $case);
             self::assertSame(self::T0 - 60, $GLOBALS['supcheckout_test_options']['supcheckout_sweep_ensured_at'], $case);
@@ -1029,17 +1012,17 @@ final class RollbackTest extends TestCase {
 
     public function test_rollback_requires_a_cut_over_store_and_abort_a_verified_one(): void {
         $this->seed_verified();
-        self::assertSame('not_cut_over', $this->rollback()->run(false)['error']);
+        self::assertSame('not_cut_over', $this->rollback()->run()['error']);
         CutoverTest::state('cut_over');
-        self::assertSame('not_verified', $this->rollback()->abort(false)['error']);
+        self::assertSame('not_verified', $this->rollback()->abort()['error']);
         CutoverTest::state('copying');
-        self::assertSame('not_cut_over', $this->rollback()->run(false)['error']);
-        self::assertSame('not_verified', $this->rollback()->abort(false)['error']);
+        self::assertSame('not_cut_over', $this->rollback()->run()['error']);
+        self::assertSame('not_verified', $this->rollback()->abort()['error']);
     }
 
     public function test_the_journal_floor_keeps_a_later_rollback_to_its_own_cycle(): void {
         $this->seed_cut_over();
-        self::assertTrue($this->rollback()->run(false)['ok']);
+        self::assertTrue($this->rollback()->run()['ok']);
         $floor = TakeoverState::get()['journal_floor'];
         self::assertSame(count(Journal::entries()), $floor);
     }
@@ -1059,7 +1042,7 @@ final class RollbackTest extends TestCase {
         $this->store->tables['legacy'][self::key('1')]['state'] = 'resolved';
         $legacy_before = $this->store->tables['legacy'];
 
-        $result = $this->rollback()->abort(true);
+        $result = $this->rollback()->abort();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
@@ -1073,7 +1056,8 @@ final class RollbackTest extends TestCase {
         self::assertSame(array(), $order->persisted_values('_supcheckout_payment_id'));
         self::assertSame(array(), $order->persisted_values(Keys::TAKEOVER_COPY_MARKER));
         self::assertSame(array(self::SCOPE_KEY => array('provenance-record')), $this->store->user_meta[3]);
-        self::assertSame(array('upayments/UPayments.php'), $this->system->activated, 'run deactivated it; abort reactivates it (consented)');
+        self::assertNull($this->system->official, 'WordPress.org B1: never activated');
+        self::assertSame(array('upayments/UPayments.php'), $result['report']['official_inactive'], 'reported for the administrator');
         self::assertFalse(Quiesce::is_active(self::T0));
     }
 
@@ -1086,13 +1070,13 @@ final class RollbackTest extends TestCase {
             }
         };
 
-        self::assertSame('error', $this->rollback()->abort(false)['error']);
+        self::assertSame('error', $this->rollback()->abort()['error']);
         self::assertSame(TakeoverState::PREFLIGHT_OK, TakeoverState::get()['status']);
         self::assertTrue(Rollback::removal_pending(TakeoverState::get()));
         self::assertFalse(CopyRunner::begin(), 'no copy starts while copies from the abort are still being removed');
 
         $this->system->on_step = null;
-        $result = $this->rollback()->abort(false);
+        $result = $this->rollback()->abort();
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertFalse(Rollback::removal_pending(TakeoverState::get()));
         self::assertSame(array(), $order->persisted_values('_supcheckout_payment_id'));
@@ -1118,7 +1102,7 @@ final class RollbackTest extends TestCase {
         $system = $this->budgeted(5000);
         $this->seed_cut_over();
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('yielded', $result['error'], (string) json_encode($result));
         self::assertFalse($result['ok']);
@@ -1139,16 +1123,16 @@ final class RollbackTest extends TestCase {
     public function test_a_yielded_rollback_resumes_after_the_deadline_and_completes(): void {
         $system = $this->budgeted(5000);
         $this->seed_cut_over();
-        self::assertSame('yielded', $this->rollback()->run(false)['error']);
+        self::assertSame('yielded', $this->rollback()->run()['error']);
 
         $system->now = 5060;
-        $early = $this->rollback()->run(false);
+        $early = $this->rollback()->run();
         self::assertSame('yielded', $early['error'], 'before the deadline it yields again');
         self::assertSame(5120, $early['report']['resume_at'], 'the settle reference time is kept');
         self::assertSame('rolled_back', TakeoverState::get()['status']);
 
         $system->now = 5120;
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertTrue($result['ok'], (string) json_encode($result));
         self::assertNull($result['error']);
@@ -1169,7 +1153,7 @@ final class RollbackTest extends TestCase {
         $this->seed_cut_over();
         $system->spent = true;
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('yielded', $result['error'], (string) json_encode($result));
         self::assertSame(5000, $result['report']['resume_at'], 'resume at once: only the budget ran out');
@@ -1181,7 +1165,7 @@ final class RollbackTest extends TestCase {
 
         $system->spent = false;
         $system->now = 5120;
-        $again = $this->rollback()->run(false);
+        $again = $this->rollback()->run();
         self::assertTrue($again['ok'], (string) json_encode($again));
         self::assertNotContains('cron_restored', $again['steps'], 'the cron unit is not repeated');
         self::assertSame('preflight_ok', TakeoverState::get()['status']);
@@ -1196,7 +1180,7 @@ final class RollbackTest extends TestCase {
             return self::progress()['removal']['phase'] !== CopyRemoval::PHASE_CRON;
         };
 
-        $result = $this->rollback()->run(false);
+        $result = $this->rollback()->run();
 
         self::assertSame('yielded', $result['error'], (string) json_encode($result));
         self::assertSame(5000, $result['report']['resume_at']);
@@ -1209,7 +1193,7 @@ final class RollbackTest extends TestCase {
 
         $system->spent = false;
         $system->now = 5120;
-        $again = $this->rollback()->run(false);
+        $again = $this->rollback()->run();
         self::assertTrue($again['ok'], (string) json_encode($again));
         self::assertSame('preflight_ok', TakeoverState::get()['status']);
     }
@@ -1232,7 +1216,7 @@ final class RollbackTest extends TestCase {
             return $armed && self::progress()['found'] >= 1;
         };
 
-        $first = $this->rollback()->run(false);
+        $first = $this->rollback()->run();
 
         self::assertSame('yielded', $first['error'], (string) json_encode($first));
         $progress = self::progress();
@@ -1242,7 +1226,7 @@ final class RollbackTest extends TestCase {
 
         $system->on_step = null;
         $system->spent = false;
-        $again = $this->rollback()->run(false);
+        $again = $this->rollback()->run();
 
         self::assertTrue($again['ok'], (string) json_encode($again));
         self::assertCount(2, array_keys($again['steps'], 'rescanned', true), 'the yielded rescan ends with its count, so one more clean rescan follows');
@@ -1256,14 +1240,14 @@ final class RollbackTest extends TestCase {
         $order = $this->seed_verified();
         \Simplixi\SUPCheckout\Takeover\OrderCopier::copy($order, false);
 
-        $first = $this->rollback()->abort(false);
+        $first = $this->rollback()->abort();
         self::assertSame('yielded', $first['error'], (string) json_encode($first));
         self::assertSame(5120, $first['report']['resume_at']);
         self::assertTrue(Rollback::removal_pending(TakeoverState::get()));
         self::assertFalse(CopyRunner::begin(), 'no copy starts while the abort is yielded');
 
         $system->now = 5120;
-        $again = $this->rollback()->abort(false);
+        $again = $this->rollback()->abort();
         self::assertTrue($again['ok'], (string) json_encode($again));
         self::assertSame(0, $system->sleeps);
         self::assertFalse(Rollback::removal_pending(TakeoverState::get()));

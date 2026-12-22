@@ -4,7 +4,7 @@
  * Deterministic WordPress/WooCommerce presentation fixture.
  *
  * Runtime classes are loaded per test from the matching fixture so the guarded
- * WCProductCustomType tests remain isolated from WooCommerce.
+ * subscription product-type tests remain isolated from WooCommerce.
  */
 
 function supcheckout_test_reset_subscription_presentation() {

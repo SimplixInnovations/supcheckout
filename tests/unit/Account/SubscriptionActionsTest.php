@@ -86,6 +86,44 @@ final class SubscriptionActionsTest extends TestCase {
         self::assertSame(array(), $order->writes);
     }
 
+    public function test_a_fresh_install_reads_the_supcheckout_action_field(): void {
+        // WordPress.org readiness B3: the form posts supcheckout_subscription_action there.
+        \supcheckout_test_reset_wp_options();
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        self::assertTrue(\Simplixi\SUPCheckout\Takeover\TakeoverState::record_classification(true));
+        try {
+            foreach (array('supcheckout_subscription_action', 'upay_action') as $field) {
+                $order = $this->store_order(44, 99);
+                $GLOBALS['supcheckout_test_subscription_presentation']['notices'] = array();
+                $_SERVER['REQUEST_METHOD'] = 'POST';
+                $_POST = array($field => 'pause', 'order_id' => '44', '_wpnonce' => 'n');
+                try {
+                    SubscriptionActions::handle();
+                    self::fail($field . ' must reach the ownership check');
+                } catch (\SUPCheckout_Test_Redirect $redirect) {
+                    self::assertSame('https://example.test/account/orders/', $redirect->location, $field);
+                }
+                self::assertSame(array(array('Unauthorized request.', 'error')), $GLOBALS['supcheckout_test_subscription_presentation']['notices'], $field);
+                self::assertSame(array(), $order->writes, $field);
+            }
+        } finally {
+            \supcheckout_test_reset_wp_options();
+            \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        }
+    }
+
+    public function test_the_current_field_wins_when_a_request_carries_both(): void {
+        $order = $this->store_order(44);
+
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        // Before the switch the current field is upay_action: its unknown value is ignored
+        // even though the other name carries an allowed one.
+        $_POST = array('upay_action' => 'delete', 'supcheckout_subscription_action' => 'pause', 'order_id' => '44', '_wpnonce' => 'n');
+        SubscriptionActions::handle();
+
+        $this->assert_ignored($order, array());
+    }
+
     public function test_before_cutover_a_supcheckout_order_is_not_a_manual_subscription_order(): void {
         // 0b Task 2: Keys::is_our_gateway() accepts only 'upayments' until cutover.
         $order = new class() {

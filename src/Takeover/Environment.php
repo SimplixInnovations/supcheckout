@@ -229,13 +229,45 @@ final class Environment {
     }
 
     /**
-     * @param string $name One of prefix, options, posts, postmeta, usermeta, orders,
-     *                     orders_meta, icl_strings, icl_string_translations.
-     *                     usermeta is '' when the database object does not name it.
+     * @param string $name One of prefix, options, posts, postmeta, usermeta, sitemeta, terms,
+     *                     term_taxonomy, actionscheduler_actions, orders, orders_meta, payment_tokens,
+     *                     icl_strings, icl_string_translations.
+     *                     usermeta, sitemeta, terms and term_taxonomy are '' when the
+     *                     database object does not name them.
      * @return string Table name ('' without a database).
      */
     public function table($name) {
         return isset($this->tables[$name]) ? $this->tables[$name] : '';
+    }
+
+    /**
+     * Whether a table exists, by a portable `SHOW TABLES LIKE` probe (no information_schema),
+     * compared case-insensitively (lower_case_table_names). Null when the probe failed.
+     *
+     * @param string $name Full table name.
+     * @return bool|null
+     */
+    public function table_present($name) {
+        $name = (string) $name;
+        if ($name === '' || !$this->has_db()) {
+            return null;
+        }
+        $rows = $this->select('get_col', 'SHOW TABLES LIKE %s', array($this->esc_like($name)));
+        if (!is_array($rows) || $this->db_failed()) {
+            return null;
+        }
+        foreach ($rows as $row) {
+            if (is_string($row) && strtolower($row) === strtolower($name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return bool Whether the last statement set wpdb::$last_error. */
+    private function db_failed() {
+        $db = $this->fields['db'];
+        return is_object($db) && isset($db->last_error) && is_string($db->last_error) && $db->last_error !== '';
     }
 
     /** @return bool */
@@ -506,7 +538,20 @@ final class Environment {
             // Network-wide on multisite ($wpdb->usermeta has no blog prefix).
             'usermeta' => isset($db->usermeta) && is_string($db->usermeta) && preg_match(self::IDENTIFIER, $db->usermeta) === 1
                 ? $db->usermeta : '',
+            // R3: multisite only ($wpdb->sitemeta is set on a network); '' on a single site.
+            'sitemeta' => isset($db->sitemeta) && is_string($db->sitemeta) && preg_match(self::IDENTIFIER, $db->sitemeta) === 1
+                ? $db->sitemeta : '',
+            // FreshInstall: the product_type term of a legacy subscription product. '' when the
+            // database object does not name them (FreshInstall then fails closed).
+            'terms' => isset($db->terms) && is_string($db->terms) && preg_match(self::IDENTIFIER, $db->terms) === 1
+                ? $db->terms : '',
+            'term_taxonomy' => isset($db->term_taxonomy) && is_string($db->term_taxonomy) && preg_match(self::IDENTIFIER, $db->term_taxonomy) === 1
+                ? $db->term_taxonomy : '',
+            // Action Scheduler (ships with WooCommerce); may not exist.
+            'actionscheduler_actions' => $prefix . 'actionscheduler_actions',
             'orders' => $prefix . 'wc_orders',
+            // WooCommerce saved payment tokens (FreshInstall, review L3); may not exist.
+            'payment_tokens' => $prefix . 'woocommerce_payment_tokens',
             'orders_meta' => $prefix . 'wc_orders_meta',
             // WPML String Translation; may not exist (Checks::multilingual() checks first).
             'icl_strings' => $prefix . 'icl_strings',

@@ -15,8 +15,13 @@ defined('ABSPATH') || exit;
  * plugin, 3 verification mismatch or refusal, 4 busy (retry later), 5 stale billing claims,
  * 6 state does not allow it (finalize: too early without --force-after-review), 7 already
  * cut over but the official plugin is active again, 8 rolled back or aborted with later
- * edits kept, or finalized with unequal legacy values kept (conflicts), 9 rolled back or
- * aborted but the official plugin was not reactivated.
+ * edits kept, or finalized with unequal legacy values kept (conflicts). 9 is retired: it
+ * meant a consented reactivation failed, and SUPCheckout no longer activates anything.
+ *
+ * SUPCheckout never activates or deactivates the official UPayments plugin (WordPress.org
+ * B1). A step that needs it inactive exits 2 (or 7) and says to deactivate it on the Plugins
+ * screen or with `wp plugin deactivate`; rerunning the step continues. The former
+ * `--deactivate-official` and `--reactivate-official` flags are accepted and ignored.
  */
 final class Cli {
     public const COMMAND = 'supcheckout takeover';
@@ -63,14 +68,14 @@ final class Cli {
      * : Do not ask for confirmation.
      *
      * [--deactivate-official]
-     * : Deactivate the official UPayments plugin once the copy verifies, before the cutover. Without it, an active official plugin refuses the cutover (exit 2).
+     * : Ignored. Kept only so older scripts keep working: SUPCheckout never deactivates or activates the UPayments plugin. Do that on the Plugins screen (or with `wp plugin deactivate` / `wp plugin activate`), then rerun.
      *
      * @param array<int, string>    $args       Positional arguments.
      * @param array<string, string> $assoc_args Options.
      * @return void
      */
     public function run($args, $assoc_args) {
-        self::finish(self::commands()->run(isset($assoc_args['yes']), isset($assoc_args['deactivate-official'])));
+        self::finish(self::commands()->run(isset($assoc_args['yes'])));
     }
 
     /**
@@ -119,23 +124,27 @@ final class Cli {
      * replay the journal (later edits are kept and reported, exit 8), switch back, then
      * remove the SUPCheckout copies. Orders paid meanwhile stay paid. Rerunnable.
      *
+     * An active official plugin refuses the rollback (exit 2): it writes the same legacy data
+     * the rollback back-syncs. Once rolled back, an installed UPayments stays inactive until
+     * you activate it on the Plugins screen.
+     *
      * ## OPTIONS
      *
      * [--yes]
      * : Do not ask for confirmation.
      *
      * [--deactivate-official]
-     * : Deactivate an active official UPayments plugin first (this site only). Without it, an active official plugin refuses the rollback (exit 2): it writes the same legacy data the rollback back-syncs.
+     * : Ignored. Kept only so older scripts keep working: SUPCheckout never deactivates or activates the UPayments plugin. Do that on the Plugins screen (or with `wp plugin deactivate` / `wp plugin activate`), then rerun.
      *
      * [--reactivate-official]
-     * : Once rolled back, reactivate the official UPayments install the takeover deactivated (this site only; it boots on the next request and SUPCheckout pauses itself).
+     * : Ignored. Kept only so older scripts keep working: SUPCheckout never deactivates or activates the UPayments plugin. Do that on the Plugins screen (or with `wp plugin deactivate` / `wp plugin activate`), then rerun.
      *
      * @param array<int, string>    $args       Positional arguments.
      * @param array<string, string> $assoc_args Options.
      * @return void
      */
     public function rollback($args, $assoc_args) {
-        self::finish(self::commands()->rollback(isset($assoc_args['yes']), isset($assoc_args['reactivate-official']), isset($assoc_args['deactivate-official'])));
+        self::finish(self::commands()->rollback(isset($assoc_args['yes'])));
     }
 
     /**
@@ -148,21 +157,22 @@ final class Cli {
      * : Do not ask for confirmation.
      *
      * [--reactivate-official]
-     * : Reactivate the official UPayments install `run` deactivated (this site only; it boots on the next request and SUPCheckout pauses itself).
+     * : Ignored. Kept only so older scripts keep working: SUPCheckout never deactivates or activates the UPayments plugin. Do that on the Plugins screen (or with `wp plugin deactivate` / `wp plugin activate`), then rerun.
      *
      * @param array<int, string>    $args       Positional arguments.
      * @param array<string, string> $assoc_args Options.
      * @return void
      */
     public function abort($args, $assoc_args) {
-        self::finish(self::commands()->abort(isset($assoc_args['yes']), isset($assoc_args['reactivate-official'])));
+        self::finish(self::commands()->abort(isset($assoc_args['yes'])));
     }
 
     /**
      * Finalize a cut-over store. IRREVERSIBLE: rollback is no longer possible afterwards.
      * Removes legacy UPayments names only where the SUPCheckout copy verifies equal (values
-     * that differ are kept and reported, exit 8), the official plugin's leftovers and the
-     * legacy billing table once it matches the new one. Never the legacy callback route,
+     * that differ are kept and reported, exit 8) and the legacy billing table once it
+     * matches the new one. The official plugin's own data is only reported:
+     * SUPCheckout never deletes another plugin's data. Never the legacy callback route,
      * other plugins' data or the official "Checkout (Block)" page. Allowed 30 days after the
      * cutover. Rerunnable.
      *

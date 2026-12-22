@@ -23,6 +23,7 @@ final class CompositionTest extends TestCase {
             array('filter', 'product_type_selector', array($product_type, 'addCustomProductType'), 10, 1),
             array('filter', 'woocommerce_product_class', array($product_type, 'mapCustomProductClass'), 10, 2),
             array('action', 'woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
+            array('action', 'woocommerce_supcheckout_subscription_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
             array('action', 'admin_footer', array($product_type, 'customProductTypes'), 10, 1),
             array('filter', 'woocommerce_product_data_tabs', array($product_type, 'addCustomDataTab'), 10, 1),
             array('action', 'woocommerce_product_data_panels', array($product_type, 'addCustomDataPanel'), 10, 1),
@@ -81,7 +82,7 @@ final class CompositionTest extends TestCase {
 
     public function test_no_shipped_code_listens_on_or_fires_the_dead_payment_success_hook(): void {
         $root = dirname(__DIR__, 3);
-        $files = array_merge(array($root . '/supcheckout.php', $root . '/UPayments.php'), self::php_files($root . '/src'), self::php_files($root . '/templates'));
+        $files = array_merge(array($root . '/supcheckout.php'), self::php_files($root . '/src'), self::php_files($root . '/templates'));
         foreach ($files as $file) {
             $source = (string) file_get_contents($file);
             self::assertStringNotContainsString('upayments_payment_success', $source, $file);

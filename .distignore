@@ -42,3 +42,10 @@
 /jest.config.js
 /.gitleaksignore
 /.gitleaks.toml
+# S6 (WordPress.org readiness): the admin React bundle is not wired into any screen until
+# Sub-project 2. Its source and build stay in the repository, where Admin UI certification
+# builds and tests them; the package ships neither, nor the bundle's script translations
+# (named by md5 of the script path, so they change with the chunk names).
+/assets/admin/
+/languages/supcheckout-ar-e8cad754e40a3aed434e70a5e2ff3313.json
+/languages/supcheckout-ar-097e5e0de33a2c5e556c817c2ca307cf.json

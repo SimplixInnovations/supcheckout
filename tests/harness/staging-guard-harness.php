@@ -169,6 +169,49 @@ $sg_clean = $GLOBALS['sg_options']['woocommerce_supcheckout_settings'];
 sg_ok('' === $sg_clean['api_key'] && '' === $sg_clean['hmac_signature_key'] && 'yes' === $sg_clean['test_mode'], 'finalized copy: no live secret or live mode remains');
 sg_ok(array('woocommerce_supcheckout_settings') === array_keys($GLOBALS['sg_options']), 'finalized copy: no legacy option is created');
 
+// Privacy (WordPress.org readiness): the official plugin's customer_unique_token user meta
+// (it holds a billing phone) is removed from a staging copy, behind the same evidence gate as
+// Preflight: the key is not namespaced, so without an installed official plugin or an
+// official-only name it may belong to another plugin and is left alone.
+sg_ok(defined('SUPCHECKOUT_SANITIZER_OFFICIAL_USER_META') && array('customer_unique_token') === SUPCHECKOUT_SANITIZER_OFFICIAL_USER_META, 'sanitizer fallback lists the official customer_unique_token user meta');
+sg_ok(function_exists('supcheckout_sanitizer_official_user_meta_keys'), 'sanitizer has an evidence-gated official user meta list');
+if (function_exists('supcheckout_sanitizer_official_user_meta_keys')) {
+    sg_ok(array() === supcheckout_sanitizer_official_user_meta_keys(false), 'no official-plugin evidence: customer_unique_token is not touched');
+    sg_ok(array('customer_unique_token') === supcheckout_sanitizer_official_user_meta_keys(true), 'official-plugin evidence: customer_unique_token is removed');
+    sg_ok(\Simplixi\SUPCheckout\Takeover\Keys::official_only()['user_meta'] === SUPCHECKOUT_SANITIZER_OFFICIAL_USER_META, 'the fallback list equals Keys::official_only() user meta');
+}
+sg_ok(function_exists('supcheckout_sanitizer_official_evidence'), 'sanitizer evaluates the Preflight evidence gate');
+$sg_sanitizer_source = (string) file_get_contents(__DIR__ . '/../staging/lib/staging-sanitizer.php');
+sg_ok(strpos($sg_sanitizer_source, 'Preflight::official_evidence(') !== false, 'the gate is Preflight::official_evidence() when SUPCheckout is loaded');
+// SUPCheckout's own copies of the provider tokens (after a switch) are removed like the legacy ones.
+foreach (array('_upay_customer_unique_token', '_upay_credit_card_token', '_supcheckout_customer_token', '_supcheckout_card_token') as $sg_token_key) {
+    sg_ok(in_array($sg_token_key, SUPCHECKOUT_SANITIZER_TOKEN_META, true), "sanitizer removes token meta $sg_token_key");
+}
+$sg_keys_order = \Simplixi\SUPCheckout\Takeover\Keys::order_meta();
+sg_ok(
+    isset($sg_keys_order['_upay_credit_card_token'], $sg_keys_order['_upay_customer_unique_token'])
+        && '_supcheckout_card_token' === $sg_keys_order['_upay_credit_card_token']
+        && '_supcheckout_customer_token' === $sg_keys_order['_upay_customer_unique_token'],
+    'the SUPCheckout token names match Keys::order_meta()'
+);
+// Fix round 1 (F2): SUPCheckout's own H12 customer-token records (raw provider customer tokens,
+// possibly phone-derived) under the legacy and the supcheckout prefix, and both names of the
+// token identity secret, are removed. They are SUPCheckout's identities, so no official-plugin
+// evidence gate applies.
+sg_ok(function_exists('supcheckout_sanitizer_token_record_prefixes'), 'sanitizer lists the H12 customer-token record prefixes');
+sg_ok(function_exists('supcheckout_sanitizer_token_identity_secret_names'), 'sanitizer lists both token identity secret names');
+sg_ok(function_exists('supcheckout_sanitizer_token_records'), 'sanitizer removes the H12 customer-token records');
+if (function_exists('supcheckout_sanitizer_token_record_prefixes') && function_exists('supcheckout_sanitizer_token_identity_secret_names')) {
+    $sg_prefixes = \Simplixi\SUPCheckout\Takeover\Keys::user_meta_prefixes();
+    sg_ok(array('_upay_customer_token_v2_b', '_supcheckout_customer_token_v2_b') === supcheckout_sanitizer_token_record_prefixes(), 'both H12 record prefixes are removed');
+    sg_ok(array_merge(array_keys($sg_prefixes), array_values($sg_prefixes)) === SUPCHECKOUT_SANITIZER_TOKEN_RECORD_PREFIXES, 'the fallback prefix list equals Keys::user_meta_prefixes()');
+    sg_ok(array('upayments_token_identity_secret_v2', 'supcheckout_token_identity_secret_v2') === supcheckout_sanitizer_token_identity_secret_names(), 'both token identity secret names are removed');
+    sg_ok(\Simplixi\SUPCheckout\Takeover\Keys::options()['upayments_token_identity_secret_v2'] === SUPCHECKOUT_SANITIZER_TOKEN_IDENTITY_SECRETS[1], 'the fallback secret names equal Keys::options()');
+}
+$sg_sanitizer_source = (string) file_get_contents(__DIR__ . '/../staging/lib/staging-sanitizer.php');
+sg_ok(strpos($sg_sanitizer_source, "esc_like(\$prefix) . '%'") !== false, 'the H12 prefixes are matched with an escaped LIKE');
+sg_ok(strpos($sg_sanitizer_source, "\$report['token_record_meta_rows'] = supcheckout_sanitizer_token_records(\$apply);") !== false, 'the run reports the H12 record rows');
+
 $child = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' active';
 exec($child, $child_output, $child_rc);
 echo implode("\n", $child_output) . "\n";

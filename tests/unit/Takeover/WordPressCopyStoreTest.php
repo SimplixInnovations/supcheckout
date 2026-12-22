@@ -226,7 +226,8 @@ final class WordPressCopyStoreTest extends TestCase {
 
         (new WordPressCopyStore())->finalize_product_ids_after(0, 50);
         $products = $this->db->prepared[1];
-        self::assertSame(array_merge(array_keys(Keys::product_meta()), Keys::takeover_markers()), array_slice($products['args'], 3, 2));
+        $product_keys = array_merge(array_keys(Keys::product_meta()), Keys::takeover_markers());
+        self::assertSame($product_keys, array_slice($products['args'], 3, count($product_keys)));
     }
 
     public function test_option_names_are_listed_by_escaped_prefix_ascending_after_a_cursor(): void {

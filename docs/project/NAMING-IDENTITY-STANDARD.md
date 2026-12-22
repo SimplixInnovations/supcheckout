@@ -37,7 +37,7 @@ Forbidden technical form: `supcheckout-for-upayments`.
 | Plugin folder | `supcheckout/` |
 | Physical main file | `supcheckout.php` |
 | Plugin basename | `supcheckout/supcheckout.php` |
-| Pre-rename main file | `UPayments.php` — `Identity::LEGACY_MAIN_FILE`; shipped only as a header-less transitional shim until Sub-project 5 |
+| Pre-rename main file | `UPayments.php` — `Identity::LEGACY_MAIN_FILE`, history only; the transitional shim was removed for WordPress.org (S2) and the package ships no `UPayments.php` |
 | Text domain | `supcheckout` |
 | Composer package | `simplix-innovations/supcheckout` |
 | PHP namespace root | `Simplixi\SUPCheckout` |
@@ -100,7 +100,19 @@ Never perform a blind repository-wide replacement of provider/persisted compatib
 
 Provider API request/response fields, endpoint paths, provider payment-method names and schema terminology retain UPayments' exact contract.
 
-The approved migration for these identifiers is the Sub-project 0b takeover (`src/Takeover/`, `wp supcheckout takeover`, real-WordPress matrix `.github/workflows/takeover-migration-matrix.yml`). It copies, never moves, each identifier that `Keys` maps to its `supcheckout` name, keeps every legacy name until Finalize, never rewrites historical order `payment_method`, and serves `wc_upayments` permanently. Until a store runs its cutover, the values in the table above stay in use unchanged. `AGENTS.md` "Protected compatibility identities" is the authoritative contract, including the identifiers the takeover never migrates.
+The approved migration for these identifiers is the Sub-project 0b takeover (`src/Takeover/`, `wp supcheckout takeover`, real-WordPress matrix `.github/workflows/takeover-migration-matrix.yml`). It copies, never moves, each identifier that `Keys` maps to its `supcheckout` name, keeps every legacy name until Finalize, never rewrites historical order `payment_method`, and serves `wc_upayments` permanently. On an existing store, until it runs its cutover, the values in the table above stay in use unchanged. `AGENTS.md` "Protected compatibility identities" is the authoritative contract, including the identifiers the takeover never migrates.
+
+### Fresh installs (WordPress.org readiness B3)
+
+The first boot on a site with no takeover-state record classifies the site once (`src/Takeover/FreshInstall.php`), and records the result in `supcheckout_takeover_state_v1`:
+
+| Site | Record | Identities in use |
+|---|---|---|
+| No legacy footprint | `finalized`, `fresh_install: true`, `cut_over_at: 0` | `supcheckout` gateway/Blocks/Store API ID and callback route, `woocommerce_supcheckout_settings`, `supcheckout_*` options and cron hooks, `{$wpdb->prefix}supcheckout_billing_attempts`, `_supcheckout_*` meta, product type `supcheckout_subscription`; `wc_upayments` is still served |
+| Any legacy footprint | `idle` | the protected values in the table above, until the store runs the takeover |
+| A check could not answer | none (retry marker `supcheckout_fresh_install_retry_at`, 15 minutes, not autoloaded) | the protected values above; the next boot after the marker classifies again |
+
+The footprint is fail-closed toward the legacy names: an official UPayments plugin directory, a legacy option or official-only option, a legacy or official cron hook, the legacy billing or official subscriptions table, `_upay_*` / `UPayments_*` / `simplixpay_upayments_*` meta or any `Keys`-mapped legacy meta, the `custom_type` product-type term, a legacy Action Scheduler action, the official network update-checker option, a saved payment token or an order of the `upayments` gateway. A fresh install has nothing to roll back or finalize, and recognises only `supcheckout_subscription` as a subscription product type (stores with legacy data recognise both names). The generic subscription-note meta `_custom_field_id` is never a migrated identity: legacy stores keep it, fresh stores write `_supcheckout_subscription_note`, and readers accept the other name only on subscription products.
 
 ## New first-party identifiers
 
@@ -113,6 +125,7 @@ New CSS uses `.supcheckout` component scoping and `--supcheckout-*` custom prope
 Amendment (spec §4.1, owner decision 2026-10-16): the admin app's design tokens use `--sup-*` and its component classes use `sup-*`, all scoped under `.supcheckout-admin` (or `body.supcheckout-admin-page`). The source is `assets/admin/src/tokens/*.tokens.json`, rendered to `tokens.generated.css`. Checkout and every other plugin stylesheet keep `.supcheckout` and `--supcheckout-*`, and checkout never uses `--sup-*` tokens or `.supcheckout-admin`.
 A JS global is allowed only when necessary and must use `supCheckout`; localized configuration uses `supCheckoutConfig`.
 New REST routes use `supcheckout/v1`.
+The WordPress privacy exporter and eraser are registered under the ID `supcheckout`; the exported group is `supcheckout-upayments`.
 
 ## Physical bootstrap decision
 
@@ -122,11 +135,9 @@ New REST routes use `supcheckout/v1`.
 supcheckout/supcheckout.php
 ```
 
-A header-less transitional `supcheckout/UPayments.php` shim (Task 2b) moves pre-rename installs' active entry automatically. It is removed in Sub-project 5 after the owner confirms every pre-rename install has loaded it. If the package stopped shipping `UPayments.php`, WordPress would drop a stored `supcheckout/UPayments.php` entry and silently deactivate the gateway, so the shim keeps that file name loadable: on its first load `BasenameMigration` swaps the entry in `active_plugins` (and the `active_sitewide_plugins` key on a network) to `supcheckout/supcheckout.php` in place, then loads the real main file. It has no `Plugin Name` header, so WordPress never lists a second plugin, and it only touches entries inside SUPCheckout's own directory. The release-artifact controls assert the package ships `supcheckout/supcheckout.php` with a header and the header-less shim, and the Release Artifact in-place update cells exercise the move on real WordPress.
+Until the WordPress.org readiness tranche (2026-12) a header-less transitional `supcheckout/UPayments.php` shim (Sub-project 0a Task 2b) and `src/Bootstrap/BasenameMigration.php` moved pre-rename installs' active entry to `supcheckout/supcheckout.php`, and the Release Artifact `in-place-main-file-update` cells exercised that move on real WordPress. The shim, the basename migration and those cells are removed (S2, owner ruling): the only pre-rename install, the owner's staging, moved in October 2026, and WordPress.org forbids a plugin from editing the active-plugins list. The package now ships no file named `UPayments.php`, and the release verifier refuses one. A store still active as `supcheckout/UPayments.php` that installs this package ends **deactivated** with its data unchanged; one activation of `supcheckout/supcheckout.php` recovers it. Updates are keyed to `supcheckout/supcheckout.php`. `Identity::LEGACY_MAIN_FILE` stays recorded as history; the release controls use it to assert the file never returns.
 
-Pre-rename installs: update by zip upload ("Replace current with uploaded"), WP-CLI, or the Plugins-screen / Updates-screen one-click and bulk updates (`bulk_upgrade()`). These keep the stored `supcheckout/UPayments.php` entry, and the shim moves it on the next request. The classic single-plugin Update-now flow (`wp-admin/update.php?action=upgrade-plugin`, `Plugin_Upgrader::upgrade()`, used without JavaScript) deactivates the plugin before installing and then reactivates it by the old basename. Validation rejects the header-less shim, so the install ends **deactivated**: no SUPCheckout code runs, merchant data is unchanged, and one activation of `supcheckout/supcheckout.php` recovers it. Any future update channel must key updates to `supcheckout/supcheckout.php`.
-
-**Superseded decision (history):** the first-stable physical bootstrap was intentionally `UPayments.php`. Prior real WordPress qualification proved that deleting or renaming an already-active `UPayments.php` can strand WordPress's stored plugin basename, so the package used `supcheckout/UPayments.php` and treated `supcheckout.php` as a future target that needed its own migration. The owner approved the rename with the transitional shim above, which removes the activation risk.
+**Superseded decision (history):** the first-stable physical bootstrap was intentionally `UPayments.php`. Prior real WordPress qualification proved that deleting or renaming an already-active `UPayments.php` can strand WordPress's stored plugin basename, so the package used `supcheckout/UPayments.php` and treated `supcheckout.php` as a future target that needed its own migration. The owner approved the rename with a transitional shim, which removed the activation risk for the one pre-rename install; the shim was then removed in the WordPress.org readiness tranche (S2).
 
 The official UPayments plugin's own `UPayments.php` main file is a different package. `OfficialPluginConflict` still detects it by that name.
 

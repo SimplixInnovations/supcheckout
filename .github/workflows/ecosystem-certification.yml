@@ -13,6 +13,11 @@ permissions:
 env:
   ECOSYSTEM_SOURCE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
   SUPCHECKOUT_PLUGIN_SLUG: supcheckout
+  # WordPress.org readiness B3: every cell activates SUPCheckout on a clean store, which is
+  # the fresh install a new merchant gets (gateway, settings, Blocks, route and subscription
+  # product type under SUPCheckout's own names; wc_upayments still served). The integration
+  # helper supcheckout_cert_identity() fails a cell whose store classified otherwise.
+  SUPCHECKOUT_CERT_STORE: fresh
 
 concurrency:
   group: ecosystem-${{ github.workflow }}-${{ github.ref }}
@@ -89,6 +94,9 @@ jobs:
           fi
           /tmp/wp-cli.phar option update woocommerce_custom_orders_table_data_sync_enabled no --path="$RUNNER_TEMP/wordpress"
           /tmp/wp-cli.phar cache flush --path="$RUNNER_TEMP/wordpress"
+
+      - name: Verify the fresh-install classification and SUPCheckout names
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/FreshInstallRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
       - name: Verify R2 callback portability against real WooCommerce
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/CallbackPortabilityRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"

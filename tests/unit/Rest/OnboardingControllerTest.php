@@ -8,6 +8,7 @@ use Simplixi\SUPCheckout\Takeover\Onboarding\Checks;
 use Simplixi\SUPCheckout\Takeover\Onboarding\DriverStep;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Operation;
 use Simplixi\SUPCheckout\Takeover\Onboarding\RateLimiter;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 use Simplixi\SUPCheckout\Tests\Takeover\Onboarding\StaleObjectCache;
 
@@ -53,23 +54,27 @@ final class OnboardingControllerTest extends RestTestCase {
         self::assertSame(202, self::serve('POST', '/onboarding/switch', array('confirm' => true))->get_status(), 'no rate slot was spent by the refusals');
     }
 
-    public function test_switch_string_false_consent_never_deactivates(): void {
-        // Review Focus 5.
-        $response = self::serve('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => 'false'));
+    /**
+     * WordPress.org B1 (owner ruling): an older client may still send the retired
+     * deactivate_official consent, with any value. It is ignored: never an error, never
+     * recorded, and nothing deactivates the official plugin.
+     */
+    public function test_switch_ignores_the_retired_deactivation_consent_whatever_its_value(): void {
+        foreach (array('false', true, 'yes') as $value) {
+            $this->setUp();
 
-        self::assertSame(202, $response->get_status());
-        self::assertFalse(Operation::current()['consent']['deactivate_official']);
-        self::assertSame(array('deactivate_official' => false, 'reactivate_official' => false, 'force_after_review' => false), self::body($response)['data']['operation']['consent']);
-    }
+            $response = self::serve('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => $value));
 
-    public function test_switch_consent_true_is_recorded(): void {
-        self::serve('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => true));
-
-        self::assertTrue(Operation::current()['consent']['deactivate_official']);
+            self::assertSame(202, $response->get_status(), (string) json_encode($response->get_data()));
+            self::assertSame(array('force_after_review' => false), self::body($response)['data']['operation']['consent']);
+            self::assertSame(array('force_after_review' => false), Operation::current()['consent']);
+        }
     }
 
     public function test_a_consent_flag_that_is_not_a_boolean_is_400(): void {
-        $response = self::serve('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => 'yes'));
+        self::state(TakeoverState::CUT_OVER, time() - 40 * 86400);
+
+        $response = self::serve('POST', '/onboarding/finalize', array('confirm' => 'FINALIZE', 'force_after_review' => 'yes'));
 
         self::assertSame(array(400, 'rest_invalid_param'), array($response->get_status(), self::error_code($response)));
         self::assertNull(Operation::current());
@@ -85,6 +90,16 @@ final class OnboardingControllerTest extends RestTestCase {
         self::assertNull(Operation::current());
     }
 
+    public function test_switch_on_a_cut_over_store_whose_purge_never_ran_starts_a_switch_that_finishes_it(): void {
+        // Review L-2: the driver's preflight phase plans `finish_purge` and runs it.
+        self::state(TakeoverState::CUT_OVER, time() - 60, false);
+
+        $response = self::serve('POST', '/onboarding/switch', array('confirm' => true));
+
+        self::assertSame(202, $response->get_status());
+        self::assertSame(Operation::KIND_SWITCH, Operation::current()['kind']);
+    }
+
     public function test_switch_refused_by_the_plan_maps_its_outcome(): void {
         self::state(TakeoverState::CUT_OVER, time() - 60);
         $this->system->official = 'upayments/UPayments.php';
@@ -92,8 +107,39 @@ final class OnboardingControllerTest extends RestTestCase {
         $response = self::serve('POST', '/onboarding/switch', array('confirm' => true));
 
         self::assertSame(array(409, 'supcheckout_official_still_active'), array($response->get_status(), self::error_code($response)));
-        self::assertSame(array('status' => 409, 'exit_code' => 7, 'reason' => 'official_still_active'), self::body($response)['data']);
+        self::assertSame(array(
+            'status' => 409, 'exit_code' => 7, 'reason' => 'official_still_active',
+            'hint' => PluginsScreen::deactivate_message('switch'),
+            'plugins_url' => 'https://example.test/wp-admin/plugins.php?plugin_status=active&s=UPayments%20Plugin',
+            'official_plugin' => 'upayments/UPayments.php',
+        ), self::body($response)['data']);
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
         self::assertNull(Operation::current());
+    }
+
+    public function test_a_shop_manager_is_told_to_ask_an_administrator_to_deactivate_the_official_plugin(): void {
+        // Review L-1: a user without activate_plugins may start a switch but cannot deactivate
+        // a plugin; the hint is worded for the viewer.
+        self::state(TakeoverState::CUT_OVER, time() - 60);
+        $this->system->official = 'upayments/UPayments.php';
+        $GLOBALS['supcheckout_test_migration_admin']['denied_capabilities'] = array('activate_plugins');
+
+        $response = self::serve('POST', '/onboarding/switch', array('confirm' => true));
+
+        self::assertSame(409, $response->get_status());
+        self::assertSame(PluginsScreen::deactivate_message('switch', false), self::body($response)['data']['hint']);
+        self::assertStringStartsWith('Ask an administrator to deactivate the plugin named "UPayments"', self::body($response)['data']['hint']);
+    }
+
+    public function test_the_status_of_a_blocked_operation_words_the_hint_for_the_viewer(): void {
+        $op = Operation::start(Operation::KIND_ROLLBACK, array(), 1, time() - 120);
+        self::assertIsArray($op);
+        Operation::finish((string) $op['id'], Operation::BLOCKED, 'official_active', PluginsScreen::deactivate_message('rollback'), array(), time() - 60);
+
+        self::assertSame(PluginsScreen::deactivate_message('rollback'), self::body(self::serve('GET', '/onboarding/status'))['data']['operation']['hint'], 'an administrator');
+
+        $GLOBALS['supcheckout_test_migration_admin']['denied_capabilities'] = array('activate_plugins');
+        self::assertSame(PluginsScreen::deactivate_message('rollback', false), self::body(self::serve('GET', '/onboarding/status'))['data']['operation']['hint'], 'a Shop Manager');
     }
 
     public function test_a_failed_enqueue_leaves_no_running_operation_and_returns_503(): void {
@@ -203,9 +249,12 @@ final class OnboardingControllerTest extends RestTestCase {
         $refused = self::serve('POST', '/onboarding/switch', array('confirm' => true));
         self::assertSame(array(409, 'supcheckout_official_still_active'), array($refused->get_status(), self::error_code($refused)));
 
-        $retry = self::serve('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => true));
+        // The administrator deactivates UPayments on the Plugins screen, then selects Continue.
+        $this->system->official = null;
+        $retry = self::serve('POST', '/onboarding/switch', array('confirm' => true));
 
-        self::assertSame(202, $retry->get_status(), (string) json_encode($retry->get_data()));
+        self::assertSame(200, $retry->get_status(), (string) json_encode($retry->get_data()));
+        self::assertSame('already_cut_over', self::body($retry)['data']['result'], 'the bucket stayed open, and the rerun continues');
     }
 
     public function test_an_answer_without_an_operation_leaves_the_bucket_open_and_a_start_keeps_it(): void {
@@ -234,13 +283,13 @@ final class OnboardingControllerTest extends RestTestCase {
 
     // --- rollback / abort. ---
 
-    public function test_rollback_records_both_consents(): void {
+    public function test_rollback_ignores_the_retired_consents(): void {
         self::state(TakeoverState::CUT_OVER, time() - 60);
 
         $response = self::serve('POST', '/onboarding/rollback', array('confirm' => true, 'deactivate_official' => true, 'reactivate_official' => true));
 
         self::assertSame(202, $response->get_status(), (string) json_encode($response->get_data()));
-        self::assertSame(array('rollback', true, true), array(Operation::current()['kind'], Operation::current()['consent']['deactivate_official'], Operation::current()['consent']['reactivate_official']));
+        self::assertSame(array('rollback', array('force_after_review' => false)), array(Operation::current()['kind'], Operation::current()['consent']));
     }
 
     public function test_abort_from_the_wrong_state_is_409_state(): void {
@@ -250,12 +299,14 @@ final class OnboardingControllerTest extends RestTestCase {
         self::assertNull(Operation::current());
     }
 
-    public function test_abort_does_not_accept_deactivate_official(): void {
+    public function test_abort_ignores_a_retired_flag_but_still_rejects_an_unknown_one(): void {
         self::state(TakeoverState::VERIFIED);
 
-        $response = self::serve('POST', '/onboarding/abort', array('confirm' => true, 'deactivate_official' => true));
+        $unknown = self::serve('POST', '/onboarding/abort', array('confirm' => true, 'deactivateOfficial' => true));
+        $retired = self::serve('POST', '/onboarding/abort', array('confirm' => true, 'deactivate_official' => true));
 
-        self::assertSame(array(400, 'supcheckout_unknown_parameter'), array($response->get_status(), self::error_code($response)));
+        self::assertSame(array(400, 'supcheckout_unknown_parameter'), array($unknown->get_status(), self::error_code($unknown)));
+        self::assertSame(202, $retired->get_status(), (string) json_encode($retired->get_data()));
     }
 
     // --- finalize. ---

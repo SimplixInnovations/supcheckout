@@ -7,26 +7,22 @@ use Simplixi\SUPCheckout\Takeover\RollbackSystem;
 /**
  * In-memory CutoverSystem: a WP-Cron array, the official plugin's active entry and a
  * clock that sleep() advances. Not final: FakeBudgetedSystem adds a budget to it.
+ *
+ * WordPress.org B1: the takeover only reads the official plugin's activation; a test
+ * that plays the administrator deactivating or activating it on the Plugins screen sets
+ * `$official` itself.
  */
 class FakeCutoverSystem implements RollbackSystem {
     /** @var list<string> Installed official plugins (any status). */
     public $installed = array('upayments/UPayments.php');
-    /** @var list<string> */
-    public $activated = array();
-    /** @var bool activate_plugin() leaves the plugin inactive. */
-    public $activate_fails = false;
     /** @var int */
     public $now = 1800000000;
     /** @var list<array{timestamp:int, hook:string, args:array<mixed>, schedule:string|false}> */
     public $events = array();
     /** @var string|null */
     public $official = 'upayments/UPayments.php';
-    /** @var list<string> */
-    public $deactivated = array();
     /** @var int */
     public $sleeps = 0;
-    /** @var bool deactivate_plugin() leaves the plugin active. */
-    public $deactivate_fails = false;
     /** @var callable|null function (array $event): void, called before an event is scheduled. */
     public $on_schedule = null;
     /** @var callable|null function (): void, called on each sleep. */
@@ -35,8 +31,6 @@ class FakeCutoverSystem implements RollbackSystem {
     public $on_now = null;
     /** @var callable|null function (string $step): void, called when the cutover reaches a step. */
     public $on_step = null;
-    /** @var callable|null function (string $basename): void, called after a successful deactivation. */
-    public $on_deactivate = null;
     /** @var int Times purge_caches() was called. */
     public $purges = 0;
     /** @var list<string> Every reached() step, plus 'purge' for each purge_caches() call, in order. */
@@ -59,18 +53,6 @@ class FakeCutoverSystem implements RollbackSystem {
 
     public function official_plugin() {
         return $this->official;
-    }
-
-    public function deactivate_plugin($basename) {
-        $this->deactivated[] = (string) $basename;
-        if ($this->deactivate_fails) {
-            return false;
-        }
-        $this->official = null;
-        if (is_callable($this->on_deactivate)) {
-            call_user_func($this->on_deactivate, (string) $basename);
-        }
-        return true;
     }
 
     public function now() {
@@ -97,15 +79,6 @@ class FakeCutoverSystem implements RollbackSystem {
 
     public function installed_official_plugins() {
         return $this->installed;
-    }
-
-    public function activate_plugin($basename) {
-        $this->activated[] = (string) $basename;
-        if ($this->activate_fails) {
-            return false;
-        }
-        $this->official = (string) $basename;
-        return true;
     }
 
     public function purge_caches() {

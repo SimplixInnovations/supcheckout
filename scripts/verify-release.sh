@@ -85,6 +85,9 @@ with zipfile.ZipFile(zip_path, "r") as archive:
         "MAINTAINERS.md", "SUPPORT.md", "UPSTREAM.md", "README.md",
         "CHANGELOG.md", "SECURITY.md", "DESIGN.md", "UX-CONTRACT.md",
         "premium-ui.json",
+        # S2: the transitional shim and its basename migration were removed; no packaged
+        # file may carry the official UPayments plugin's main-file name.
+        "UPayments.php", "src/Bootstrap/BasenameMigration.php",
         "package.json", "package-lock.json", ".nvmrc", ".npmrc",
         "webpack.config.js", "tsconfig.json", "tsconfig.tests.json", "eslint.config.mjs",
         ".stylelintrc.json", "jest.config.js",
@@ -92,6 +95,8 @@ with zipfile.ZipFile(zip_path, "r") as archive:
     forbidden_prefixes = (
         ".github/", ".cache/", ".phpunit.cache/", "tests/", "vendor/", "docs/", "scripts/",
         "node_modules/", "tools/",
+        # S6: the admin React bundle is not wired into any screen until Sub-project 2.
+        "assets/admin/",
     )
     forbidden_suffixes = (".map",)
     rel_names = [n[len(prefix):] for n in names]
@@ -100,12 +105,20 @@ with zipfile.ZipFile(zip_path, "r") as archive:
             raise SystemExit(f"Forbidden development/control path: {rel}")
 
     allowed_exact = {
-        "supcheckout.php", "UPayments.php", "index.php", "uninstall.php", "LICENSE", "readme.txt",
+        "supcheckout.php", "index.php", "uninstall.php", "LICENSE", "readme.txt",
     }
     allowed_prefixes = ("src/", "assets/", "templates/", "languages/")
     for rel in rel_names:
         if rel not in allowed_exact and not rel.startswith(allowed_prefixes):
             raise SystemExit(f"Unexpected release path outside allowlist: {rel}")
+
+    # A script-translation JSON (<domain>-<locale>-<md5 of the script path>.json) must name a
+    # shipped script; translations for a script that is not shipped are dead weight.
+    shipped_script_hashes = {hashlib.md5(rel.encode("utf-8")).hexdigest() for rel in rel_names if rel.endswith(".js")}
+    for rel in rel_names:
+        m = re.fullmatch(r"languages/supcheckout-[A-Za-z_]+-([0-9a-f]{32})\.json", rel)
+        if m and m.group(1) not in shipped_script_hashes:
+            raise SystemExit(f"Script translation for a script that is not shipped: {rel}")
 
     # languages/ holds translation data only, flat: never code (a stray .php) or subfolders.
     language_suffixes = (".pot", ".po", ".mo", ".json", ".l10n.php")
@@ -171,9 +184,8 @@ with zipfile.ZipFile(zip_path, "r") as archive:
             raise SystemExit(f"ZIP bytes do not match Git HEAD source: {name}")
 
     required = {
-        "supcheckout.php", "UPayments.php", "index.php", "uninstall.php", "LICENSE", "readme.txt",
+        "supcheckout.php", "index.php", "uninstall.php", "LICENSE", "readme.txt",
         "src/Release/Identity.php",
-        "src/Bootstrap/BasenameMigration.php",
         "src/Blocks/PaymentMethodType.php",
     }
     missing = sorted(required.difference(rel_names))
@@ -193,9 +205,9 @@ with zipfile.ZipFile(zip_path, "r") as archive:
         raise SystemExit("Canonical SUPCheckout text domain changed during packaging")
     if "public const MAIN_FILE = 'supcheckout.php';" not in identity_source:
         raise SystemExit("Canonical main-file identity changed during packaging")
-    shim_source = archive.read(prefix + "UPayments.php").decode("utf-8")
-    if re.search(r"^[ \t/*#@]*Plugin Name:", shim_source, re.IGNORECASE | re.MULTILINE):
-        raise SystemExit("Transitional UPayments.php shim must not carry a plugin header")
+    for rel in rel_names:
+        if posixpath.basename(rel).lower() == "upayments.php":
+            raise SystemExit(f"No packaged file may be named like the official plugin's main file: {rel}")
 
     parsed = {}
     for line in manifest_path.read_text(encoding="utf-8").splitlines():

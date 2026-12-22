@@ -188,5 +188,31 @@ console.log('Running e1-blocks-live-props-harness.js');
         'the cut-over client works against the supcheckout extensions namespace only');
 }
 
+{
+    // WordPress.org readiness B3: a fresh install types subscription products
+    // supcheckout_subscription; the server passes every subscription type name.
+    const types = { subscription_product_types: ['custom_type', 'supcheckout_subscription'] };
+    let scene = createScene(Object.assign({ product_type: [{ type: 'simple' }] }, types));
+    let tree = scene.render({ cartData: { cartItems: [{ type: 'supcheckout_subscription' }] } });
+    record(containsClass(tree, 'upay-subscription-wrapper'),
+        'a live supcheckout_subscription cart line enables subscription UI');
+    scene = createScene(Object.assign({ product_type: [{ type: 'supcheckout_subscription' }] }, types));
+    tree = scene.render({});
+    record(containsClass(tree, 'upay-subscription-wrapper'),
+        'a supcheckout_subscription static snapshot enables subscription UI');
+    scene = createScene(Object.assign({ product_type: [{ type: 'custom_type' }] }, types));
+    tree = scene.render({ cartData: { cartItems: [{ type: 'custom_type' }] } });
+    record(containsClass(tree, 'upay-subscription-wrapper'),
+        'a custom_type cart line still enables subscription UI with the type list present');
+    scene = createScene(Object.assign({ product_type: [{ type: 'subscription' }] }, types));
+    tree = scene.render({ cartData: { cartItems: [{ type: 'subscription' }, { type: 'simple' }] } });
+    record(!containsClass(tree, 'upay-subscription-wrapper'),
+        'only exact subscription type names count');
+    scene = createScene({ product_type: [{ type: 'simple' }], subscription_product_types: 'custom_type' });
+    tree = scene.render({ cartData: { cartItems: [{ type: 'custom_type' }] } });
+    record(containsClass(tree, 'upay-subscription-wrapper'),
+        'a malformed type list falls back to the legacy custom_type name');
+}
+
 console.log('Blocks live-props results: ' + pass + ' passed, ' + fail + ' failed.');
 if (fail > 0) process.exitCode = 1;

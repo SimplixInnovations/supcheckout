@@ -31,6 +31,10 @@ jobs:
           echo "EVIDENCE SOURCE:"
           git rev-parse HEAD
       - name: Run currentness comparison (fail closed)
+        env:
+          # Read-only (permissions: contents: read); authenticates the GitHub releases call
+          # so the shared unauthenticated rate limit cannot fail the check with a 403.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 scripts/check-release-upstream-currentness.py \

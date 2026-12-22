@@ -1,4 +1,5 @@
 === SUPCheckout for UPayments ===
+Contributors: simplixinnovations
 Tags: woocommerce, payments, payment gateway, upayments
 Requires at least: 6.9
 Tested up to: 7.2
@@ -7,99 +8,97 @@ Stable tag: 0.1.0
 License: MIT
 License URI: https://opensource.org/license/mit/
 
-WooCommerce payment gateway integration for UPayments.
+Take UPayments payments in WooCommerce: Classic and Block checkout, saved cards and subscription checkout.
 
 == Description ==
 
-**SUPCheckout for UPayments** connects WooCommerce checkout to the UPayments payment service.
+**SUPCheckout for UPayments** adds UPayments as a payment method to your WooCommerce checkout. Shoppers pay on UPayments' hosted payment page, and SUPCheckout confirms every payment with the UPayments API before it marks the order paid.
 
-SUPCheckout is developed and maintained by Simplix Innovations. UPayments is the external payment provider used by the integration; its names and trademarks remain the property of their respective owners.
+SUPCheckout is developed and maintained by Simplix Innovations. UPayments is the external payment provider; its names and trademarks remain the property of their respective owners.
 
-= Core capabilities =
+= Features =
 
-* WooCommerce Classic checkout registration.
-* Cart / Checkout Blocks registration and availability.
-* HPOS and legacy order-storage support in the documented compatibility matrix.
-* Authenticated provider-status verification before financial order-state transitions.
-* Saved-card/token provenance and eligibility safeguards.
-* Subscription eligibility and pre-dispatch safeguards.
-* One additional-merchant allocation boundary.
-* Deterministic release packaging and official WordPress Plugin Check against the packaged artifact.
+* KNET, credit and debit cards, Apple Pay, Google Pay and Samsung Pay, as enabled on your UPayments account.
+* Classic checkout and the Cart and Checkout blocks.
+* High-Performance Order Storage (HPOS) and the classic order storage.
+* Saved cards for logged-in shoppers (optional).
+* Subscription products, paid at checkout. Automatic renewal charges are paused for now: SUPCheckout sends no automatic renewal charge, so collect renewals manually or by payment link.
+* One additional merchant (multi-merchant split) with its own commission settings (optional).
+* Test Mode against the UPayments sandbox.
+* Arabic translation included.
 
-Payment-method and wallet availability depends on the merchant's UPayments account, provider configuration, plugin settings, checkout context and device/account eligibility.
-
-Automatic WooCommerce refunds and arbitrary marketplace multi-split routing are not supported by the current feature boundary. Automatic subscription renewal charges are paused: SUPCheckout sends no automatic renewal charge until a verified UPayments capture contract is approved. Collect renewals manually or by payment link.
-
-= External service =
-
-SUPCheckout communicates with UPayments APIs to initialize and verify payment operations and, where enabled and supported by the merchant account, related payment features.
-
-Depending on the operation, information sent to UPayments may include order, payment, customer and provider-token data required to process or verify the transaction. A UPayments merchant account and API credentials are required for production use.
-
-* UPayments developer documentation: https://developers.upayments.com/reference/overview
-* UPayments terms of service: https://upayments.com/en/terms-of-service
-
-Use UPayments sandbox/test mode for initial validation. Do not place production credentials in test environments, issue reports or public logs.
+Not supported: automatic WooCommerce refunds (refund in your UPayments dashboard) and splits across more than one additional merchant.
 
 == Installation ==
 
 1. Install and activate WooCommerce.
 2. Install and activate SUPCheckout for UPayments.
-3. Open WooCommerce payment settings and configure the UPayments gateway: enter the API Key and the Secret Key (HMAC) from the UPayments dashboard (Payment Gateway Details, Merchant API Detail). UPayments rejects requests that are not signed with the Secret Key.
-4. Validate checkout using UPayments sandbox/test mode.
-5. Confirm the merchant account is enabled for each payment method or wallet you intend to offer before enabling production transactions.
+3. Go to WooCommerce > Settings > Payments and open UPayments.
+4. Enter the API Key and the Secret Key (HMAC) from your UPayments dashboard (Payment Gateway Details > Merchant API Detail). UPayments rejects requests that are not signed with the Secret Key. In live mode the payment method is not offered at checkout until both are saved.
+5. Turn on Test Mode first and place a test order. With UPayments' published public sandbox API key, SUPCheckout signs with UPayments' published sandbox secret, so you can try it before you have an account.
+6. Turn off Test Mode, enter your live keys and enable the payment method.
 
 == Frequently Asked Questions ==
 
 = Does SUPCheckout process payments itself? =
 
-No. SUPCheckout is the WooCommerce integration layer. Payment services are provided by UPayments.
+No. UPayments processes the payment on its hosted page. SUPCheckout connects your WooCommerce store to it.
 
-= Who maintains SUPCheckout? =
+= Is SUPCheckout made by UPayments? =
 
-Simplix Innovations develops and maintains SUPCheckout. UPayments remains responsible for its payment platform, merchant accounts, settlement, commercial services and provider policies.
+No. Simplix Innovations develops and maintains SUPCheckout. UPayments is responsible for its payment platform, merchant accounts and settlement.
 
-= Does every UPayments payment method automatically become available? =
+= Why is a payment method missing at checkout? =
 
-No. Availability depends on the merchant's UPayments account, provider configuration, plugin settings, checkout context and account/device eligibility.
+SUPCheckout shows only the methods your UPayments account has enabled, and some wallets need a supported device or browser. In live mode the payment method also needs both the API Key and the Secret Key (HMAC).
 
-= Does SUPCheckout support WooCommerce Blocks and HPOS? =
+= Are refunds automatic? =
 
-Yes within the documented certified matrix. Repository certification includes Cart / Checkout Blocks registration/availability plus HPOS and legacy order storage in exact WordPress/WooCommerce/PHP cells.
+No. Refund the payment in your UPayments dashboard and record it in WooCommerce.
 
-= Are automatic WooCommerce refunds supported? =
+= Are subscription renewals charged automatically? =
 
-No. Automatic WooCommerce refunds are outside the current supported feature boundary.
+Not at the moment. SUPCheckout sends no automatic renewal charge; collect renewals manually or by payment link.
 
-= Does SUPCheckout support marketplace split payments? =
+= I used the UPayments plugin before. What happens to my orders and saved cards? =
 
-The current verified boundary supports one additional merchant allocation. Arbitrary marketplace multi-split routing is not supported.
+They keep working. SUPCheckout pauses itself while the UPayments plugin is active, and tells you to deactivate UPayments on the Plugins screen. It never activates or deactivates another plugin, and never deletes the UPayments plugin's own settings, tables or pages; Finalize removes only the legacy copies SUPCheckout shares with it once they verify equal, and WordPress's Erase Personal Data tool erases the UPayments tokens on the shopper's orders on request. The switch (`wp supcheckout takeover`) copies your UPayments settings and payment data to SUPCheckout's own names and keeps the originals, and the old UPayments callback address keeps working. A new store without UPayments data uses SUPCheckout's own names from the start.
 
-= Does SUPCheckout support subscription auto-deduction? =
+= What happens to my data when I delete the plugin? =
 
-Not at the moment. Automatic subscription renewal charges are paused: SUPCheckout sends no automatic renewal charge until a verified UPayments capture contract is approved. Collect renewals manually or by payment link. Subscription checkout eligibility is covered by repository tests.
+Uninstall keeps your settings, orders, saved-card tokens and subscription data. Nothing is deleted silently.
 
-= Is WPML, WCML, multicurrency or RTL certified? =
+== External services ==
 
-Not currently. Those environments require separate real-world validation before compatibility is claimed.
+SUPCheckout connects to the UPayments payment API, operated by UPayments (Kuwait), to create and verify payments. It is required: the payment method cannot work without it. Nothing is sent on activation, and nothing is sent until an administrator saves UPayments credentials and enables the payment method, or runs a setup check, the self-test or the switch from the UPayments plugin.
+
+Hosts: https://apiv2api.upayments.com/api/v1/ (live) and https://sandboxapi.upayments.com/api/v1/ (Test Mode). Every request carries the merchant's API Key and is signed with the merchant's Secret Key (HMAC) in the X-Signature and X-Timestamp headers.
+
+When data is sent, and what:
+
+* Checkout page shown, at most about once a minute per store (check-payment-button-status): which payment methods the merchant account has enabled. Sent: the API Key only.
+* Place order (charge): the payment is created. Sent: the order ID (also as the payment reference ID) and description, amount and currency, line item names, prices and quantities, the shopper's name, email and phone, a customer ID made of the billing phone number and the WordPress user ID (customer.uniqueId), the store's return, cancel and notification URLs, the selected payment method, the order language, and, when the shopper saves or uses a card or buys a subscription, the customer token and card token. With multi-merchant on, the additional merchant's IBAN and commissions.
+* Saved cards and subscriptions, logged-in shoppers only (create-customer-unique-token, retrieve-customer-cards): when a shopper saves a card (with saved cards on) or buys a subscription, a random customer token is registered with UPayments, and that shopper's saved cards are listed. Sent: the customer token.
+* Payment status (get-payment-status/{track ID}): when the shopper returns from UPayments, when UPayments notifies the store, again after 1, 2, 4 and 8 minutes when an answer is unclear, and hourly for unpaid UPayments orders up to 48 hours old. Sent: the UPayments track ID.
+* Administrator checks: the switch from the UPayments plugin, and the setup checks and self-test an administrator runs (REST or WP-CLI), run the same payment-method check (check-payment-button-status) with the saved credentials, one signed request per run, even when the payment method is not enabled yet. Sent: the API Key only.
+* Subscription renewals (auto-deduct): paused, nothing is sent. When a future version enables them, a renewal sends the amount, the customer and card tokens, and the shopper's name, email and phone.
+
+UPayments terms of service: https://upayments.com/en/terms-of-service
+UPayments publishes no separate privacy policy page; its privacy terms are part of the same Terms of Service.
 
 == Privacy ==
 
-SUPCheckout itself does not add an independent analytics or advertising service. Payment-related data is sent to UPayments only as required for enabled payment operations. Merchants remain responsible for configuring their store, privacy notices and UPayments account in accordance with applicable requirements.
+SUPCheckout adds no analytics, tracking or advertising, and never stores card numbers. It stores the UPayments references of each order (such as the UPayments order and track IDs) and, for shoppers who save a card or buy a subscription, the UPayments customer token and card token. WordPress' personal data tools (Tools > Export Personal Data and Erase Personal Data) export the customer and card tokens, shown masked, and erase them. The order references are not exported by SUPCheckout and are kept by the erase tool, as the payment record of the order; the erase tool also keeps a token an active subscription still needs. The customer token the UPayments plugin itself saved in a shopper's profile (`customer_unique_token`) is that plugin's data: the export tool lists it, masked, and the erase tool keeps it; the administrator or the UPayments plugin removes it. Its report says what it kept and why.
 
-Do not expose merchant credentials, card data, customer tokens, private webhook payloads or unnecessary personal data in logs or support requests.
+== Credits ==
+
+SUPCheckout began as a fork of the MIT-licensed UPayments WooCommerce plugin by UPayments Company (https://github.com/upaymentskwt/woocommerce). It has since been rewritten and is maintained by Simplix Innovations. It is not affiliated with or endorsed by UPayments.
 
 == Source code and build ==
 
-The admin interface JavaScript and CSS in `assets/admin/build/` are compiled from the human-readable TypeScript and CSS source shipped in `assets/admin/src/`. The full source, including the build tooling, is public at https://github.com/SimplixInnovations/supcheckout.
-
-To rebuild, use Node.js 24.21.0 and npm 11.19.0 (pinned in `.nvmrc` and the `engines` field of `package.json`; `engine-strict` in `.npmrc` refuses any other version) and run `npm ci --ignore-scripts && npm run build` in a clone of the repository.
+The full source is public at https://github.com/SimplixInnovations/supcheckout. The JavaScript and CSS in this package are not minified. The repository also holds the admin interface under development (TypeScript in `assets/admin/src/`, not part of this package yet). To build it, use Node.js 24.21.0 and npm 11.19.0 (pinned in `.nvmrc` and the `engines` field of `package.json`; `engine-strict` in `.npmrc` refuses any other version) and run `npm ci --ignore-scripts && npm run build` in a clone of the repository.
 
 == Changelog ==
 
 = 0.1.0 =
-* Development-line SUPCheckout identity and release-engineering closeout.
-* Canonical package/text-domain identity: `supcheckout`.
-* Classic and Blocks registration plus HPOS/legacy order-storage certification matrix.
-* Deterministic package verification, historical package-root migration/rollback qualification, hardened WordPress HTTP transport and permanent official WordPress Plugin Check gating.
-* Historical UPayments payment/settings/token/subscription identifiers retained where required for merchant compatibility.
+* Initial release.

@@ -40,6 +40,13 @@ pass() {
 # Prepare schema.
 "$wp_cli" eval-file "$workspace/tests/integration/fixtures/cycleclaim-schema-reset.php" --path="$wp_root" >/dev/null
 
+# WordPress.org readiness B3: the journal table this store runs under
+# (wp_supcheckout_billing_attempts on the fresh install a clean activation makes).
+"$wp_cli" eval 'require getenv("GITHUB_WORKSPACE") . "/tests/integration/bootstrap.php"; supcheckout_cert_identity();' --path="$wp_root"
+journal_table="$("$wp_cli" eval 'echo \Simplixi\SUPCheckout\Takeover\Keys::table("upayments_billing_attempts");' --path="$wp_root")"
+[[ "$journal_table" =~ ^[A-Za-z0-9_]+_(supcheckout|upayments)_billing_attempts$ ]] || fail "unexpected CycleClaim journal table: $journal_table"
+pass "CycleClaim journal table is ${journal_table}"
+
 # ---------------------------------------------------------------------------
 # Scenario A — acquisition race: 3 workers, same cycle/parent/snapshot
 # ---------------------------------------------------------------------------
@@ -67,12 +74,12 @@ done
 [[ "$a_ok" -eq 1 ]] || fail "Scenario A expected exactly 1 acquire winner, got $a_ok"
 pass "Scenario A acquisition race: exactly one winner (${a_owners[0]})"
 
-row_count="$("$wp_cli" db query "SELECT COUNT(*) FROM wp_upayments_billing_attempts WHERE cycle_key='$cycle_a'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
+row_count="$("$wp_cli" db query "SELECT COUNT(*) FROM ${journal_table} WHERE cycle_key='$cycle_a'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
 [[ "$row_count" == "1" ]] || fail "Scenario A expected exactly 1 row, got $row_count"
 pass "Scenario A: exactly one journal row exists"
 
-amount="$("$wp_cli" db query "SELECT expected_amount FROM wp_upayments_billing_attempts WHERE cycle_key='$cycle_a'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
-currency="$("$wp_cli" db query "SELECT expected_currency FROM wp_upayments_billing_attempts WHERE cycle_key='$cycle_a'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
+amount="$("$wp_cli" db query "SELECT expected_amount FROM ${journal_table} WHERE cycle_key='$cycle_a'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
+currency="$("$wp_cli" db query "SELECT expected_currency FROM ${journal_table} WHERE cycle_key='$cycle_a'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
 [[ "$amount" == "10.000" && "$currency" == "KWD" ]] || fail "Scenario A snapshot mismatch: $amount $currency"
 pass "Scenario A: snapshot exact 10.000 KWD"
 
@@ -81,7 +88,7 @@ pass "Scenario A: snapshot exact 10.000 KWD"
 # ---------------------------------------------------------------------------
 cycle_b="$(printf 'b%.0s' {1..64})"
 "$php_bin" "$worker" acquire owner-b0 "$cycle_b" 12 10.000 KWD >"$workdir/b-seed.json" || true
-"$wp_cli" db query "UPDATE wp_upayments_billing_attempts SET updated_gmt=UTC_TIMESTAMP() - INTERVAL 30 MINUTE WHERE cycle_key='$cycle_b'" --path="$wp_root" >/dev/null
+"$wp_cli" db query "UPDATE ${journal_table} SET updated_gmt=UTC_TIMESTAMP() - INTERVAL 30 MINUTE WHERE cycle_key='$cycle_b'" --path="$wp_root" >/dev/null
 
 pids=()
 for owner in owner-b1 owner-b2; do
@@ -101,9 +108,9 @@ done
 [[ "$b_ok" -eq 1 ]] || fail "Scenario B expected exactly 1 reclaim winner, got $b_ok"
 pass "Scenario B reclaim race: exactly one winner"
 
-b_amount="$("$wp_cli" db query "SELECT expected_amount FROM wp_upayments_billing_attempts WHERE cycle_key='$cycle_b'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
-b_currency="$("$wp_cli" db query "SELECT expected_currency FROM wp_upayments_billing_attempts WHERE cycle_key='$cycle_b'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
-b_due="$("$wp_cli" db query "SELECT cycle_due_gmt FROM wp_upayments_billing_attempts WHERE cycle_key='$cycle_b'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
+b_amount="$("$wp_cli" db query "SELECT expected_amount FROM ${journal_table} WHERE cycle_key='$cycle_b'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
+b_currency="$("$wp_cli" db query "SELECT expected_currency FROM ${journal_table} WHERE cycle_key='$cycle_b'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
+b_due="$("$wp_cli" db query "SELECT cycle_due_gmt FROM ${journal_table} WHERE cycle_key='$cycle_b'" --skip-column-names --path="$wp_root" | tr -d '[:space:]')"
 [[ "$b_amount" == "10.000" && "$b_currency" == "KWD" ]] || fail "Scenario B snapshot rewritten: $b_amount $currency"
 pass "Scenario B: snapshot unchanged after reclaim"
 

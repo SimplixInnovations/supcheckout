@@ -77,10 +77,26 @@ final class CachePurger {
     }
 
     /**
+     * Whether the state's last transition still lacks its purge (a worker killed between the
+     * transition and purge_once()). Reads only.
+     *
+     * @param array<string, mixed> $state   TakeoverState::get().
+     * @param bool                 $aborted True for an abort (verified → preflight_ok).
+     * @return bool
+     */
+    public static function pending(array $state, $aborted = false) {
+        $key = self::transition_key($state, (bool) $aborted);
+        return $key !== null && !(isset($state[self::MARKER]) && $state[self::MARKER] === $key);
+    }
+
+    /**
      * Purge once per transition: when the state does not yet record this transition's
      * purge, purge through $system and record it. Every engine calls it right after its
      * transition, and again from each post-transition resume path, so a worker killed
-     * between the transition and the purge still purges exactly once on the rerun.
+     * between the transition and the purge still purges exactly once on the rerun. For the
+     * cutover that resume path is the next switch run: Onboarding::plan_run() plans
+     * `finish_purge` on a cut-over store whose purge is pending(), and WP-CLI `run` and the
+     * REST switch then run Cutover again, whose already-cut-over tail purges.
      * Never throws; a failed purge is reported (not retried) and recorded as done.
      *
      * @param CutoverSystem        $system  System.
@@ -89,10 +105,10 @@ final class CachePurger {
      * @return array{ran:list<string>, manual:list<string>, failed:list<string>}|null The report, or null when already recorded.
      */
     public static function purge_once(CutoverSystem $system, array $state, $aborted = false) {
-        $key = self::transition_key($state, (bool) $aborted);
-        if ($key === null || (isset($state[self::MARKER]) && $state[self::MARKER] === $key)) {
+        if (!self::pending($state, $aborted)) {
             return null;
         }
+        $key = (string) self::transition_key($state, (bool) $aborted);
         $report = self::purge_through($system);
         try {
             TakeoverState::patch(array(self::MARKER => $key));

@@ -5,11 +5,13 @@ namespace Simplixi\SUPCheckout\Rest;
 use Simplixi\SUPCheckout\Payment\OrderLock;
 use Simplixi\SUPCheckout\Takeover\Onboarding\AsyncDriver;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Bounded;
+use Simplixi\SUPCheckout\Takeover\Onboarding\DriverHints;
 use Simplixi\SUPCheckout\Takeover\Onboarding\DriverStep;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Onboarding;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Operation;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Outcome;
 use Simplixi\SUPCheckout\Takeover\Onboarding\RateLimiter;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 use Simplixi\SUPCheckout\Takeover\Rollback;
 
 defined('ABSPATH') || exit;
@@ -36,7 +38,6 @@ defined('ABSPATH') || exit;
 final class OnboardingController {
     public const HINT_SCHEDULER = 'Action Scheduler is not available; retry, or use WP-CLI (wp supcheckout takeover).';
     /** A \Throwable is answered with this and its message is never sent (it may hold anything). */
-    private const MESSAGE_UNEXPECTED = 'The request failed unexpectedly; check the status, then retry.';
     /** An operation takes many ticks: the hint asks for a lasting runner, not one queue run. */
     private const HINT_STALLED = 'Action Scheduler has not run the operation on time: WP-Cron may be disabled. To continue now, open any wp-admin page (each admin page view starts the Action Scheduler runner). To let every step run unattended, enable WP-Cron, or add a system cron that requests wp-cron.php every minute. `wp supcheckout takeover status` on the server shows the progress.';
 
@@ -133,9 +134,8 @@ final class OnboardingController {
      * @return \WP_REST_Response|\WP_Error
      */
     public function start_switch(\WP_REST_Request $request) {
-        $deactivate = self::flag($request, 'deactivate_official');
-        return $this->start($request, '/onboarding/switch', 'switch', Operation::KIND_SWITCH, array('deactivate_official' => $deactivate), function () use ($deactivate) {
-            $plan = $this->onboarding()->plan_run($deactivate);
+        return $this->start($request, '/onboarding/switch', 'switch', Operation::KIND_SWITCH, array(), function () {
+            $plan = $this->onboarding()->plan_run();
             if ($plan->is_ok() && isset($plan->data()['next']) && $plan->data()['next'] === 'done') {
                 return Responses::ok(array('result' => 'already_cut_over', 'status' => $plan->data()['status'], 'message' => $plan->message()));
             }
@@ -150,8 +150,7 @@ final class OnboardingController {
      * @return \WP_REST_Response|\WP_Error
      */
     public function start_rollback(\WP_REST_Request $request) {
-        $consent = array('deactivate_official' => self::flag($request, 'deactivate_official'), 'reactivate_official' => self::flag($request, 'reactivate_official'));
-        return $this->start($request, '/onboarding/rollback', 'rollback', Operation::KIND_ROLLBACK, $consent, function () {
+        return $this->start($request, '/onboarding/rollback', 'rollback', Operation::KIND_ROLLBACK, array(), function () {
             return $this->onboarding()->plan_rewind(Rollback::MODE_ROLLBACK);
         });
     }
@@ -163,8 +162,7 @@ final class OnboardingController {
      * @return \WP_REST_Response|\WP_Error
      */
     public function start_abort(\WP_REST_Request $request) {
-        $consent = array('reactivate_official' => self::flag($request, 'reactivate_official'));
-        return $this->start($request, '/onboarding/abort', 'abort', Operation::KIND_ABORT, $consent, function () {
+        return $this->start($request, '/onboarding/abort', 'abort', Operation::KIND_ABORT, array(), function () {
             return $this->onboarding()->plan_rewind(Rollback::MODE_ABORT);
         });
     }
@@ -260,7 +258,7 @@ final class OnboardingController {
                 return self::unexpected();
             }
             if (!$planned->is_ok()) {
-                return Responses::from_outcome($planned);
+                return Responses::from_outcome($planned, self::viewer_hint($kind, $planned->reason()));
             }
             return $this->launch($kind, $consent, $now);
         } catch (\Throwable $e) {
@@ -297,7 +295,7 @@ final class OnboardingController {
 
     /** @return \WP_Error A generic 500: the exception's message is never sent. */
     private static function unexpected() {
-        return Responses::error('supcheckout_error', self::MESSAGE_UNEXPECTED, 500);
+        return Responses::error('supcheckout_error', __('The request failed unexpectedly; check the status, then retry.', 'supcheckout'), 500);
     }
 
     /**
@@ -343,7 +341,9 @@ final class OnboardingController {
             $running = Operation::is_running($current);
             return Responses::error(
                 'supcheckout_operation_in_progress',
-                $running ? 'Another onboarding operation is running; follow it on the status route.' : 'The operation could not be started; check the status route, then retry.',
+                $running
+                    ? __('Another onboarding operation is running; follow it on the status route.', 'supcheckout')
+                    : __('The operation could not be started; check the status route, then retry.', 'supcheckout'),
                 409,
                 array('operation_id' => $running ? (string) $current['id'] : null, 'kind' => $running ? (string) $current['kind'] : null)
             );
@@ -352,7 +352,7 @@ final class OnboardingController {
             // enqueue() already finished it when it returned false (this compare-and-swap is
             // then a no-op); after a throw this finishes it, so nothing is left running.
             Operation::finish($op['id'], Operation::FAILED, 'scheduler_unavailable', self::HINT_SCHEDULER, array(), time());
-            return Responses::error('supcheckout_scheduler_unavailable', 'The operation could not be scheduled; nothing was changed.', 503, array('operation_id' => (string) $op['id'], 'hint' => self::HINT_SCHEDULER));
+            return Responses::error('supcheckout_scheduler_unavailable', __('The operation could not be scheduled; nothing was changed.', 'supcheckout'), 503, array('operation_id' => (string) $op['id'], 'hint' => self::HINT_SCHEDULER));
         }
         $response = Responses::ok(array('operation' => self::operation_view($op)), 202);
         $response->header('Location', rest_url(Routes::NAMESPACE . '/onboarding/status'));
@@ -369,7 +369,27 @@ final class OnboardingController {
         if (!is_array($op)) {
             return null;
         }
-        return Bounded::document(Responses::cap(Responses::project($op, self::OPERATION_FIELDS)));
+        $view = Responses::project($op, self::OPERATION_FIELDS);
+        $reworded = self::viewer_hint(isset($op['kind']) ? (string) $op['kind'] : '', isset($op['error']) ? $op['error'] : null);
+        if ($reworded !== array() && isset($view['hint'])) {
+            $view['hint'] = $reworded['hint'];
+        }
+        return Bounded::document(Responses::cap($view));
+    }
+
+    /**
+     * Review L-1: the official-plugin hint is stored in the administrator's wording; a viewer
+     * without `activate_plugins` (a Shop Manager) is asked to have an administrator do it.
+     *
+     * @param string $kind   Operation kind.
+     * @param mixed  $reason Outcome reason or operation error.
+     * @return array{hint?: string} `hint` only for an official-plugin refusal.
+     */
+    private static function viewer_hint($kind, $reason) {
+        if (!in_array($reason, array('official_active', 'official_still_active'), true)) {
+            return array();
+        }
+        return array('hint' => PluginsScreen::deactivate_message(DriverHints::official_operation($kind), current_user_can('activate_plugins')));
     }
 
     /**

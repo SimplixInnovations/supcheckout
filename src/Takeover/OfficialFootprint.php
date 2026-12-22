@@ -75,10 +75,12 @@ final class OfficialFootprint {
     }
 
     /**
-     * Which Keys::official_only() options, transients and cron hooks exist.
+     * Which Keys::official_only() options, transients and cron hooks exist, and (R3, multisite)
+     * which official update-checker names exist as network options in sitemeta. Report-only:
+     * SUPCheckout never removes any of them (WordPress.org readiness S1).
      *
      * @param Environment $env Environment.
-     * @return array{options: list<string>, transients: list<string>, cron_hooks: list<string>}
+     * @return array{options: list<string>, transients: list<string>, cron_hooks: list<string>, network_options: list<string>}
      */
     public static function names(Environment $env) {
         $official = Keys::official_only();
@@ -118,7 +120,40 @@ final class OfficialFootprint {
             'options' => self::sorted_keys($options),
             'transients' => self::sorted_keys($transients),
             'cron_hooks' => self::sorted_keys(self::cron_hooks($env, $official)),
+            'network_options' => self::network_options($env, $official),
         );
+    }
+
+    /**
+     * R3: the official update checker's state on a network lives in sitemeta (a site option).
+     * Read on multisite only; the names are matched exactly in PHP. Every network of the
+     * installation is read, as the users count is.
+     *
+     * @param Environment                                                $env      Environment.
+     * @param array{option_prefixes: list<string>}&array<string, mixed> $official Keys::official_only().
+     * @return list<string>
+     */
+    private static function network_options(Environment $env, array $official) {
+        $table = $env->table('sitemeta');
+        if ($table === '') {
+            return array();
+        }
+        $likes = array();
+        foreach ($official['option_prefixes'] as $prefix) {
+            $likes[] = $env->esc_like($prefix) . '%';
+        }
+        $rows = $env->select_col(
+            'SELECT meta_key FROM %i WHERE meta_key = %s' . str_repeat(' OR meta_key LIKE %s', count($likes))
+                . ' ORDER BY meta_key LIMIT ' . self::NAMES_LIMIT,
+            array_merge(array($table, Keys::OFFICIAL_UPDATE_CHECKER_OPTION), $likes)
+        );
+        $names = array();
+        foreach ($rows as $name) {
+            if ($name === Keys::OFFICIAL_UPDATE_CHECKER_OPTION || Keys::is_official_update_checker_name($name, $official['option_prefixes'])) {
+                $names[$name] = true;
+            }
+        }
+        return self::sorted_keys($names);
     }
 
     /**
@@ -164,7 +199,7 @@ final class OfficialFootprint {
      * checker and the cron lock.
      *
      * @param Environment                                                                       $env   Environment.
-     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>} $names names().
+     * @param array{options: list<string>, transients: list<string>, cron_hooks: list<string>, network_options: list<string>} $names names().
      * @return array{block_checkout_page: array{page_id:int, status:string, is_checkout_page:bool}|null, phone_field_required: bool, update_checker: bool, cron_lock: bool}
      */
     public static function leftovers(Environment $env, array $names) {

@@ -16,10 +16,11 @@ final class ProductTypeHooksTest extends TestCase {
         ProductTypeHooks::register();
 
         $own = 0;
+        $templates = array();
         foreach ($GLOBALS['supcheckout_test_hook_calls'] as $call) {
             if (!is_array($call[2])) {
                 // WooCommerce's own woocommerce_simple_add_to_cart template function.
-                self::assertSame(array('action', 'woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1), $call);
+                $templates[] = $call;
                 continue;
             }
             self::assertSame(ProductTypeHooks::class, $call[2][0]);
@@ -29,6 +30,30 @@ final class ProductTypeHooksTest extends TestCase {
             $own++;
         }
         self::assertSame(9, $own);
+        // WordPress.org readiness B3: both subscription product type names keep the template.
+        self::assertSame(array(
+            array('action', 'woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
+            array('action', 'woocommerce_supcheckout_subscription_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
+        ), $templates);
+    }
+
+    public function test_a_fresh_install_registers_the_add_to_cart_template_for_its_own_type_only(): void {
+        // Final review F9: a fresh store never claims another plugin's generic custom_type.
+        \supcheckout_test_reset_wp_options();
+        \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        self::assertTrue(\Simplixi\SUPCheckout\Takeover\TakeoverState::record_classification(true));
+        try {
+            ProductTypeHooks::register();
+            $template = array_values(array_filter($GLOBALS['supcheckout_test_hook_calls'], static function ($call) {
+                return !is_array($call[2]);
+            }));
+            self::assertSame(array(
+                array('action', 'woocommerce_supcheckout_subscription_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
+            ), $template);
+        } finally {
+            \supcheckout_test_reset_wp_options();
+            \Simplixi\SUPCheckout\Takeover\TakeoverState::flush_cache();
+        }
     }
 
     public function test_product_type_hooks_exclude_scheduler_dispatch_mutation_and_transport_ownership(): void {

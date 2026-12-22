@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
 use Simplixi\SUPCheckout\Takeover\Keys;
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 use Simplixi\SUPCheckout\Takeover\Rollback;
 
 defined('ABSPATH') || exit;
@@ -16,12 +17,41 @@ final class DriverHints {
     public const STATE = 'the takeover state changed meanwhile; check the status, then start again';
     public const BUSY = 'another takeover step holds the store; wait until it ends (at most 15 minutes), then start again';
     public const PREFLIGHT = 'fix the blocking preflight findings, then start again';
-    public const OFFICIAL = 'deactivate the official UPayments plugin, or start again with deactivate_official';
     public const MISMATCH = 'review the mismatches; the store was not switched';
     /** A5-04: the gateway settings copy kept by a `settings_diverged` rollback (preflight or rollback). */
     public const SETTINGS_KEPT = Rollback::SETTINGS_DIVERGED_HINT;
     /** A5-04: any other settings_target_foreign shape (a copied option, an unreadable journal). */
     public const SETTINGS_TARGET_FOREIGN = 'follow the settings_target_foreign preflight finding: delete each SUPCheckout option it names once its value is reconciled, or, when it says the takeover journal is unreadable, restore the journal options (supcheckout_takeover_journal_v1*) from a backup; then start again';
+
+    /**
+     * WordPress.org B1: SUPCheckout never deactivates the official plugin; the administrator
+     * does, on the Plugins screen, and then runs the operation again. Stored in the
+     * administrator's wording; the REST view rewords it for a viewer without
+     * `activate_plugins` (OnboardingController::operation_view()).
+     *
+     * @param string $kind Operation kind.
+     * @return string PluginsScreen::deactivate_message() for the step to run again.
+     */
+    public static function official($kind) {
+        return PluginsScreen::deactivate_message(self::official_operation($kind));
+    }
+
+    /**
+     * @param string $kind Operation kind.
+     * @return string The PluginsScreen operation: finalize (and its dry run), rollback, abort, else switch.
+     */
+    public static function official_operation($kind) {
+        switch ($kind) {
+            case Operation::KIND_ROLLBACK:
+                return 'rollback';
+            case Operation::KIND_ABORT:
+                return 'abort';
+            case Operation::KIND_FINALIZE:
+            case Operation::KIND_FINALIZE_DRY_RUN:
+                return 'finalize';
+        }
+        return 'switch';
+    }
 
     /**
      * @param array<string, mixed> $report Preflight report with a blocking finding.
@@ -58,7 +88,7 @@ final class DriverHints {
             case Operation::KIND_FINALIZE_DRY_RUN:
                 return 'run "wp supcheckout takeover finalize --dry-run" on the server';
         }
-        return 'run "wp supcheckout takeover run --deactivate-official" on the server';
+        return 'run "wp supcheckout takeover run" on the server';
     }
 
     /**

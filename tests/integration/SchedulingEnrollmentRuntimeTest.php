@@ -12,7 +12,7 @@ use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge as ASBrid
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker as Worker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment as Enrollment;
 
-if (!class_exists('WCProductCustomType')) {
+if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) {
     \Simplixi\SUPCheckout\Subscription\Helpers\Utils::$custom = true;
     if (!class_exists('Simplixi\SUPCheckout\Subscription\Presentation', false)) {
         require_once dirname(__DIR__, 2) . '/src/Subscription/Presentation.php';
@@ -20,8 +20,13 @@ if (!class_exists('WCProductCustomType')) {
     \Simplixi\SUPCheckout\Subscription\Presentation::register_product_class();
 }
 
+
+// WordPress.org readiness B3: seed the store the way it writes its own data. A clean
+// activation is a fresh install: gateway `supcheckout`, the supcheckout_subscription
+// product type and the supcheckout meta names (Keys::write_keys()).
+$identity = supcheckout_cert_identity();
 function supcheckout_r4_product($name) {
-    $product = new WCProductCustomType();
+    $product = supcheckout_cert_new_subscription_product();
     $product->set_name($name);
     $product->set_regular_price('10.00');
     $product->set_price('10.00');
@@ -33,16 +38,16 @@ function supcheckout_r4_product($name) {
 function supcheckout_r4_parent($product, $user_id) {
     $order = wc_create_order(array('customer_id' => $user_id));
     $order->add_product($product, 1);
-    $order->set_payment_method('upayments');
+    $order->set_payment_method(\Simplixi\SUPCheckout\Takeover\Keys::gateway_id());
     $order->set_billing_email('r4@example.invalid');
     $order->set_currency('KWD');
     $order->calculate_totals();
-    $order->update_meta_data('_upay_customer_unique_token', 'r4-cust');
-    $order->update_meta_data('_upay_credit_card_token', 'r4-card');
-    $order->update_meta_data('_upay_subscription_plan', 'monthly');
-    $order->update_meta_data('_upay_subscription_interval', 1);
-    $order->update_meta_data('UPayments_AutoDeduction', 'no');
-    $order->update_meta_data('_upay_subscription_status', 'active');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_customer_unique_token', 'r4-cust');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_credit_card_token', 'r4-card');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_subscription_plan', 'monthly');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_subscription_interval', 1);
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, 'UPayments_AutoDeduction', 'no');
+    \Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($order, '_upay_subscription_status', 'active');
     $order->update_status('processing');
     $order->save();
     $fresh = wc_get_order($order->get_id());
@@ -72,7 +77,7 @@ supcheckout_cert_assert($stats['scanned'] === 1, 'R4 enrollment scans the provid
 supcheckout_cert_assert($stats['scheduled'] === 1 || $stats['skipped'] === 1, 'R4 enrollment classifies the parent');
 
 // Stale queued work after pause must be ZERO POST (worker revalidation).
-$parent->update_meta_data('_upay_subscription_status', 'paused');
+\Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($parent, '_upay_subscription_status', 'paused');
 $parent->save();
 $fresh = wc_get_order($parent->get_id());
 supcheckout_cert_assert(!Enrollment::parent_qualifies($fresh), 'paused parent is not enrollable');
@@ -83,7 +88,7 @@ Worker::handle((int) $parent->get_id());
 supcheckout_cert_assert(!Enrollment::parent_qualifies($fresh), 'stale action after pause remains non-qualifying');
 
 // Cancelled parent: no new due work.
-$parent->update_meta_data('_upay_subscription_status', 'cancelled');
+\Simplixi\SUPCheckout\Takeover\Keys::update_order_meta($parent, '_upay_subscription_status', 'cancelled');
 $parent->save();
 $fresh = wc_get_order($parent->get_id());
 supcheckout_cert_assert(!Enrollment::parent_qualifies($fresh), 'cancelled parent is not enrollable');

@@ -114,6 +114,16 @@ fi
 # writer before starting a web request.
 set_gateway_state KWD yes certification-key
 
+# WordPress.org readiness B3: every probe must see the gateway under the id this store runs
+# under (`supcheckout` on the fresh install a clean activation makes, else `upayments`).
+SUPCHECKOUT_EXPECTED_GATEWAY_ID="$("$wp_cli" eval 'echo \Simplixi\SUPCheckout\Takeover\Keys::gateway_id();' --path="$wp_root")"
+[[ "$SUPCHECKOUT_EXPECTED_GATEWAY_ID" == "supcheckout" || "$SUPCHECKOUT_EXPECTED_GATEWAY_ID" == "upayments" ]] || {
+  echo "Unexpected store gateway id: $SUPCHECKOUT_EXPECTED_GATEWAY_ID" >&2
+  exit 69
+}
+export SUPCHECKOUT_EXPECTED_GATEWAY_ID
+echo "CERT: store gateway id=${SUPCHECKOUT_EXPECTED_GATEWAY_ID}"
+
 # Production-style concurrent HTTP stack (nginx + PHP-FPM).
 # Reuse a caller-provided stack when SUPCHECKOUT_HTTP_STACK_STARTED=1 so
 # multi-iteration stability runs do not race restart/bind on the same port.
@@ -145,6 +155,10 @@ assert_probe() {
     $data = json_decode(file_get_contents($argv[1]), true);
     if (!is_array($data)) {
         fwrite(STDERR, $argv[2] . ": invalid JSON\n");
+        exit(1);
+    }
+    if (!isset($data["gateway_id"]) || $data["gateway_id"] !== getenv("SUPCHECKOUT_EXPECTED_GATEWAY_ID")) {
+        fwrite(STDERR, $argv[2] . ": probe gateway id mismatch: " . json_encode($data) . "\n");
         exit(1);
     }
     $expected_raw = array_slice($argv, 3);
@@ -192,6 +206,10 @@ assert_store_api() {
         exit(1);
     }
     $probe = $data["_supcheckout_cert"];
+    if (!isset($probe["gateway_id"]) || $probe["gateway_id"] !== getenv("SUPCHECKOUT_EXPECTED_GATEWAY_ID")) {
+        fwrite(STDERR, $argv[2] . ": Store API probe gateway id mismatch: " . json_encode($probe) . "\n");
+        exit(1);
+    }
     $valid_context = empty($probe["context"]["is_checkout"])
         && empty($probe["context"]["is_admin"])
         && empty($probe["context"]["doing_ajax"])

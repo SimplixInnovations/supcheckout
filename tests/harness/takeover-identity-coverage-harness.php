@@ -87,7 +87,6 @@ $not_persisted = array(
     'src/Account/SubscriptionActions.php' => array(
         'upay_' => array(1, 'nonce action prefix upay_{action}_{order}'),
         'upay_unsubscribe_' => array(1, 'nonce action prefix upay_unsubscribe_{order}'),
-        'upay_action' => array(3, 'My Account POST field name (inventory §5)'),
     ),
     'src/Subscription/Presentation.php' => array(
         'upay_' => array(1, 'nonce action prefix upay_{action}_{order} for wp_nonce_field()'),
@@ -114,6 +113,12 @@ $not_persisted = array(
     ),
     'src/Payment/PaymentLifecycle.php' => array(
         'upayments_verification' => array(1, 'query arg on the neutral post-callback redirect URL (neutral_url())'),
+    ),
+    'src/Takeover/FreshInstall.php' => array(
+        '_upay_' => array(1, 'META_PREFIXES: read-only LIKE prefix of the legacy-footprint check (WordPress.org B3); never written'),
+        'UPayments_' => array(1, 'META_PREFIXES: read-only LIKE prefix of the legacy-footprint check (WordPress.org B3); never written'),
+        '_simplixpay_upayments_' => array(1, 'META_PREFIXES: read-only LIKE prefix of the legacy-footprint check (WordPress.org B3); never written'),
+        'simplixpay_upayments_' => array(1, 'META_PREFIXES: read-only LIKE prefix of the legacy-footprint check (WordPress.org B3); never written'),
     ),
     'src/Takeover/Preflight.php' => array(
         'upay_subscriptions_table_present' => array(1, 'Preflight report code (plan Task 4 table) the 0c UI keys on; a report string, never a storage name'),
@@ -208,6 +213,7 @@ $ownership_categories = array(
     'display_only' => 'only shows the payment method; no ownership decision',
     'third_party_gateway' => 'intentionally compares with another gateway',
     'stale_choice_translation' => 'a posted pre-cutover gateway choice, re-pointed from exactly the legacy id to Keys::GATEWAY within the grace window (Task 7); never an order identity',
+    'install_classification' => 'FreshInstall (WordPress.org readiness B3) probes whether any order of the legacy gateway exists, only so a store with legacy order history keeps the legacy names; read-only, never an ownership decision',
     'rollback_repoint' => 'Rollback (Task 10) rewrites exactly Keys::GATEWAY to Keys::GATEWAY_LEGACY on post-cutover orders, journaled; the only payment_method write the takeover makes, never an ownership decision',
 );
 
@@ -226,6 +232,7 @@ $ownership_sites = array(
     'src/Subscription/Cron/Scheduler.php' => array('get_payment_method()' => array('captured_for_check')),
     'src/Takeover/StaleGatewayChoice.php' => array("['payment_method']" => array_fill(0, 3, 'stale_choice_translation')),
     'src/Takeover/BackSync.php' => array('get_payment_method()' => array('rollback_repoint')),
+    'src/Takeover/FreshInstall.php' => array("'_payment_method'" => array('install_classification')),
 );
 
 /**
@@ -790,7 +797,8 @@ if (!$child) {
 
 $scan = tic_scan($scan_root, $not_persisted);
 if (!$child) {
-    tic_assert(in_array('supcheckout.php', $scan['files']['php'], true) && in_array('UPayments.php', $scan['files']['php'], true), 'bootstrap and transitional shim are scanned');
+    // The transitional UPayments.php shim was removed (S2); it is still scanned if it ever returns.
+    tic_assert(in_array('supcheckout.php', $scan['files']['php'], true) && !in_array('UPayments.php', $scan['files']['php'], true) && !is_file($scan_root . '/UPayments.php'), 'bootstrap is scanned and no root UPayments.php ships');
     tic_assert(in_array(TIC_REGISTRY, $scan['files']['php'], true) && count($scan['files']['php']) >= 60, 'src/ and templates/ are scanned (' . count($scan['files']['php']) . ' PHP files)');
     tic_assert(count($scan['files']['js']) >= 4, 'assets/js is scanned (' . count($scan['files']['js']) . ' JS files)');
 }

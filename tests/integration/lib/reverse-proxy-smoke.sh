@@ -63,15 +63,26 @@ if [[ -z "$status_url" ]]; then
   status_url="$origin/"
 fi
 
-echo "PROXY_SMOKE: origin callback no-cache"
-curl -sS -D /tmp/r6-origin-cb.hdr -o /tmp/r6-origin-cb.body --max-time 20 \
-  "$callback_url?wc_order_id=1&track_id=x&requested_order_id=x" || true
-echo '--- origin callback headers ---'
-cat /tmp/r6-origin-cb.hdr || true
-if ! grep -qiE 'Cache-Control:.*(no-cache|no-store|must-revalidate)' /tmp/r6-origin-cb.hdr; then
-  echo "FAIL: origin callback missing explicit no-cache Cache-Control"
-  exit 1
+# WordPress.org readiness B3: R6_CALLBACK_URL is the route this store builds its Charge
+# URLs on (`supcheckout` on the fresh install a clean activation makes); the permanent
+# wc_upayments route (R6_LEGACY_CALLBACK_URL) must keep the same no-cache policy.
+callback_urls=("$callback_url")
+legacy_callback_url="${R6_LEGACY_CALLBACK_URL:-}"
+if [[ -n "$legacy_callback_url" && "$legacy_callback_url" != "$callback_url" ]]; then
+  callback_urls+=("$legacy_callback_url")
 fi
+
+for origin_callback in "${callback_urls[@]}"; do
+  echo "PROXY_SMOKE: origin callback no-cache ($origin_callback)"
+  curl -sS -D /tmp/r6-origin-cb.hdr -o /tmp/r6-origin-cb.body --max-time 20 \
+    "$origin_callback?wc_order_id=1&track_id=x&requested_order_id=x" || true
+  echo '--- origin callback headers ---'
+  cat /tmp/r6-origin-cb.hdr || true
+  if ! grep -qiE 'Cache-Control:.*(no-cache|no-store|must-revalidate)' /tmp/r6-origin-cb.hdr; then
+    echo "FAIL: origin callback missing explicit no-cache Cache-Control ($origin_callback)"
+    exit 1
+  fi
+done
 
 echo "PROXY_SMOKE: request through forged-forward proxy"
 code=$(curl -sS -o /tmp/r6-proxy-body.html -w '%{http_code}' --max-time 20 "$base/wp-login.php" || echo 000)

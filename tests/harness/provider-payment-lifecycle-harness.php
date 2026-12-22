@@ -1065,6 +1065,27 @@ namespace {
     ok(isset($order->notes[0]) && strpos($order->notes[0], '<a') === false, 'R2b exhaustion note never carries markup from a callback track');
     ok(isset($order->notes[0]) && strpos($order->notes[0], '&lt;a/href=//evil.example&gt;') !== false, 'R2b exhaustion note shows the track as escaped text');
 
+    // I-6: the callback boundary accepts exactly the track IDs StatusVerifier can ask
+    // UPayments about (StatusVerifier::TRACK_ID_PATTERN). A dot-segment track with a
+    // matching requested_order_id is refused before anything is written: no callback
+    // limiter, no sweep cursor, no reconciliation, no egress. (Characterized first:
+    // before I-6 the same track was accepted and wrote both metas.)
+    list($gateway, $order) = reset_fixture(599);
+    $dot_track = 'track..599';
+    $remote_calls_before = \Simplixi\SUPCheckout\Payment\state()['remote_get_calls'];
+    same(private_call(PaymentLifecycle::class, 'parse_track_id', array($dot_track)), null, 'I-6 parse_track_id refuses a dot-segment track');
+    PaymentLifecycle::route_callback($gateway, $order, $dot_track, 'merchant-order-599', 'webhook');
+    ok(!array_key_exists('_simplixpay_upayments_unverified_track_v1', $order->meta), 'I-6 a dot-segment track is never stored as the sweep cursor');
+    ok(!array_key_exists('_simplixpay_upayments_callback_lookups_v1', $order->meta), 'I-6 a dot-segment track writes no callback limiter');
+    same(\Simplixi\SUPCheckout\Payment\state()['scheduled'], array(), 'I-6 a dot-segment track schedules no reconciliation');
+    same(\Simplixi\SUPCheckout\Payment\state()['remote_get_calls'], $remote_calls_before, 'I-6 a dot-segment track never reaches UPayments');
+    foreach (array('track/599', 'track%2e599', '-track', 'track 599', str_repeat('a', 256)) as $refused_track) {
+        same(private_call(PaymentLifecycle::class, 'parse_track_id', array($refused_track)), null, 'I-6 parse_track_id refuses ' . substr($refused_track, 0, 12));
+    }
+    foreach (array('track-599', 'TRACK_599', '0', str_repeat('a', 255)) as $accepted_track) {
+        same(private_call(PaymentLifecycle::class, 'parse_track_id', array($accepted_track)), $accepted_track, 'I-6 parse_track_id keeps ' . substr($accepted_track, 0, 12));
+    }
+
     // R4: races between provider verification and the order lock. The mutator runs
     // just before OrderLock's INSERT, i.e. after this callback verified its track.
     // R4a: another track completes the order first; this second CAPTURED is a

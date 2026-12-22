@@ -17,7 +17,12 @@
 #                       the official plugin's raw cURL can never reach the provider
 #   start-server        serve the store on http://127.0.0.1:8080 (PHP built-in server)
 #   phase <name>        run one TakeoverMatrixTest.php phase
-#   interrupted-run     kill `run` mid copy batch (SIGKILL), check, then resume it
+#   interrupted-run     kill `run` mid copy batch (SIGKILL), check, then resume it until it
+#                       stops before the cutover because the official plugin is active
+#                       (exit 2: SUPCheckout never deactivates it, WordPress.org B1)
+#   official <action>   the administrator's own `wp plugin activate|deactivate upayments`,
+#                       as a user would on the Plugins screen
+#   run                 `wp supcheckout takeover run --yes`, which must exit 0
 #   webhook             two legacy-route deliveries and one on the new route
 #
 # Requires GITHUB_WORKSPACE, SUPCHECKOUT_MATRIX_DIR, RUNNER_TEMP; WP_CLI_BIN optional.
@@ -72,7 +77,7 @@ case "$step" in
     ;;
 
   sinkhole)
-    hosts=(upayments.com www.upayments.com api.upayments.com apiv2api.upayments.com sandboxapi.upayments.com uapi.upayments.com sandbox.upayments.com)
+    hosts=(upayments.com www.upayments.com api.upayments.com apiv2api.upayments.com sandboxapi.upayments.com uapi.upayments.com sandbox.upayments.com beta-apiv2api.upayments.com)
     for host in "${hosts[@]}"; do
       printf '0.0.0.0 %s\n:: %s\n' "$host" "$host" | sudo tee -a /etc/hosts >/dev/null
     done
@@ -116,26 +121,48 @@ case "$step" in
 
   interrupted-run)
     set +e
-    SUPCHECKOUT_MATRIX_KILL_AFTER_COPIES=57 "$wp_cli" supcheckout takeover run --yes --deactivate-official --path="$wp_root"
+    SUPCHECKOUT_MATRIX_KILL_AFTER_COPIES=57 "$wp_cli" supcheckout takeover run --yes --path="$wp_root"
     code=$?
     set -e
     echo "MATRIX: killed run exited $code"
     [[ "$code" -eq 137 ]] || { echo "Expected the copy runner to be SIGKILLed (137), got $code" >&2; exit 71; }
     phase killed
     # The killed runner's lock only expires after CopyRunner::LOCK_TTL; `run` waits for it
-    # (exit 4 means it is still busy: rerun later, as an operator would).
+    # (exit 4 means it is still busy: rerun later, as an operator would). The resumed run
+    # copies and verifies, then stops before the cutover with exit 2 and the Plugins-screen
+    # instruction: the official plugin is still active and SUPCheckout never deactivates it.
     for attempt in 1 2 3; do
       set +e
-      "$wp_cli" supcheckout takeover run --yes --deactivate-official --path="$wp_root"
+      out="$("$wp_cli" supcheckout takeover run --yes --path="$wp_root" 2>&1)"
       code=$?
       set -e
+      printf '%s\n' "$out"
       echo "MATRIX: resumed run attempt $attempt exited $code"
-      if [[ "$code" -eq 0 ]]; then
+      if [[ "$code" -eq 2 ]]; then
+        grep -qF 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen' <<<"$out" || { echo 'The blocked run did not say how to continue' >&2; exit 76; }
+        "$wp_cli" plugin is-active upayments --path="$wp_root" || { echo 'The blocked run changed the official plugin activation' >&2; exit 77; }
         exit 0
       fi
       [[ "$code" -eq 4 ]] || exit "$code"
     done
     exit 72
+    ;;
+
+  official)
+    action="${1:-}"
+    [[ "$action" == 'activate' || "$action" == 'deactivate' ]] || { echo "Usage: $0 official <wordpress-path> activate|deactivate" >&2; exit 64; }
+    wp plugin "$action" upayments
+    if [[ "$action" == 'activate' ]]; then
+      wp plugin is-active upayments || { echo 'The official plugin is not active' >&2; exit 78; }
+    elif wp plugin is-active upayments; then
+      echo 'The official plugin is still active' >&2
+      exit 78
+    fi
+    echo "MATRIX: the administrator ran wp plugin $action upayments"
+    ;;
+
+  run)
+    wp supcheckout takeover run --yes
     ;;
 
   webhook)

@@ -108,7 +108,7 @@ if (preg_match("/public const VERSION = '([^']+)';/", $identity, $matches) === 1
 }
 release_assert($version !== '', 'release version is readable from canonical identity');
 release_assert(strpos($identity, "public const MAIN_FILE = 'supcheckout.php';") !== false, 'canonical identity names the supcheckout.php bootstrap');
-release_assert(strpos($identity, "public const LEGACY_MAIN_FILE = 'UPayments.php';") !== false, 'pre-rename UPayments.php main file stays recorded as legacy identity');
+release_assert(strpos($identity, "public const LEGACY_MAIN_FILE = 'UPayments.php';") !== false, 'pre-rename UPayments.php main file stays recorded as historical identity');
 release_assert(strpos($identity, "public const TARGET_MAIN_FILE = 'supcheckout.php';") !== false, 'packaging target main file remains supcheckout.php');
 
 // Sub-project 0a Task 9: the changelog records the main-file rename, the automatic
@@ -218,6 +218,11 @@ release_assert(strpos($workflow, 'cmp "$CANONICAL_SIDECAR" windows/Windows.zip.s
 release_assert(strpos($workflow, 'cmp "$CANONICAL_MANIFEST" linux/Linux.manifest.sha256') !== false, 'release workflow binds Linux manifest to canonical artifact');
 release_assert(strpos($workflow, 'cmp "$CANONICAL_MANIFEST" windows/Windows.manifest.sha256') !== false, 'release workflow binds Windows manifest to canonical artifact');
 release_assert(strpos($workflow, 'CROSS_PLATFORM_RESULT:') !== false, 'Release Gate consumes cross-platform determinism result');
+// WordPress.org readiness B3 (final review F3): the built ZIP is also certified as a fresh install.
+release_assert(strpos($workflow, "  packaged-fresh-install:\n") !== false, 'release workflow installs the built ZIP on a clean store as a fresh install');
+release_assert(preg_match('/packaged-fresh-install:.*?Activate packaged SUPCheckout on the clean store.*?SUPCHECKOUT_CERT_STORE: fresh\n\s+run: [^\n]*FreshInstallRuntimeTest\.php.*?PersonalDataTest\.php.*?\n  package-identity-migration:/s', $workflow) === 1, 'packaged fresh install runs FreshInstallRuntimeTest (fresh) and PersonalDataTest');
+release_assert(strpos($workflow, 'needs: [artifact-build, cross-platform-determinism, packaged-runtime, packaged-fresh-install, package-identity-migration]') !== false, 'Release Gate needs the packaged fresh install');
+release_assert(strpos($workflow, 'test "$PACKAGED_FRESH_INSTALL_RESULT" = "success"') !== false, 'Release Gate requires the packaged fresh install to succeed');
 
 if ($version !== '') {
     $tmp = sys_get_temp_dir() . '/supcheckout-release-' . getmypid() . '-' . substr(hash('sha256', __FILE__), 0, 8);
@@ -267,33 +272,30 @@ if ($version !== '') {
                 }
                 release_assert($safe, 'independent inspector sees one canonical SUPCheckout package root');
                 release_assert(in_array($prefix . 'supcheckout.php', $names, true), 'canonical package ships the supcheckout.php bootstrap');
-                release_assert(in_array($prefix . 'UPayments.php', $names, true), 'canonical package ships the transitional UPayments.php basename-migration shim');
-                release_assert(in_array($prefix . 'src/Bootstrap/BasenameMigration.php', $names, true), 'canonical package ships the basename migration the shim requires');
-                $shim = $zip->getFromName($prefix . 'UPayments.php');
-                $shim = is_string($shim) ? $shim : '';
-                release_assert($shim !== '' && stripos($shim, 'Plugin Name:') === false, 'packaged shim has no Plugin Name header, so WordPress never lists a second plugin');
-                release_assert($shim !== '' && count(preg_split('/\r\n|\n|\r/', rtrim($shim, "\r\n"))) <= 12, 'packaged shim is at most 12 lines');
-                release_assert(strpos($shim, "defined('ABSPATH') || exit;") !== false, 'packaged shim exits on direct access');
-                $shim_requires = array();
-                preg_match_all('/\b(?:require|require_once|include|include_once)\b\s*\(?\s*([^;]+);/', $shim, $shim_matches);
-                foreach ($shim_matches[1] as $shim_target) {
-                    $shim_requires[] = trim($shim_target, " \t()");
+                // S2 (WordPress.org readiness): the transitional shim and its basename migration
+                // are gone; no packaged file is named like the official plugin's main file.
+                $official_named = array();
+                foreach ($names as $name) {
+                    if (strcasecmp(basename($name), 'UPayments.php') === 0) {
+                        $official_named[] = $name;
+                    }
                 }
-                release_assert(
-                    $shim_requires === array("__DIR__ . '/src/Bootstrap/BasenameMigration.php'", "__DIR__ . '/supcheckout.php'"),
-                    'packaged shim requires only src/Bootstrap/BasenameMigration.php and then supcheckout.php'
-                );
+                release_assert($official_named === array(), 'canonical package ships no file named UPayments.php');
+                release_assert(!in_array($prefix . 'src/Bootstrap/BasenameMigration.php', $names, true), 'canonical package ships no basename migration');
                 release_assert(in_array($prefix . 'readme.txt', $names, true), 'canonical package contains WordPress.org readme');
                 release_assert(!in_array($prefix . 'composer.json', $names, true), 'canonical package excludes Composer controls');
                 // A4-01 (U7): the bundled translations the Domain Path header names.
-                $language_files = array('supcheckout.pot', 'supcheckout-ar.po', 'supcheckout-ar.mo');
-                // The admin script translations, named by md5 of each script's package path.
-                foreach (array('assets/admin/build/app.js', 'assets/admin/build/chunks/command-palette.5850d7b4.js') as $translated_script) {
-                    $language_files[] = 'supcheckout-ar-' . md5($translated_script) . '.json';
-                }
-                foreach ($language_files as $language_file) {
+                foreach (array('supcheckout.pot', 'supcheckout-ar.po', 'supcheckout-ar.mo') as $language_file) {
                     release_assert(in_array($prefix . 'languages/' . $language_file, $names, true), 'canonical package ships the bundled translation file: ' . $language_file);
                 }
+                // S6: the admin bundle is not shipped, so neither are its script translations.
+                $script_translations = array();
+                foreach ($names as $name) {
+                    if (preg_match('#^' . preg_quote($prefix, '#') . 'languages/supcheckout-[a-z_A-Z]+-[0-9a-f]{32}\.json$#', $name) === 1) {
+                        $script_translations[] = $name;
+                    }
+                }
+                release_assert($script_translations === array(), 'canonical package ships no admin script translation JSON (S6)');
 
                 $contains_screenshots = false;
                 foreach ($names as $name) {
@@ -304,10 +306,16 @@ if ($version !== '') {
                 }
                 release_assert(!$contains_screenshots, 'canonical package excludes WordPress.org screenshot source material');
 
-                foreach (array('app.js', 'app.asset.json', 'app.css', 'app-rtl.css', 'THIRD-PARTY-NOTICES.txt') as $admin_build_file) {
-                    release_assert(in_array($prefix . 'assets/admin/build/' . $admin_build_file, $names, true), 'canonical package ships the committed admin build: ' . $admin_build_file);
+                // S6 (WordPress.org readiness): the admin React bundle is not wired into any screen
+                // until Sub-project 2, so neither its build nor its source ships. Admin UI
+                // certification still builds and tests it from the repository.
+                $admin_entries = array();
+                foreach ($names as $name) {
+                    if (strpos($name, $prefix . 'assets/admin/') === 0) {
+                        $admin_entries[] = $name;
+                    }
                 }
-                release_assert(in_array($prefix . 'assets/admin/src/app/index.tsx', $names, true), 'canonical package ships the human-readable admin source');
+                release_assert($admin_entries === array(), 'canonical package ships nothing under assets/admin/ (S6)');
                 $admin_dev_entries = array();
                 foreach ($names as $name) {
                     $rel = substr($name, strlen($prefix));
@@ -399,6 +407,24 @@ if ($version !== '') {
             release_assert(
                 $stray_code !== 0 && strpos($stray_output, 'Unexpected file in languages/: languages/x.php') !== false,
                 'verifier rejects a stray languages/x.php through the languages/ suffix rule: ' . $stray_output
+            );
+        }
+
+        // S6: a script-translation JSON whose script is not shipped is rejected by name.
+        $orphan_name = 'supcheckout/languages/supcheckout-ar-' . md5('assets/admin/build/app.js') . '.json';
+        $orphan_script = $tmp . '/orphan-json.py';
+        $orphan_zip = $tmp . '/orphan-json/' . $zip_name;
+        @mkdir(dirname($orphan_zip), 0777, true);
+        $orphan_output = '';
+        $orphan_ready = false !== file_put_contents($orphan_script, str_replace('supcheckout/languages/x.php', $orphan_name, (string) file_get_contents($stray_script)))
+            && 0 === release_run('python3 ' . escapeshellarg($orphan_script) . ' ' . escapeshellarg($first_zip) . ' ' . escapeshellarg($orphan_zip), $orphan_output)
+            && release_rewrite_evidence_for_zip($orphan_zip, $orphan_zip . '.sha256', dirname($orphan_zip) . '/' . $manifest_name);
+        release_assert($orphan_ready, 'negative probe creates a deterministic artifact with an admin script translation: ' . $orphan_output);
+        if ($orphan_ready) {
+            $orphan_code = release_run('cd ' . escapeshellarg($root) . ' && bash scripts/verify-release.sh ' . escapeshellarg($orphan_zip), $orphan_output);
+            release_assert(
+                $orphan_code !== 0 && strpos($orphan_output, 'Script translation for a script that is not shipped') !== false,
+                'verifier rejects a script translation for a script that is not shipped: ' . $orphan_output
             );
         }
     }

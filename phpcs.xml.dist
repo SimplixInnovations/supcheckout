@@ -20,6 +20,9 @@
     <file>src/Provider/RequestSigner.php</file>
     <file>src/Provider/SigningDiagnostics.php</file>
     <file>src/Provider/SigningSecret.php</file>
+    <file>src/Privacy/PersonalData.php</file>
+    <file>src/Privacy/PersonalDataStore.php</file>
+    <file>src/Privacy/WordPressPersonalDataStore.php</file>
     <file>src/Admin/GatewaySettings.php</file>
     <file>src/Admin/AdminAssets.php</file>
     <file>src/Gateway/Availability.php</file>
@@ -32,7 +35,6 @@
     <file>src/Release/Identity.php</file>
     <file>src/Autoloader.php</file>
     <file>src/Plugin.php</file>
-    <file>src/Bootstrap/BasenameMigration.php</file>
     <file>src/Bootstrap/Requirements.php</file>
     <file>src/Bootstrap/WooCommerceDeclarations.php</file>
     <file>src/Blocks/PaymentMethodRegistration.php</file>
@@ -42,7 +44,8 @@
     <file>src/Migration/MigrationSettings.php</file>
     <file>src/Migration/MigrationBootstrap.php</file>
     <file>src/Subscription/Composition.php</file>
-    <file>src/Subscription/WCProductCustomType.php</file>
+    <file>src/Subscription/ProductType.php</file>
+    <file>src/Subscription/LegacyProductType.php</file>
     <file>src/Migration/MigrationCliCommand.php</file>
     <file>src/Migration/MigrationAdmin.php</file>
     <file>src/Migration/MigrationPreflight.php</file>
@@ -79,10 +82,12 @@
     <file>src/Takeover/CliCommands.php</file>
     <file>src/Takeover/Cli.php</file>
     <file>src/Takeover/PausedBoot.php</file>
+    <file>src/Takeover/PluginsScreen.php</file>
     <file>src/Takeover/FinalizeStore.php</file>
     <file>src/Takeover/FinalizeRemoval.php</file>
     <file>src/Takeover/Finalize.php</file>
     <file>src/Takeover/FinalizeCommand.php</file>
+    <file>src/Takeover/FreshInstall.php</file>
     <file>src/Takeover/Onboarding/Outcome.php</file>
     <file>src/Takeover/Onboarding/Onboarding.php</file>
     <file>src/Takeover/Onboarding/Lines.php</file>

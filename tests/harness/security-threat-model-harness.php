@@ -133,7 +133,9 @@ sec_assert(strpos($gateway, 'get_post_meta($order_id, "UPayments_WHS"') === fals
 // SEC-02: subscription mutations must be POST + owner + nonce + subscription preflight.
 sec_assert(strpos($subscription_actions, "\$method = isset(\$_SERVER['REQUEST_METHOD'])") !== false, 'subscription handler checks request method');
 sec_assert(strpos($subscription_actions, "\$method !== 'POST'") !== false, 'subscription mutation rejects non-POST requests');
-sec_assert(strpos($subscription_actions, "isset(\$_POST['upay_action'])") !== false, 'subscription mutation reads action from POST');
+// WordPress.org readiness B3: the field name comes from Keys (upay_action until the switch).
+sec_assert(strpos($subscription_actions, 'foreach (Keys::subscription_action_fields() as $field)') !== false
+    && strpos($subscription_actions, 'if (isset($_POST[$field])) {') !== false, 'subscription mutation reads action from POST');
 sec_assert(strpos($subscription_actions, "isset(\$_POST['order_id'])") !== false, 'subscription mutation reads order id from POST');
 sec_assert(strpos($subscription_presentation, "wp_nonce_field('upay_unsubscribe_' . \$order->get_id(), '_wpnonce', false)") !== false, 'unsubscribe form emits POST nonce field');
 sec_assert(strpos($subscription_presentation, "wp_nonce_field('upay_' . \$action . '_' . \$order->get_id(), '_wpnonce', false)") !== false, 'pause/resume form emits POST nonce field');
@@ -198,7 +200,11 @@ sec_assert(strpos(sec_source('src/Provider/RequestSigner.php'), 'self::is_reject
     && strpos(sec_source('src/Provider/RequestSigner.php'), "return is_string(\$value) && in_array(strtolower(trim(\$value)), self::REJECTION_VALUES, true);") !== false
     && strpos(sec_source('src/Provider/RequestSigner.php'), "private const REJECTION_VALUES = array('invalid_signature', 'invalid signature');") !== false
     && preg_match('/\b(strpos|stripos|str_contains|strstr|stristr|preg_match)\s*\(\s*\$(body|value)/', sec_source('src/Provider/RequestSigner.php')) === 0, 'a signature refusal is a whole error-code value (INVALID_SIGNATURE or the observed "Invalid signature", trimmed, case-insensitive), never a substring of the body');
-sec_assert(strpos($status_verifier, "private const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';") !== false, 'an unauthenticated track ID cannot add path segments to the signed status request');
+sec_assert(strpos($status_verifier, "public const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';") !== false, 'an unauthenticated track ID cannot add path segments to the signed status request');
+// I-6: the callback boundary shares the status path's pattern, so a track the status path
+// refuses is never stored as a sweep cursor or counted by the callback limiter.
+sec_assert(strpos($lifecycle, 'preg_match(StatusVerifier::TRACK_ID_PATTERN, $value) !== 1') !== false
+    && substr_count($lifecycle . $status_verifier, "'/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/'") === 1, 'the callback parses track IDs with the one shared StatusVerifier pattern, never a copy');
 sec_assert(strpos($migration_admin, "current_user_can(self::CAPABILITY)") !== false, 'migration admin retains capability authorization');
 sec_assert(strpos($migration_admin, "check_admin_referer(self::NONCE_ACTION, self::NONCE_FIELD)") !== false, 'migration admin retains action-and-field CSRF nonce verification');
 

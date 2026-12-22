@@ -20,7 +20,10 @@ $settings = array(
     'hmac_signature_key' => 'certification-hmac-secret',
     'currency' => 'KWD',
 );
-update_option('woocommerce_upayments_settings', $settings);
+// WordPress.org readiness B3: the settings this store reads first (woocommerce_supcheckout_settings
+// on the fresh install a clean activation makes), never a legacy fallback.
+$keys = '\\Simplixi\\SUPCheckout\\Takeover\\Keys';
+update_option($keys::settings_option_names()[0], $settings);
 update_option('woocommerce_currency', 'KWD');
 update_option('woocommerce_coming_soon', 'no');
 wp_cache_flush();
@@ -93,9 +96,11 @@ if ($blocks_id <= 0) {
 }
 $blocks_url = get_permalink($blocks_id);
 
-$callback_url = function_exists('WC') && WC() && method_exists(WC(), 'api_request_url')
-    ? WC()->api_request_url('wc_upayments')
-    : $base . '/wc-api/wc_upayments/';
+// The route this store builds its Charge URLs on, and the permanent wc_upayments route.
+$route = $keys::callback_route();
+$has_api_url = function_exists('WC') && WC() && method_exists(WC(), 'api_request_url');
+$callback_url = $has_api_url ? WC()->api_request_url($route) : $base . '/wc-api/' . $route . '/';
+$legacy_callback_url = $has_api_url ? WC()->api_request_url('wc_upayments') : $base . '/wc-api/wc_upayments/';
 
 $status_url = $base . '/index.php?rest_route=/supcheckout/v1/order-status';
 
@@ -106,6 +111,8 @@ $exports = array(
     'R6_CLASSIC_CHECKOUT_URL' => (string) $classic_url,
     'R6_BLOCKS_CHECKOUT_URL' => (string) $blocks_url,
     'R6_CALLBACK_URL' => (string) $callback_url,
+    'R6_LEGACY_CALLBACK_URL' => (string) $legacy_callback_url,
+    'R6_GATEWAY_ID' => (string) $keys::gateway_id(),
     'R6_STATUS_URL' => (string) $status_url,
     'R6_PRODUCT_URL' => (string) $product_url,
     'R6_IS_RTL' => function_exists('is_rtl') && is_rtl() ? '1' : '0',

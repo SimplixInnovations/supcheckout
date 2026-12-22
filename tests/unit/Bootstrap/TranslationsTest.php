@@ -141,6 +141,25 @@ final class TranslationsTest extends TestCase {
             if ('' === $original) {
                 continue;
             }
+            if (str_contains($original, "\0")) {
+                // A plural (_n): Arabic has six forms, and the one and two forms may spell the
+                // number out. Every form uses only the source's placeholders, and the general
+                // (last) form keeps all of them.
+                $sources = explode("\0", $original);
+                preg_match_all($pattern, end($sources), $want);
+                $want = array_values(array_unique($want[0]));
+                sort($want);
+                $forms = explode("\0", $translation);
+                foreach ($forms as $form) {
+                    preg_match_all($pattern, $form, $have);
+                    self::assertSame(array(), array_diff($have[0], $want), 'no foreign placeholder in a plural form of: ' . $original);
+                }
+                preg_match_all($pattern, end($forms), $last);
+                $last = array_values(array_unique($last[0]));
+                sort($last);
+                self::assertSame($want, $last, 'the general plural form keeps every placeholder of: ' . $original);
+                continue;
+            }
             preg_match_all($pattern, $original, $want);
             sort($want[0]);
             preg_match_all($pattern, $translation, $have);

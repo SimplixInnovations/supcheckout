@@ -1082,6 +1082,8 @@ arch2_assert(!arch2_has_namespace_declaration($gatewayTokens), 'legacy main file
 arch2_assert(
     $pluginBoot['found']
         && $compactBody($pluginBoot['body']) === 'if(self::$main_file!==null){return;}self::$main_file=(string)$main_file;'
+            // WordPress.org readiness B3: classify a site without a takeover record before any Keys read.
+            . 'FreshInstall::boot();'
             // A4-01 (U7): the bundled-translation fallback, first so every later string resolves.
             . 'Translations::register(self::$main_file);'
             . 'GatewayRegistration::register();'
@@ -1095,15 +1097,17 @@ arch2_assert(
             . 'RestRoutes::register();'
             // 0b Task 9: `wp supcheckout takeover`, registered only under WP-CLI.
             . 'TakeoverCli::register();'
-            // Hardening T2 (A5-01): refuse reactivating the official plugin on a switched store.
+            // Hardening T2 (A5-01), retargeted by WordPress.org B1: stop the own sweep when UPayments is activated.
             . 'ReactivationGuard::register(self::$main_file);'
             // UPayments request signing: the missing-secret / rejected-signature store notice,
             // cleared by any gateway settings option write (SigningDiagnostics::register()).
             . 'SigningDiagnostics::register();'
+            // WordPress.org readiness (Privacy): the personal data exporter and eraser.
+            . 'PersonalData::register();'
             // A3-08 (U8): the deactivation cleanup, named by ::class so it loads only on deactivation.
             . 'register_deactivation_hook(self::$main_file,array(Deactivation::class,deactivate));'
             . 'self::load_runtime(self::$main_file);',
-    'Plugin::boot is the idempotent composition root that first registers the bundled-translation fallback, then the gateway bindings and, in main-file order, every former main-file hook, then the takeover copy runner, the onboarding driver, the admin REST routes and CLI, then the official-reactivation guard, then the request-signing notice, then the deactivation cleanup, then loads the former main-file runtime'
+    'Plugin::boot is the idempotent composition root that first classifies a fresh install, then registers the bundled-translation fallback, then the gateway bindings and, in main-file order, every former main-file hook, then the takeover copy runner, the onboarding driver, the admin REST routes and CLI, then the official-reactivation guard, then the request-signing notice, then the personal data exporter and eraser, then the deactivation cleanup, then loads the former main-file runtime'
 );
 // The former main-file runtime block (constants, ordered loads, release constants) is pinned
 // exactly: before Task 5 the main-file byte ratchet guarded it, so a dropped or reordered

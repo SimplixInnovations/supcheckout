@@ -85,7 +85,7 @@ function wp_nonce_field($action, $name, $referer = true) { echo 'NONCE:' . esc_h
 function add_query_arg($key = null, $value = null) { return 'https://example.test/account/orders/'; }
 function selected($selected, $current = true, $echo = true) { $out = (string) $selected === (string) $current ? ' selected="selected"' : ''; if ($echo) { echo $out; } return $out; }
 
-// Presentation::register_product_class() requires src/Subscription/WCProductCustomType.php,
+// Presentation::register_product_class() requires src/Subscription/ProductType.php (B3),
 // which opens with `defined( 'ABSPATH' ) || exit;`. Without this definition the process
 // exits silently with status 0 after the first assertion and the rest never run.
 if (!defined('ABSPATH')) {
@@ -118,6 +118,7 @@ $expected_hooks = array(
     array('filter', 'product_type_selector', array($t, 'addCustomProductType'), 10, 1),
     array('filter', 'woocommerce_product_class', array($t, 'mapCustomProductClass'), 10, 2),
     array('action', 'woocommerce_custom_type_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
+    array('action', 'woocommerce_supcheckout_subscription_add_to_cart', 'woocommerce_simple_add_to_cart', 30, 1),
     array('action', 'admin_footer', array($t, 'customProductTypes'), 10, 1),
     array('filter', 'woocommerce_product_data_tabs', array($t, 'addCustomDataTab'), 10, 1),
     array('action', 'woocommerce_product_data_panels', array($t, 'addCustomDataPanel'), 10, 1),
@@ -139,10 +140,14 @@ a4_same($expected_hooks, $a4_hooks, 'complete product/account/admin presentation
 
 // Product type and admin schema remain exact.
 Presentation::register_product_class();
-a4_assert(class_exists('WCProductCustomType'), 'legacy global custom product class remains loadable');
-a4_same('custom_type', (new WCProductCustomType())->get_type(), 'legacy custom product type identity is preserved');
+// WordPress.org readiness B3: the global WCProductCustomType became namespaced classes.
+a4_assert(class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class), 'legacy custom product class remains loadable (namespaced)');
+a4_assert(!class_exists('WCProductCustomType', false), 'no global product class is declared');
+a4_same('custom_type', (new \Simplixi\SUPCheckout\Subscription\LegacyProductType())->get_type(), 'legacy custom product type identity is preserved');
+a4_same('supcheckout_subscription', (new \Simplixi\SUPCheckout\Subscription\ProductType())->get_type(), 'fresh-install product type identity is exact');
 a4_same(array('simple' => 'Simple', 'custom_type' => 'Subscription Product'), Presentation::add_custom_product_type(array('simple' => 'Simple')), 'product selector label and key are preserved');
-a4_same('WCProductCustomType', Presentation::map_custom_product_class('WC_Product_Simple', 'custom_type'), 'custom product class mapping is preserved');
+a4_same(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class, Presentation::map_custom_product_class('WC_Product_Simple', 'custom_type'), 'custom product class mapping is preserved');
+a4_same(\Simplixi\SUPCheckout\Subscription\ProductType::class, Presentation::map_custom_product_class('WC_Product_Simple', 'supcheckout_subscription'), 'fresh-install product class mapping is exact');
 a4_same('OtherClass', Presentation::map_custom_product_class('OtherClass', 'simple'), 'unrelated product classes remain unchanged');
 a4_same(array(
     'label' => 'Custom Settings', 'target' => 'custom_product_data_panel',
@@ -153,7 +158,8 @@ a4_output(array(Presentation::class, 'add_custom_data_panel'));
 a4_same(array(
     'id' => '_custom_field_id', 'label' => 'Custom Field', 'placeholder' => 'Enter value here',
     'desc_tip' => 'true', 'description' => 'This is a description of the field.',
-), $a4_field_args, 'complete custom product field schema is preserved');
+    'value' => '',
+), $a4_field_args, 'complete custom product field schema is preserved (value read through Keys)');
 $product_js = a4_output(array(Presentation::class, 'custom_product_types'));
 a4_assert(strpos($product_js, '.options_group.pricing') !== false && strpos($product_js, '.show_if_simple') !== false, 'custom product admin visibility selectors are preserved');
 
@@ -305,7 +311,7 @@ a4_assert(strpos($composition, 'register_presentation_hooks') !== false && strpo
 // Hardening batch 6 (A6-06) re-pinned both after runtime-neutral PHPStan edits: PHPDoc on
 // the by-reference cleanup variables, one reasoned @phpstan-ignore, and the removal of
 // branches the native ?DateTime / array parameter types make unreachable.
-a4_same('1fd3b6ba192ebef345ab05eb697063bdccf44ffc', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
+a4_same('0bf3e59b9a1201ad4d093aea7096cf8959ba2400', a4_git_blob_sha($root . '/src/Subscription/Cron/Scheduler.php'), 'protected Scheduler blob matches the reviewed blob');
 a4_same('34974720b22b668d230e045b2313ca4ec0cc20cc', a4_git_blob_sha($root . '/src/Subscription/Cron/CycleClaim.php'), 'protected CycleClaim blob remains exact');
 
 echo "\nArchitecture Subscription Presentation: {$pass} PASS / {$fail} FAIL\n";

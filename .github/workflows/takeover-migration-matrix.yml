@@ -12,9 +12,14 @@ name: Takeover Migration Matrix
 # WCML dimension: WPML/WCML are paid and licensed and are never installed in CI (AGENTS.md).
 # The HPOS cells seed WCML's gateway-restriction option shapes and assert the takeover's
 # actual contract for them (reported by Preflight for review, never written, journaled or
-# restored); the legacy cells run without them. 4 refs x 2 storage modes covers WCML on and
-# off for every ref and both storage modes for every ref in 8 cells instead of 16. Real WCML
+# restored); the legacy cells run without them. 5 refs x 2 storage modes covers WCML on and
+# off for every ref and both storage modes for every ref in 10 cells instead of 20. Real WCML
 # is covered by the owner's staging rehearsal (the staging store runs WPML/WCML).
+#
+# Official-plugin activation: SUPCheckout never deactivates or activates the official plugin
+# (WordPress.org readiness B1). The administrator does, as on the Plugins screen, with
+# `wp plugin deactivate|activate upayments` in its own step (takeover-matrix.sh official);
+# a switch run while it is active stops before the cutover (exit 2) and rerunning continues.
 #
 # Provider traffic: none. Every UPayments host is sinkholed in /etc/hosts (the official
 # plugin calls the provider with raw cURL), and tests/integration/fixtures/
@@ -80,13 +85,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [V2.0.5, upayments-V2.2.1, '3.0.0', '3.1.1']
+        ref: [V2.0.5, upayments-V2.2.1, '3.0.0', '3.1.1', '3.2.6']
         storage: [hpos, legacy]
         include:
           # Provenance: github.com/upaymentskwt/woocommerce, resolved with `git ls-remote`
           # on 2026-10-18 (2.x exist only as branches; 3.x are tags). `tree` is the SHA-256 of
           # the sorted `sha256sum` list (text mode) of every file in the codeload archive of that
-          # commit, computed on two machines from independent downloads.
+          # commit, computed on two machines from independent downloads. 3.2.6 (the latest 3.2.x
+          # tag, resolved 2026-12-21; its update checker uses the `woocommerce-upayments` slug and
+          # it writes the `customer_unique_token` user meta) was computed on one machine from a
+          # `git archive` of the tag, with the same digest method reproducing the 3.1.1 pin; the
+          # install step below recomputes it from the codeload archive and refuses a mismatch.
           - ref: V2.0.5
             commit: 830ae6abbe9f8e7a0b0e477db91832705c9dc1de
             tree: 2ece0979458810515c0abc025122e1d26db0152d732b5654a3725b072c7fdf5c
@@ -103,6 +112,10 @@ jobs:
             commit: 0916b6d8b7adcbf02983e534db1c89bf6029f143
             tree: 75cb86737e84f7a81a43b774bc976f0d0bddcc5081eda26deae2b032e810b1d1
             version: '3.1.1'
+          - ref: '3.2.6'
+            commit: 9fd59feb6f2c1e4ac3fa98b97cccec36d63d87f7
+            tree: 9e71b4c38a66d52acb169717480ef63073713fb1f49d5d1d60a7ed664b35b376
+            version: '3.2.6'
           - storage: hpos
             wcml: 'yes'
           - storage: legacy
@@ -193,8 +206,14 @@ jobs:
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
           bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" paused
 
-      - name: 5 + 7. Kill the copy runner mid-batch, then resume run --yes --deactivate-official
+      - name: 5 + 7. Kill the copy runner mid-batch, then resume run --yes (stops before the cutover while the official plugin is active)
         run: bash tests/integration/takeover-matrix.sh interrupted-run "$RUNNER_TEMP/wordpress"
+
+      - name: 5. The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
+
+      - name: 5. Run again, which continues from verified and cuts over
+        run: bash tests/integration/takeover-matrix.sh run "$RUNNER_TEMP/wordpress"
 
       - name: 6. Verify the switched store, a new order and the renewal
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" verify
@@ -206,14 +225,23 @@ jobs:
           bash tests/integration/takeover-matrix.sh webhook "$RUNNER_TEMP/wordpress"
           bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" webhook
 
-      - name: 8. Roll back and reactivate the official plugin
+      - name: 8. Roll back (the official plugin stays inactive)
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rollback
+
+      - name: 8. The administrator activates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" activate
 
       - name: 8. Verify the rolled-back store byte for byte
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rolled_back
 
-      - name: 9. Run again
+      - name: 9. Run again (stops before the cutover while the official plugin is active)
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rerun
+
+      - name: 9. The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
+
+      - name: 9. Run again, which continues from verified and cuts over
+        run: bash tests/integration/takeover-matrix.sh run "$RUNNER_TEMP/wordpress"
 
       - name: 9. Verify the second switch (same result)
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" rerun_verify
@@ -405,12 +433,18 @@ jobs:
       - name: Seed 10,000 official orders
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_seed
 
-      - name: Activate SUPCheckout (paused) and take over within budget, at most 50 orders per batch
+      - name: Activate SUPCheckout (paused) and copy within budget, at most 50 orders per batch
         shell: bash
         run: |
           set -euo pipefail
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
-          bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_run
+          bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_copy
+
+      - name: The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
+
+      - name: Take over within budget (copy + verify + cutover)
+        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_run
 
       - name: Finalize dry run and budgeted rollback at 256M with bounded peak memory
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_walks
@@ -495,8 +529,8 @@ jobs:
           /tmp/wp-cli.phar plugin activate supcheckout --path="$RUNNER_TEMP/wordpress"
           bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_copy
 
-      - name: Retire the official plugin in its own process
-        run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_retire
+      - name: The administrator deactivates the official plugin (WP-CLI, as on the Plugins screen)
+        run: bash tests/integration/takeover-matrix.sh official "$RUNNER_TEMP/wordpress" deactivate
 
       - name: Cut over in one request at 256M with bounded peak memory
         run: bash tests/integration/takeover-matrix.sh phase "$RUNNER_TEMP/wordpress" large_cutover

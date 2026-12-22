@@ -18,7 +18,14 @@
  *   with two renewals on the same billing date (hazard 6). The plan seeds it in every cell
  *   so every cell proves a pre-switch parent renews through SUPCheckout; on a 2.x or 3.0.0
  *   ref it models a store that ran 3.1.1 before going back to that release;
- * - optionally the WCML gateway restriction shapes (see supcheckout_matrix_seed_wcml()).
+ * - optionally the WCML gateway restriction shapes (see supcheckout_matrix_seed_wcml());
+ * - 3.1.2 and later (the 3.2.6 ref): what the real plugin writes at runtime and the switch
+ *   must only report, never remove (WordPress.org readiness S1): the update checker's
+ *   option `external_updates-woocommerce-upayments` and cron event
+ *   `puc_cron_check_updates-woocommerce-upayments` (slug `woocommerce-upayments`,
+ *   PucFactory::buildUpdateChecker() in its UPayments.php), and the KFAST customer token in
+ *   user meta `customer_unique_token` (8 digits, written by its KNET checkout). The seed
+ *   writes them directly so every cell holds them whether or not the plugin's own code ran.
  *
  * The real 3.0.0 activation hook writes its own placeholder `woocommerce_your_gateway_id_settings`
  * (hazard 3); this seed never touches that option, so the cell shows what the real
@@ -31,6 +38,8 @@ const SUPCHECKOUT_MATRIX_MANIFEST = 'supcheckout_matrix_manifest';
 const SUPCHECKOUT_MATRIX_API_KEY = 'matrix-certification-key-not-a-secret';
 const SUPCHECKOUT_MATRIX_HMAC_SECRET = 'matrix-certification-hmac-not-a-secret';
 const SUPCHECKOUT_MATRIX_CUSTOMER_TOKEN = '96512345678';
+/** Official 3.2: the 8-digit KFAST customer token it keeps in user meta `customer_unique_token`. */
+const SUPCHECKOUT_MATRIX_KFAST_USER_TOKEN = '12345678';
 const SUPCHECKOUT_MATRIX_CARD_TOKEN = 'matrix-card-token-1';
 /** Seeded orders carrying the legacy keys: more than two copy batches of 50. */
 const SUPCHECKOUT_MATRIX_ORDER_TARGET = 120;
@@ -44,13 +53,15 @@ const SUPCHECKOUT_MATRIX_ORDER_TARGET = 120;
  * @return array<string, string>
  */
 function supcheckout_matrix_merchant_settings($version) {
-    return supcheckout_matrix_official_settings($version) + array('hmac_signature_key' => SUPCHECKOUT_MATRIX_HMAC_SECRET);
+    // array_merge: official 3.2 has its own empty `hmac_signature_key` field, which the
+    // merchant fills in.
+    return array_merge(supcheckout_matrix_official_settings($version), array('hmac_signature_key' => SUPCHECKOUT_MATRIX_HMAC_SECRET));
 }
 
 /**
  * Gateway settings as the given official ref defines them (inventory §1).
  *
- * @param string $version Official plugin version (2.0.5, 2.2.1, 3.0.0, 3.1.1).
+ * @param string $version Official plugin version (2.0.5, 2.2.1, 3.0.0, 3.1.1, 3.2.6).
  * @return array<string, string>
  */
 function supcheckout_matrix_official_settings($version) {
@@ -82,6 +93,12 @@ function supcheckout_matrix_official_settings($version) {
         $settings += array(
             'make_default_gateway' => 'no',
             'autodeduction_section_title' => '',
+        );
+    }
+    if (version_compare($version, '3.2.0', '>=')) {
+        $settings += array(
+            'hmac_signature_key' => '',
+            'upayments_payment_language' => 'ar',
         );
     }
     // Every cell renews a pre-switch subscription parent through SUPCheckout after the
@@ -299,9 +316,28 @@ function supcheckout_matrix_seed_official($version, $wcml) {
         $manifest['wcml'] = supcheckout_matrix_seed_wcml();
     }
 
+    if (version_compare($version, '3.1.2', '>=')) {
+        supcheckout_matrix_seed_official_runtime($user_id);
+    }
+
     $manifest['orders'] = wc_get_orders(array('limit' => -1, 'return' => 'ids', 'payment_method' => 'upayments', 'orderby' => 'ID', 'order' => 'ASC'));
     update_option(SUPCHECKOUT_MATRIX_MANIFEST, $manifest, false);
     return $manifest;
+}
+
+/**
+ * Official 3.1.2 and later: the update-checker state and the KFAST customer token the real
+ * plugin writes at runtime (see the file docblock).
+ *
+ * @param int $user_id Customer.
+ * @return void
+ */
+function supcheckout_matrix_seed_official_runtime($user_id) {
+    update_option('external_updates-woocommerce-upayments', array('lastCheck' => time(), 'checkedVersion' => '3.2.6', 'update' => null), false);
+    if (wp_next_scheduled('puc_cron_check_updates-woocommerce-upayments') === false) {
+        wp_schedule_event(time() + HOUR_IN_SECONDS, 'twicedaily', 'puc_cron_check_updates-woocommerce-upayments');
+    }
+    update_user_meta($user_id, 'customer_unique_token', SUPCHECKOUT_MATRIX_KFAST_USER_TOKEN);
 }
 
 /**

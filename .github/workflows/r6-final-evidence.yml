@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # WordPress.org readiness B3: every job activates SUPCheckout on a clean store, which is the
+  # fresh install a new merchant gets; supcheckout_cert_identity() fails a store that
+  # classified otherwise.
+  SUPCHECKOUT_CERT_STORE: fresh
+
 jobs:
   request-context-stability:
     name: Request-context stability PHP ${{ matrix.php }} / ${{ matrix.storage }}

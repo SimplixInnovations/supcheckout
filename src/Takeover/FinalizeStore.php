@@ -40,6 +40,17 @@ interface FinalizeStore extends RollbackStore {
     public function option_names_with_prefix($prefix, $after_name, $limit);
 
     /**
+     * Read-only, report-only (R3): network option (sitemeta) names of the current network,
+     * which a network-activated official update checker writes. Empty on a single site.
+     *
+     * @param string $prefix     Literal meta-key prefix (LIKE wildcards are escaped).
+     * @param string $after_name Exclusive lower bound ('' for the start).
+     * @param int    $limit      Maximum count.
+     * @return list<string> Network option names starting with $prefix, ascending.
+     */
+    public function network_option_names_with_prefix($prefix, $after_name, $limit);
+
+    /**
      * Read-only: never through get_transient(), which deletes an expired transient's rows.
      *
      * @param string $name Transient name.

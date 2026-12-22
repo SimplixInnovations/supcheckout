@@ -73,7 +73,7 @@ q4_assert(q4_contains($verifier, "'Authorization' => 'Bearer ' . \$gateway->apiK
 q4_assert(q4_contains($verifier, 'RequestSigner::headers($url, \'GET\', \'\', $secret)'), 'status transport signs the exact GET (empty body) with the Secret Key (HMAC)');
 q4_assert(q4_contains($verifier, "SigningDiagnostics::refused(\$refusal);\n            return self::base_result(\$refusal === SigningDiagnostics::REASON_SECRET_MISSING ? 'signing_secret_missing' : 'signing_unsignable');"), 'an unsignable status request is never sent, and names its cause');
 // HMAC Round 1 (L-5): an unauthenticated track ID cannot change the signed path.
-q4_assert(q4_contains($verifier, "private const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';"), 'the status path accepts only the provider track ID characters');
+q4_assert(q4_contains($verifier, "public const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\\z/';"), 'the status path accepts only the provider track ID characters');
 q4_assert(strpos($verifier, '$track_id = self::normalize_track_id($track_id);') !== false && strpos($verifier, '$track_id = self::normalize_track_id($track_id);') < strpos($verifier, "\$url = \$gateway->getAPIUrl('get-payment-status/'"), 'the track ID is validated before the status URL is built');
 q4_assert(q4_contains($verifier, "return self::base_result('signature_rejected');"), 'a 401 INVALID_SIGNATURE is classified, never a provider verdict');
 q4_assert(q4_contains($verifier, '$http_status !== 201'), 'status transport requires exact HTTP 201');

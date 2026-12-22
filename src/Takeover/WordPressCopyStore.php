@@ -63,7 +63,8 @@ final class WordPressCopyStore implements FinalizeStore {
                 . ' ORDER BY p.ID ASC LIMIT %d';
             $args = array_merge(array($wpdb->posts, (int) $after_id, 'shop_order', $wpdb->postmeta), $gateways, $legacy_keys, array((int) $limit));
         }
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql is literal SQL and placeholders only.
         return self::ids($wpdb->prepare($sql, $args));
     }
 
@@ -89,7 +90,8 @@ final class WordPressCopyStore implements FinalizeStore {
                 . ' ORDER BY p.ID ASC LIMIT %d';
             $args = array_merge(array($wpdb->posts, (int) $after_id, 'shop_order', $wpdb->postmeta), $keys, array((int) $limit));
         }
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql is literal SQL and placeholders only.
         return self::ids($wpdb->prepare($sql, $args));
     }
 
@@ -121,7 +123,8 @@ final class WordPressCopyStore implements FinalizeStore {
         list($clause, $clause_args) = self::user_key_clause();
         $sql = 'SELECT DISTINCT user_id FROM %i WHERE user_id > %d AND ' . $clause . ' ORDER BY user_id ASC LIMIT %d';
         $args = array_merge(array($wpdb->usermeta, (int) $after_id), $clause_args, array((int) $limit));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql is literal SQL and placeholders only.
         return self::ids($wpdb->prepare($sql, $args));
     }
 
@@ -129,10 +132,9 @@ final class WordPressCopyStore implements FinalizeStore {
         global $wpdb;
         list($clause, $clause_args) = self::user_key_clause();
         $sql = 'SELECT DISTINCT meta_key FROM %i WHERE user_id = %d AND ' . $clause . ' ORDER BY meta_key ASC';
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
-        $prepared = $wpdb->prepare($sql, array_merge(array($wpdb->usermeta, (int) $user_id), $clause_args));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above; the copy must see live user meta keys.
-        $keys = $wpdb->get_col($prepared);
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; the copy must see live user meta keys.
+        $keys = $wpdb->get_col($wpdb->prepare($sql, array_merge(array($wpdb->usermeta, (int) $user_id), $clause_args)));
         return is_array($keys) ? array_values(array_map('strval', $keys)) : array();
     }
 
@@ -150,7 +152,8 @@ final class WordPressCopyStore implements FinalizeStore {
         list($clause, $clause_args) = self::user_key_clause(true);
         $sql = 'SELECT DISTINCT user_id FROM %i WHERE user_id > %d AND ' . $clause . ' ORDER BY user_id ASC LIMIT %d';
         $args = array_merge(array($wpdb->usermeta, (int) $after_id), $clause_args, array((int) $limit));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql is literal SQL and placeholders only.
         return self::ids($wpdb->prepare($sql, $args));
     }
 
@@ -158,10 +161,9 @@ final class WordPressCopyStore implements FinalizeStore {
         global $wpdb;
         list($clause, $clause_args) = self::user_key_clause(true);
         $sql = 'SELECT DISTINCT meta_key FROM %i WHERE user_id = %d AND ' . $clause . ' ORDER BY meta_key ASC';
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
-        $prepared = $wpdb->prepare($sql, array_merge(array($wpdb->usermeta, (int) $user_id), $clause_args));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above; the rollback must see live user meta keys.
-        $keys = $wpdb->get_col($prepared);
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; the rollback must see live user meta keys.
+        $keys = $wpdb->get_col($wpdb->prepare($sql, array_merge(array($wpdb->usermeta, (int) $user_id), $clause_args)));
         return is_array($keys) ? array_values(array_map('strval', $keys)) : array();
     }
 
@@ -204,7 +206,8 @@ final class WordPressCopyStore implements FinalizeStore {
             . ' WHERE m.post_id > %d AND m.meta_key IN (' . self::placeholders(count($legacy_keys), '%s') . ')'
             . ' AND p.post_type IN (%s, %s) ORDER BY m.post_id ASC LIMIT %d';
         $args = array_merge(array($wpdb->postmeta, $wpdb->posts, (int) $after_id), $legacy_keys, array('product', 'product_variation', (int) $limit));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql is literal SQL and placeholders only.
         return self::ids($wpdb->prepare($sql, $args));
     }
 
@@ -216,9 +219,8 @@ final class WordPressCopyStore implements FinalizeStore {
     public function table_exists($which) {
         global $wpdb;
         $table = self::table($which);
-        $prepared = $wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; schema-existence probe must not be cached.
-        return $wpdb->get_var($prepared) === $table;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; schema-existence probe must not be cached.
+        return $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) === $table;
     }
 
     public function create_new_table() {
@@ -248,10 +250,9 @@ final class WordPressCopyStore implements FinalizeStore {
             array(self::table(self::other($target)), self::KEY_COLUMN),
             array_map('strval', $keys)
         );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and %i / %s placeholders.
-        $prepared = $wpdb->prepare($sql, $args);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above with a dynamic placeholder list; rollback back-syncs the plugin-owned billing tables.
-        return $wpdb->query($prepared) !== false;
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; rollback back-syncs the plugin-owned billing tables.
+        return $wpdb->query($wpdb->prepare($sql, $args)) !== false;
     }
 
     public function table_delete_orphans_from($target, $after_key, $upto_key) {
@@ -264,10 +265,9 @@ final class WordPressCopyStore implements FinalizeStore {
             $args[] = (string) $upto_key;
         }
         $args[] = 'claimed';
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
-        $prepared = $wpdb->prepare($sql, $args);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above; mirrors the plugin-owned billing tables row for row.
-        return $wpdb->query($prepared) !== false;
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; mirrors the plugin-owned billing tables row for row.
+        return $wpdb->query($wpdb->prepare($sql, $args)) !== false;
     }
 
     public function table_states($which, array $keys) {
@@ -277,10 +277,9 @@ final class WordPressCopyStore implements FinalizeStore {
         }
         $sql = 'SELECT %i AS row_key, state AS row_state FROM %i WHERE %i IN (' . self::placeholders(count($keys), '%s') . ')';
         $args = array_merge(array(self::KEY_COLUMN, self::table($which), self::KEY_COLUMN), array_map('strval', $keys));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
-        $prepared = $wpdb->prepare($sql, $args);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above with a dynamic placeholder list; the back-sync must compare live claim states.
-        $rows = $wpdb->get_results($prepared, defined('ARRAY_A') ? constant('ARRAY_A') : 'ARRAY_A');
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; the back-sync must compare live claim states.
+        $rows = $wpdb->get_results($wpdb->prepare($sql, $args), defined('ARRAY_A') ? constant('ARRAY_A') : 'ARRAY_A');
         $this->note_read();
         $states = array();
         foreach (is_array($rows) ? $rows : array() as $row) {
@@ -296,9 +295,8 @@ final class WordPressCopyStore implements FinalizeStore {
         if (!$this->table_exists($which)) {
             return 0;
         }
-        $prepared = $wpdb->prepare('SELECT COUNT(*) FROM %i WHERE state = %s', self::table($which), (string) $state);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; the back-sync precheck must count live rows.
-        $count = $wpdb->get_var($prepared);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; the back-sync precheck must count live rows.
+        $count = $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE state = %s', self::table($which), (string) $state));
         $this->note_read();
         return is_numeric($count) ? (int) $count : null;
     }
@@ -310,20 +308,18 @@ final class WordPressCopyStore implements FinalizeStore {
         }
         $sql = 'DELETE FROM %i WHERE %i IN (' . self::placeholders(count($keys), '%s') . ')';
         $args = array_merge(array(self::table($which), self::KEY_COLUMN), array_map('strval', $keys));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
-        $prepared = $wpdb->prepare($sql, $args);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above with a dynamic placeholder list; removes the takeover's copies from the plugin-owned new table.
-        return $wpdb->query($prepared) !== false;
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; removes the takeover's copies from the plugin-owned new table.
+        return $wpdb->query($wpdb->prepare($sql, $args)) !== false;
     }
 
     public function table_columns($which) {
         global $wpdb;
-        $prepared = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; live schema read.
+        $columns = $wpdb->get_col($wpdb->prepare(
             'SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s ORDER BY ORDINAL_POSITION ASC',
             self::table($which)
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; live schema read.
-        $columns = $wpdb->get_col($prepared);
+        ));
         $this->note_read();
         if (!is_array($columns)) {
             return array();
@@ -340,7 +336,8 @@ final class WordPressCopyStore implements FinalizeStore {
 
     public function table_keys_after($which, $after_key, $limit) {
         global $wpdb;
-        $prepared = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; the cursor must see live rows.
+        $keys = $wpdb->get_col($wpdb->prepare(
             'SELECT %i FROM %i WHERE %i > %s ORDER BY %i ASC LIMIT %d',
             self::KEY_COLUMN,
             self::table($which),
@@ -348,9 +345,7 @@ final class WordPressCopyStore implements FinalizeStore {
             (string) $after_key,
             self::KEY_COLUMN,
             (int) $limit
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; the cursor must see live rows.
-        $keys = $wpdb->get_col($prepared);
+        ));
         $this->note_read();
         return is_array($keys) ? array_values(array_map('strval', $keys)) : array();
     }
@@ -365,10 +360,9 @@ final class WordPressCopyStore implements FinalizeStore {
             $columns,
             array(self::table(self::TABLE_LEGACY), self::KEY_COLUMN, (string) $after_key, self::KEY_COLUMN, (string) $upto_key, self::KEY_COLUMN)
         );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and %i placeholders, one per column.
-        $prepared = $wpdb->prepare($sql, $args);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above; copy into the takeover-owned new table.
-        return $wpdb->query($prepared) !== false;
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; copy into the takeover-owned new table.
+        return $wpdb->query($wpdb->prepare($sql, $args)) !== false;
     }
 
     public function table_replace(array $columns, array $keys) {
@@ -385,10 +379,9 @@ final class WordPressCopyStore implements FinalizeStore {
             array(self::table(self::TABLE_LEGACY), self::KEY_COLUMN),
             array_map('strval', $keys)
         );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and %i / %s placeholders.
-        $prepared = $wpdb->prepare($sql, $args);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above; refresh the takeover's own copies.
-        return $wpdb->query($prepared) !== false;
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; refresh the takeover's own copies.
+        return $wpdb->query($wpdb->prepare($sql, $args)) !== false;
     }
 
     public function table_delete_orphans($after_key, $upto_key) {
@@ -400,10 +393,9 @@ final class WordPressCopyStore implements FinalizeStore {
         if ($upto_key !== null) {
             $args[] = (string) $upto_key;
         }
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
-        $prepared = $wpdb->prepare($sql, $args);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above; removes orphan copies from the takeover-owned new table.
-        return $wpdb->query($prepared) !== false;
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; removes orphan copies from the takeover-owned new table.
+        return $wpdb->query($wpdb->prepare($sql, $args)) !== false;
     }
 
     public function table_checksums($which, array $columns, $after_key, $upto_key) {
@@ -425,10 +417,9 @@ final class WordPressCopyStore implements FinalizeStore {
             $sql .= ' AND %i <= %s ORDER BY %i ASC';
             $args = array_merge($args, array(self::KEY_COLUMN, (string) $upto_key, self::KEY_COLUMN));
         }
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql holds only literal SQL and placeholders.
-        $prepared = $wpdb->prepare($sql, $args);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above; verification must read live rows.
-        $rows = $wpdb->get_results($prepared, defined('ARRAY_A') ? constant('ARRAY_A') : 'ARRAY_A');
+        // Placeholders only; every value is bound.
+        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $sql is literal SQL and placeholders only; verification must read live rows.
+        $rows = $wpdb->get_results($wpdb->prepare($sql, $args), defined('ARRAY_A') ? constant('ARRAY_A') : 'ARRAY_A');
         $this->note_read();
         $sums = array();
         foreach (is_array($rows) ? $rows : array() as $row) {
@@ -441,9 +432,8 @@ final class WordPressCopyStore implements FinalizeStore {
 
     public function table_count($which) {
         global $wpdb;
-        $prepared = $wpdb->prepare('SELECT COUNT(*) FROM %i', self::table($which));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; verification must read live rows.
-        $count = $wpdb->get_var($prepared);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; verification must read live rows.
+        $count = $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i', self::table($which)));
         $this->note_read();
         return is_numeric($count) ? (int) $count : null;
     }
@@ -461,15 +451,14 @@ final class WordPressCopyStore implements FinalizeStore {
         if (!$this->table_exists($which)) {
             return 0;
         }
-        $prepared = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; the drain must see live claim state.
+        $count = $wpdb->get_var($wpdb->prepare(
             'SELECT COUNT(*) FROM %i WHERE state IN (%s, %s) AND updated_gmt >= %s',
             self::table($which),
             'claimed',
             'dispatching',
             (string) $since_gmt
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; the drain must see live claim state.
-        $count = $wpdb->get_var($prepared);
+        ));
         $this->note_read();
         return is_numeric($count) ? (int) $count : null;
     }
@@ -479,29 +468,54 @@ final class WordPressCopyStore implements FinalizeStore {
         if (!$this->table_exists($which)) {
             return 0;
         }
-        $prepared = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; the drain must see live claim state.
+        $count = $wpdb->get_var($wpdb->prepare(
             'SELECT COUNT(*) FROM %i WHERE state = %s AND updated_gmt < %s',
             self::table($which),
             'claimed',
             (string) $before_gmt
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; the drain must see live claim state.
-        $count = $wpdb->get_var($prepared);
+        ));
         $this->note_read();
         return is_numeric($count) ? (int) $count : null;
     }
 
     public function option_names_with_prefix($prefix, $after_name, $limit) {
         global $wpdb;
-        $prepared = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; Finalize enumerates live option names by prefix (no API lists them).
+        $names = $wpdb->get_col($wpdb->prepare(
             'SELECT option_name FROM %i WHERE option_name LIKE %s AND option_name > %s ORDER BY option_name ASC LIMIT %d',
             $wpdb->options,
             $wpdb->esc_like((string) $prefix) . '%',
             (string) $after_name,
             (int) $limit
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; Finalize enumerates live option names by prefix (no API lists them).
-        $names = $wpdb->get_col($prepared);
+        ));
+        return is_array($names) ? array_values(array_map('strval', $names)) : array();
+    }
+
+    /**
+     * R3: on multisite, the sitemeta keys of the current network with this prefix. Read only,
+     * for Finalize's report; nothing in sitemeta is ever written or deleted.
+     *
+     * @param string $prefix     Prefix.
+     * @param string $after_name Exclusive lower bound.
+     * @param int    $limit      Maximum count.
+     * @return list<string>
+     */
+    public function network_option_names_with_prefix($prefix, $after_name, $limit) {
+        global $wpdb;
+        if (!function_exists('is_multisite') || !is_multisite() || !isset($wpdb->sitemeta) || !is_string($wpdb->sitemeta) || $wpdb->sitemeta === '') {
+            return array();
+        }
+        $network_id = function_exists('get_current_network_id') ? (int) get_current_network_id() : 1;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; Finalize reports network option names by prefix (no API lists them).
+        $names = $wpdb->get_col($wpdb->prepare(
+            'SELECT meta_key FROM %i WHERE site_id = %d AND meta_key LIKE %s AND meta_key > %s ORDER BY meta_key ASC LIMIT %d',
+            $wpdb->sitemeta,
+            $network_id,
+            $wpdb->esc_like((string) $prefix) . '%',
+            (string) $after_name,
+            (int) $limit
+        ));
         return is_array($names) ? array_values(array_map('strval', $names)) : array();
     }
 
@@ -520,9 +534,8 @@ final class WordPressCopyStore implements FinalizeStore {
             wp_cache_get((string) $name, 'transient', false, $found);
             return (bool) $found;
         }
-        $prepared = $wpdb->prepare('SELECT COUNT(*) FROM %i WHERE option_name IN (%s, %s)', $wpdb->options, '_transient_' . $name, '_transient_timeout_' . $name);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; a read-only presence check that must not expire (delete) the transient as get_transient() does.
-        $count = $wpdb->get_var($prepared);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a read-only presence check that must not expire (delete) the transient as get_transient() does.
+        $count = $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE option_name IN (%s, %s)', $wpdb->options, '_transient_' . $name, '_transient_timeout_' . $name));
         return is_numeric($count) && (int) $count > 0;
     }
 
@@ -534,16 +547,14 @@ final class WordPressCopyStore implements FinalizeStore {
     public function named_table_exists($unprefixed) {
         global $wpdb;
         $table = $wpdb->prefix . (string) $unprefixed;
-        $prepared = $wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; schema-existence probe must not be cached.
-        return $wpdb->get_var($prepared) === $table;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; schema-existence probe must not be cached.
+        return $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) === $table;
     }
 
     public function users_with_meta($key) {
         global $wpdb;
-        $prepared = $wpdb->prepare('SELECT COUNT(DISTINCT user_id) FROM %i WHERE meta_key = %s', $wpdb->usermeta, (string) $key);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; Finalize reports a live count.
-        return (int) $wpdb->get_var($prepared);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; Finalize reports a live count.
+        return (int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(DISTINCT user_id) FROM %i WHERE meta_key = %s', $wpdb->usermeta, (string) $key));
     }
 
     public function table_rows_updated_after($which, $since_gmt) {
@@ -551,18 +562,16 @@ final class WordPressCopyStore implements FinalizeStore {
         if (!$this->table_exists($which)) {
             return 0;
         }
-        $prepared = $wpdb->prepare('SELECT COUNT(*) FROM %i WHERE updated_gmt > %s', self::table($which), (string) $since_gmt);
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; Finalize must count live rows.
-        $count = $wpdb->get_var($prepared);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; Finalize must count live rows.
+        $count = $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE updated_gmt > %s', self::table($which), (string) $since_gmt));
         $this->note_read();
         return is_numeric($count) ? (int) $count : null;
     }
 
     public function drop_legacy_table() {
         global $wpdb;
-        $prepared = $wpdb->prepare('DROP TABLE IF EXISTS %i', self::table(self::TABLE_LEGACY));
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared above with the identifier through %i. Schema change by design: Finalize retires the plugin-owned legacy billing-attempts table (never the table in use) only under the Quiesce lease, after the drain, when no legacy row is claimed, dispatching or newer than the cutover and every legacy row is covered by an equal or later state in the new table (Finalize::table_verdict(), BillingTableCopier::covers()).
-        $wpdb->query($prepared);
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, PluginCheck.Security.DirectDB.UnescapedDBParameter -- Prepared inline with the identifier through %i. Schema change by design: Finalize retires the plugin-owned legacy billing-attempts table (never the table in use) only under the Quiesce lease, after the drain, when no legacy row is claimed, dispatching or newer than the cutover and every legacy row is covered by an equal or later state in the new table (Finalize::table_verdict(), BillingTableCopier::covers()).
+        $wpdb->query($wpdb->prepare('DROP TABLE IF EXISTS %i', self::table(self::TABLE_LEGACY)));
         return !$this->table_exists(self::TABLE_LEGACY);
     }
 

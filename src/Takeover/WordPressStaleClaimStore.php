@@ -17,15 +17,14 @@ final class WordPressStaleClaimStore implements StaleClaimStore {
         if (!CycleClaim::table_exists()) {
             return array();
         }
-        $prepared = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; the stale-claim report must see live claim state on the plugin-owned table.
+        $results = $wpdb->get_results($wpdb->prepare(
             'SELECT cycle_key, owner_token, updated_gmt FROM %i WHERE state = %s AND updated_gmt < %s ORDER BY updated_gmt ASC, cycle_key ASC LIMIT %d',
             CycleClaim::table_name(),
             CycleClaim::STATE_CLAIMED,
             (string) $before_gmt,
             max(1, (int) $limit)
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; the stale-claim report must see live claim state on the plugin-owned table.
-        $results = $wpdb->get_results($prepared, ARRAY_A);
+        ), ARRAY_A);
         $rows = array();
         foreach (is_array($results) ? $results : array() as $row) {
             if (is_array($row) && isset($row['cycle_key'], $row['owner_token'], $row['updated_gmt'])) {
@@ -41,7 +40,8 @@ final class WordPressStaleClaimStore implements StaleClaimStore {
 
     public function release(array $row, $before_gmt) {
         global $wpdb;
-        $prepared = $wpdb->prepare(
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a compare-and-swap DELETE on the plugin-owned table, so a live worker is never raced.
+        return (int) $wpdb->query($wpdb->prepare(
             'DELETE FROM %i WHERE cycle_key = %s AND state = %s AND owner_token = %s AND updated_gmt = %s AND updated_gmt < %s',
             CycleClaim::table_name(),
             (string) $row['cycle_key'],
@@ -49,8 +49,6 @@ final class WordPressStaleClaimStore implements StaleClaimStore {
             (string) $row['owner_token'],
             (string) $row['updated_gmt'],
             (string) $before_gmt
-        );
-        // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared above; a compare-and-swap DELETE on the plugin-owned table, so a live worker is never raced.
-        return (int) $wpdb->query($prepared) === 1;
+        )) === 1;
     }
 }

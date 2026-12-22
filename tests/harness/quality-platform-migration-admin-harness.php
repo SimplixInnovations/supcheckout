@@ -58,13 +58,19 @@ $request_position = strpos($source, "\$_SERVER['REQUEST_METHOD']");
 $nonce_position = strpos($source, 'check_admin_referer(self::NONCE_ACTION, self::NONCE_FIELD)');
 q14_assert($capability_position !== false && $request_position !== false && $capability_position < $request_position, 'capability check precedes request processing');
 q14_assert($nonce_position !== false && $request_position !== false && $request_position < $nonce_position, 'POST gate precedes nonce verification');
-q14_assert(q14_contains($source, "\$request_method = \$_SERVER['REQUEST_METHOD']"), 'server request-method bytes remain exact');
+// S5 (WordPress.org readiness): compared byte for byte, never read raw into a variable.
+q14_assert(q14_contains($source, "\$_SERVER['REQUEST_METHOD'] === 'POST' ? 'POST' : ''"), 'server request-method bytes remain exact');
 q14_assert(q14_contains($source, "if (\$request_method === 'POST')"), 'request method uses an exact POST allowlist');
 q14_assert(!q14_contains($source, "wp_unslash(\$_SERVER['REQUEST_METHOD'])"), 'request method cannot lose backslashes before comparison');
 q14_assert(!q14_contains($source, "sanitize_key(wp_unslash(\$_SERVER['REQUEST_METHOD']))"), 'malformed request methods cannot normalize into POST');
 q14_assert(q14_contains($source, "\$form['migration_action'] === 'execute'"), 'execute mode remains explicit');
 q14_assert(q14_contains($source, "\$_POST['confirm_execute'] !== 'yes'"), 'execute confirmation requires exact yes');
-q14_assert(q14_contains($source, "\$form['migration_action'] = wp_unslash(\$_POST['migration_action'])"), 'submitted action is unslashed without lossy normalization');
+q14_assert(
+    q14_contains($source, "\$_POST['migration_action'] === 'execute'")
+        && q14_contains($source, "\$_POST['migration_action'] === 'preflight'")
+        && !q14_contains($source, "wp_unslash(\$_POST['migration_action'])"),
+    'submitted action is compared exactly against the allowlist without lossy normalization'
+);
 q14_assert(!q14_contains($source, "sanitize_key(wp_unslash(\$_POST['migration_action']))"), 'malformed action tokens cannot normalize into execute');
 q14_assert(q14_contains($source, "\$form['resume'] = isset(\$_POST['resume']) && \$_POST['resume'] === 'yes' ? 'yes' : 'no'"), 'resume checkbox accepts exact yes only');
 q14_assert(q14_contains($source, "if (\$resume && \$offset !== 0)"), 'resume and nonzero offset remain mutually exclusive');
@@ -120,7 +126,7 @@ q14_assert(q14_contains($fixture, "'nonce_checks'"), 'admin fixture records nonc
 q14_assert(q14_contains($fixture, "'submenu_calls'"), 'admin fixture records submenu registration');
 q14_assert(q14_contains($bootstrap, "require __DIR__ . '/support/wordpress-migration-admin.php';"), 'PHPUnit bootstrap loads admin fixture');
 
-q14_assert(q14_git_blob_sha($q14_root . '/src/Subscription/Cron/Scheduler.php') === '1fd3b6ba192ebef345ab05eb697063bdccf44ffc', 'protected Scheduler blob remains exact');
+q14_assert(q14_git_blob_sha($q14_root . '/src/Subscription/Cron/Scheduler.php') === '0bf3e59b9a1201ad4d093aea7096cf8959ba2400', 'protected Scheduler blob remains exact');
 q14_assert(q14_git_blob_sha($q14_root . '/src/Subscription/Cron/CycleClaim.php') === '34974720b22b668d230e045b2313ca4ec0cc20cc', 'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening');
 
 q14_assert(q14_contains($workflow, 'tests/harness/quality-platform-migration-admin-harness.php'), 'Q14 harness remains mandatory in Quality Gates');

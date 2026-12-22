@@ -30,7 +30,7 @@ defined('ABSPATH') || exit;
  *
  * foreign_targets() runs the same plan read-only, so Preflight can refuse a switch whose
  * Cutover would refuse the targets (A5-04: a `settings_diverged` rollback keeps the new
- * settings) before the copy runs and before the official plugin is deactivated.
+ * settings) before the copy runs and before the switch reaches its official-plugin check.
  */
 final class SettingsCopier {
     public const MISSING_SETTINGS = 'settings_missing';

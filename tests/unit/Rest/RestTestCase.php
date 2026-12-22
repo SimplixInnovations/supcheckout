@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Tests\Rest;
 
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Rest\Routes;
+use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\Journal;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Onboarding;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -120,8 +121,16 @@ abstract class RestTestCase extends TestCase {
         }));
     }
 
-    protected static function state(string $status, int $cut_over_at = 0): void {
-        $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode(array('status' => $status, 'cut_over_at' => $cut_over_at, 'cursor' => 0, 'totals' => array()));
+    /**
+     * A completed transition: a cut-over store also records its cache purge (CachePurger),
+     * unless $purged is false (a worker killed between the transition and the purge).
+     */
+    protected static function state(string $status, int $cut_over_at = 0, bool $purged = true): void {
+        $state = array('status' => $status, 'cut_over_at' => $cut_over_at, 'cursor' => 0, 'totals' => array());
+        if ($status === TakeoverState::CUT_OVER && $purged) {
+            $state[CachePurger::MARKER] = 'cut_over@' . $cut_over_at;
+        }
+        $GLOBALS['supcheckout_test_options'][TakeoverState::OPTION] = (string) json_encode($state);
         TakeoverState::flush_cache();
     }
 }

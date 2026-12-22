@@ -66,3 +66,15 @@ if (!function_exists('get_file_data')) {
 }
 
 supcheckout_test_reset_plugin_registry();
+
+if (!function_exists('admin_url')) {
+    function admin_url($path = '', $scheme = 'admin') {
+        return 'https://example.test/wp-admin/' . ltrim((string) $path, '/');
+    }
+}
+
+if (!function_exists('network_admin_url')) {
+    function network_admin_url($path = '', $scheme = 'admin') {
+        return 'https://example.test/wp-admin/network/' . ltrim((string) $path, '/');
+    }
+}

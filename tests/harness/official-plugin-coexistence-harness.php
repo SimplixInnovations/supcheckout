@@ -47,7 +47,8 @@ $plugins_dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'supcheckout-coexisten
 @mkdir($plugins_dir . '/upayments', 0777, true);
 file_put_contents($plugins_dir . '/upayments/UPayments.php', "<?php
 ");
-// SUPCheckout's own transitional shim (Task 2b) is a real file inside its own directory.
+// A leftover UPayments.php inside SUPCheckout's own directory (the transitional shim of
+// Sub-project 0a Task 2b, removed for WordPress.org in S2) is never the official plugin.
 @mkdir($plugins_dir . '/supcheckout', 0777, true);
 file_put_contents($plugins_dir . '/supcheckout/UPayments.php', "<?php
 ");
@@ -105,18 +106,22 @@ coexistence_assert(strpos($alone['out'], 'NOTICES:0') !== false, 'SUPCheckout al
 // Fix A1-01 review M3: the paused-renewal notice is counted on its own: one registration on
 // a booted SUPCheckout, none while it is paused next to the official plugin.
 coexistence_assert(strpos($alone['out'], 'PAUSED_RENEWAL_NOTICES:1') !== false, 'SUPCheckout alone registers the paused-renewal notice once');
-// Hardening T2 (A5-01) + batch 3 R1-2: the official-reactivation guard (two option filters, the activate_plugin hook neutraliser, the activated_plugin sweep stop and its notice
-// on admin_notices and network_admin_notices) is a booted SUPCheckout's own and is counted
-// on its own, never as a conflict notice; a paused SUPCheckout registers none of it.
-coexistence_assert(strpos($alone['out'], 'REACTIVATION_GUARD_HOOKS:6') !== false, 'SUPCheckout alone registers the official-reactivation guard once');
+// Hardening T2 (A5-01) + batch 3 R1-2, retargeted by WordPress.org B1 (owner-approved
+// retargeting 2026-10-16): the official-reactivation guard is now only the activated_plugin
+// stop of SUPCheckout's own sweep. It is a booted SUPCheckout's own, counted on its own; a
+// paused SUPCheckout registers none of it. Nothing of SUPCheckout's filters the active-plugin
+// options or touches another plugin's activation hooks (ACTIVE_PLUGINS_FILTERS stays 0).
+coexistence_assert(strpos($alone['out'], 'REACTIVATION_GUARD_HOOKS:1') !== false, 'SUPCheckout alone registers the own-sweep stop once');
+coexistence_assert(strpos($alone['out'], 'ACTIVE_PLUGINS_FILTERS:0') !== false, 'SUPCheckout alone never filters the active-plugin options');
 // UPayments request signing: the signing notice (missing Secret Key (HMAC) or a rejected
 // signature) is a booted SUPCheckout's own store notice, counted on its own.
 coexistence_assert(strpos($alone['out'], 'SIGNING_NOTICES:1') !== false, 'SUPCheckout alone registers the request-signing notice once');
-foreach (array('stale', 'unrelated', 'shim') as $booted_scenario) {
+foreach (array('stale', 'unrelated', 'own_pre_rename_entry') as $booted_scenario) {
     $booted = coexistence_run($root, $booted_scenario, $official_stub);
     coexistence_assert(strpos($booted['out'], 'SIGNING_NOTICES:1') !== false, "booted ({$booted_scenario}): the request-signing notice is registered once");
     coexistence_assert(strpos($booted['out'], 'PAUSED_RENEWAL_NOTICES:1') !== false, "booted ({$booted_scenario}): the paused-renewal notice is registered once");
-    coexistence_assert(strpos($booted['out'], 'REACTIVATION_GUARD_HOOKS:6') !== false, "booted ({$booted_scenario}): the official-reactivation guard is registered once");
+    coexistence_assert(strpos($booted['out'], 'REACTIVATION_GUARD_HOOKS:1') !== false, "booted ({$booted_scenario}): the own-sweep stop is registered once");
+    coexistence_assert(strpos($booted['out'], 'ACTIVE_PLUGINS_FILTERS:0') !== false, "booted ({$booted_scenario}): the active-plugin options are never filtered");
 }
 
 $official_first = coexistence_run($root, 'official_first', $official_stub);
@@ -135,7 +140,7 @@ $notice_admin = coexistence_run($root, 'notice_admin', $official_stub);
 coexistence_assert($notice_admin['code'] === 0, 'conflict notice renders without error');
 coexistence_assert(strpos($notice_admin['out'], 'notice notice-warning') !== false, 'administrators see a warning notice');
 coexistence_assert(strpos($notice_admin['out'], 'SUPCheckout is paused') !== false, 'notice says SUPCheckout is paused');
-coexistence_assert(strpos($notice_admin['out'], 'Deactivate the UPayments plugin') !== false, 'notice tells the administrator how to switch');
+coexistence_assert(strpos($notice_admin['out'], 'Deactivate the plugin named &quot;UPayments&quot; (by UPayments Company), not &quot;SUPCheckout for UPayments&quot;') !== false, 'notice tells the administrator how to switch, naming the official plugin exactly');
 coexistence_assert(strpos($notice_admin['out'], '<script') === false, 'notice output is escaped');
 
 $notice_shopper = coexistence_run($root, 'notice_shopper', $official_stub);
@@ -144,6 +149,7 @@ coexistence_assert(strpos($notice_shopper['out'], 'notice notice-warning') === f
 
 $sitewide = coexistence_run($root, 'sitewide', $official_stub);
 coexistence_assert($sitewide['code'] === 0 && strpos($sitewide['out'], 'DECLARED:no') !== false, 'a network-activated official plugin also pauses SUPCheckout');
+coexistence_assert(strpos($sitewide['out'], 'NETWORK_NOTICES:1') !== false, 'a network-activated official plugin: the conflict notice is on the Network Admin screens too');
 
 $stale = coexistence_run($root, 'stale', $official_stub);
 coexistence_assert(strpos($stale['out'], 'DECLARED:yes') !== false && strpos($stale['out'], 'NOTICES:0') !== false, 'a stale active_plugins entry whose UPayments.php file is gone never pauses SUPCheckout');
@@ -159,16 +165,7 @@ coexistence_assert(strpos($unrelated['out'], 'DECLARED:yes') !== false && strpos
 
 $own_entry = coexistence_run($root, 'own_pre_rename_entry', $official_stub);
 coexistence_assert($own_entry['code'] === 0, 'own pre-rename entry: SUPCheckout loads without error');
-coexistence_assert(strpos($own_entry['out'], 'DECLARED:yes') !== false && strpos($own_entry['out'], 'NOTICES:0') !== false, 'SUPCheckout\'s own supcheckout/UPayments.php shim entry never pauses SUPCheckout');
-
-$shim = coexistence_run($root, 'shim', $official_stub);
-coexistence_assert($shim['code'] === 0, 'loading through the shim: SUPCheckout loads without error');
-coexistence_assert(strpos($shim['out'], 'DECLARED:yes') !== false && strpos($shim['out'], 'NOTICES:0') !== false, 'loading through the shim with the official plugin inactive is never a false pause');
-coexistence_assert(strpos($shim['out'], 'ACTIVE:["supcheckout/supcheckout.php"]') !== false, 'loading through the shim moves the active entry to supcheckout/supcheckout.php');
-
-$shim_official = coexistence_run($root, 'shim_official', $official_stub);
-coexistence_assert($shim_official['code'] === 0 && strpos($shim_official['out'], 'DECLARED:no') !== false && strpos($shim_official['out'], 'NOTICES:1') !== false, 'loading through the shim while the official plugin is active still pauses SUPCheckout');
-coexistence_assert(strpos($shim_official['out'], 'ACTIVE:["supcheckout/supcheckout.php","upayments/UPayments.php"]') !== false, 'the shim moves only SUPCheckout\'s entry; the official upayments/UPayments.php entry is untouched');
+coexistence_assert(strpos($own_entry['out'], 'DECLARED:yes') !== false && strpos($own_entry['out'], 'NOTICES:0') !== false, 'a leftover supcheckout/UPayments.php entry in SUPCheckout\'s own directory never pauses SUPCheckout');
 
 // Sub-project 0a Task 8: the official plugin's full global surface (constants, global
 // functions and classes, UPayments\Subscription classes) next to SUPCheckout, in both
@@ -189,6 +186,7 @@ foreach (array(
     coexistence_assert(strpos($result['out'], 'PAUSED_RENEWAL_NOTICES:0') !== false, "paused ({$scenario}): no paused-renewal notice is registered");
     coexistence_assert(strpos($result['out'], 'SIGNING_NOTICES:0') !== false, "paused ({$scenario}): no request-signing notice is registered");
     coexistence_assert(strpos($result['out'], 'REACTIVATION_GUARD_HOOKS:0') !== false, "paused ({$scenario}): no official-reactivation guard is registered");
+    coexistence_assert(strpos($result['out'], 'ACTIVE_PLUGINS_FILTERS:0') !== false, "paused ({$scenario}): the active-plugin options are never filtered");
     coexistence_assert(strpos($result['out'], 'CLASSES:official=yes,ours=yes') !== false, "paused ({$scenario}): official UPayments\\Subscription and SUPCheckout Simplixi\\SUPCheckout\\Subscription classes resolve in one process");
     coexistence_assert(strpos($result['out'], 'UP_PLUGIN_URL:official') !== false && strpos($result['out'], 'UP_PLUGIN_PATH:official') !== false, "paused ({$scenario}): the official plugin's path constants are its own");
     coexistence_assert(strpos($result['out'], 'DIAGNOSTICS:[]') !== false, "paused ({$scenario}): no PHP warning, notice or deprecation");
@@ -239,7 +237,6 @@ foreach (array(
     'notice_admin' => $notice_admin,
     'notice_shopper' => $notice_shopper,
     'sitewide' => $sitewide,
-    'shim_official' => $shim_official,
 ) as $scenario => $result) {
     coexistence_assert(
         strpos($result['out'], 'GATEWAY_HOOKS:[]') !== false,
@@ -257,7 +254,6 @@ foreach (array(
     'traversal' => $traversal,
     'unrelated' => $unrelated,
     'own_pre_rename_entry' => $own_entry,
-    'shim' => $shim,
 ) as $scenario => $result) {
     coexistence_assert(
         strpos($result['out'], $all_gateway_hooks) !== false,
@@ -279,6 +275,10 @@ $paused_declarations = '"before_woocommerce_init=Simplixi\\\\SUPCheckout\\\\Boot
 // under cron, AJAX and WP-CLI, and on every other request lazily on Action Scheduler's queue
 // start (which also covers ALTERNATE_WP_CRON; Action Scheduler's admin "Run" row action calls
 // process_action() directly and is not covered).
+// WordPress.org readiness F9: the personal data exporter and eraser are registered while
+// paused too, named by ::class, so no Privacy file loads on a plain paused request (the
+// SRC_FILES lists below are unchanged). The probe lists them as filters, after the actions.
+$paused_privacy = '"wp_privacy_personal_data_exporters=Simplixi\\\\SUPCheckout\\\\Privacy\\\\PersonalData::add_exporter","wp_privacy_personal_data_erasers=Simplixi\\\\SUPCheckout\\\\Privacy\\\\PersonalData::add_eraser"';
 $paused_rest = '"rest_api_init=Simplixi\\\\SUPCheckout\\\\Rest\\\\Routes::register_takeover"';
 $paused_lazy_driver = '"action_scheduler_before_process_queue=Simplixi\\\\SUPCheckout\\\\Takeover\\\\Onboarding\\\\AsyncDriver::register_hooks"';
 $paused_driver = '"supcheckout_onboarding_drive=Simplixi\\\\SUPCheckout\\\\Takeover\\\\Onboarding\\\\AsyncDriver::handle","supcheckout_onboarding_watchdog=Simplixi\\\\SUPCheckout\\\\Takeover\\\\Onboarding\\\\AsyncDriver::watchdog"';
@@ -293,9 +293,8 @@ foreach (array(
     'notice_admin' => $notice_admin,
     'notice_shopper' => $notice_shopper,
     'sitewide' => $sitewide,
-    'shim_official' => $shim_official,
 ) as $scenario => $result) {
-    coexistence_assert(strpos($result['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ']') !== false, "paused ({$scenario}): a web request registers nothing but the conflict notice, the WooCommerce feature declarations, the takeover REST routes and the lazy driver registration");
+    coexistence_assert(strpos($result['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ',' . $paused_privacy . ']') !== false, "paused ({$scenario}): a web request registers nothing but the conflict notice, the WooCommerce feature declarations, the takeover REST routes and the lazy driver registration");
     coexistence_assert(strpos($result['out'], 'CLI_COMMANDS:[]') !== false, "paused ({$scenario}): no command outside WP-CLI");
     coexistence_assert(strpos($result['out'], 'GLOBALS_ADDED:[]') !== false, "paused ({$scenario}): no global function or class is declared");
     coexistence_assert(strpos($result['out'], $paused_deactivation) !== false, "paused ({$scenario}): exactly the main file's deactivation cleanup is registered");
@@ -306,7 +305,7 @@ coexistence_assert($paused_cli['code'] === 0 && strpos($paused_cli['out'], 'DIAG
 coexistence_assert(strpos($paused_cli['out'], 'CLI_COMMANDS:[' . $cli_command . ']') !== false, 'paused under WP-CLI: exactly the `wp supcheckout takeover` command is registered');
 coexistence_assert(strpos($paused_cli['out'], $paused_deactivation) !== false, "paused under WP-CLI: exactly the main file's deactivation cleanup is registered");
 coexistence_assert(
-    strpos($paused_cli['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ']') !== false && strpos($paused_cli['out'], 'GATEWAY_HOOKS:[]') !== false && strpos($paused_cli['out'], 'COPY_RUNNER_HOOKS:0') !== false,
+    strpos($paused_cli['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ',' . $paused_privacy . ']') !== false && strpos($paused_cli['out'], 'GATEWAY_HOOKS:[]') !== false && strpos($paused_cli['out'], 'COPY_RUNNER_HOOKS:0') !== false,
     'paused under WP-CLI: no gateway, payment route, payment cron or other hook beyond the WooCommerce feature declarations, the takeover REST routes and the two onboarding driver hooks'
 );
 coexistence_assert(strpos($paused_cli['out'], 'GLOBALS_ADDED:[]') !== false && strpos($paused_cli['out'], 'SUPCHECKOUT_VERSION:undefined') !== false, 'paused under WP-CLI: no global symbol, the runtime stays unloaded');
@@ -315,7 +314,7 @@ coexistence_assert(strpos($paused_cli['out'], 'OFFICIAL_LOADED') !== false, 'pau
 $paused_cron = coexistence_run($root, 'paused_cron', $official_stub);
 coexistence_assert($paused_cron['code'] === 0 && strpos($paused_cron['out'], 'DIAGNOSTICS:[]') !== false, 'paused cron request: loads without error or diagnostic');
 coexistence_assert(
-    strpos($paused_cron['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ']') !== false
+    strpos($paused_cron['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ',' . $paused_privacy . ']') !== false
         && strpos($paused_cron['out'], 'GATEWAY_HOOKS:[]') !== false && strpos($paused_cron['out'], 'COPY_RUNNER_HOOKS:0') !== false && strpos($paused_cron['out'], 'CLI_COMMANDS:[]') !== false,
     'paused cron request: the same hooks as under WP-CLI (no command), nothing else'
 );
@@ -337,7 +336,7 @@ coexistence_assert(
 $paused_probe = coexistence_run($root, 'paused_probe', $official_stub);
 coexistence_assert(
     $paused_probe['code'] === 0
-        && strpos($paused_probe['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ',"woocommerce_api_supcheckout=Simplixi\\\\SUPCheckout\\\\Takeover\\\\LegacyCallbackListener::handle_probe"]') !== false,
+        && strpos($paused_probe['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_lazy_driver . ',"woocommerce_api_supcheckout=Simplixi\\\\SUPCheckout\\\\Takeover\\\\LegacyCallbackListener::handle_probe",' . $paused_privacy . ']') !== false,
     'paused probe request: only the WooCommerce feature declarations, the takeover REST routes, the lazy driver registration and the probe answer on the new, unshared route (never woocommerce_api_wc_upayments, never the lifecycle)'
 );
 coexistence_assert(strpos($paused_probe['out'], 'GLOBALS_ADDED:[]') !== false && strpos($paused_probe['out'], 'CLI_COMMANDS:[]') !== false, 'paused probe request: no global symbol, no command');
@@ -345,7 +344,7 @@ $paused_environment = coexistence_run($root, 'paused_cli_environment', $official
 coexistence_assert($paused_environment['code'] === 0 && strpos($paused_environment['out'], 'DIAGNOSTICS:[]') !== false, 'paused CLI reading its install directory: no error or diagnostic');
 coexistence_assert(strpos($paused_environment['out'], 'OWN_DIR:supcheckout-main') !== false, 'paused CLI: the own install directory comes from plugin_basename(), whatever the directory is named');
 coexistence_assert(
-    strpos($paused_environment['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ']') !== false && strpos($paused_environment['out'], 'GATEWAY_HOOKS:[]') !== false,
+    strpos($paused_environment['out'], 'OTHER_HOOKS:[' . $paused_declarations . ',' . $paused_rest . ',' . $paused_driver . ',' . $paused_privacy . ']') !== false && strpos($paused_environment['out'], 'GATEWAY_HOOKS:[]') !== false,
     'paused CLI reading its install directory: no woocommerce_api_wc_upayments, reconcile cron or other hook beyond the WooCommerce feature declarations, the takeover REST routes and the driver hooks is registered (Release/Identity.php never loads)'
 );
 coexistence_assert(strpos($paused_environment['out'], 'Release/Identity.php') === false && strpos($paused_environment['out'], 'Payment/PaymentLifecycle.php') === false, 'paused CLI: neither Identity.php nor PaymentLifecycle.php is loaded');
@@ -393,10 +392,8 @@ function coexistence_child($root, $scenario, $official_stub) {
         $active = array($own, '../upayments/UPayments.php');
     } elseif ($scenario === 'unrelated') {
         $active = array($own, 'woocommerce/woocommerce.php', 'funnel-builder/funnel-builder.php');
-    } elseif ($scenario === 'own_pre_rename_entry' || $scenario === 'shim') {
+    } elseif ($scenario === 'own_pre_rename_entry') {
         $active = array('supcheckout/UPayments.php');
-    } elseif ($scenario === 'shim_official') {
-        $active = array('supcheckout/UPayments.php', 'upayments/UPayments.php');
     }
     $GLOBALS['coexistence'] = array(
         'own' => $own,
@@ -437,11 +434,7 @@ function coexistence_child($root, $scenario, $official_stub) {
     // to declare nothing global.
     $functions_before = get_defined_functions()['user'];
     $classes_before = array_merge(get_declared_classes(), get_declared_interfaces());
-    if ($scenario === 'shim' || $scenario === 'shim_official') {
-        require $root . '/UPayments.php';
-    } else {
-        require $root . '/supcheckout.php';
-    }
+    require $root . '/supcheckout.php';
     // 0c Task 8: fire `rest_api_init` the way WordPress does on a REST request, so the routes
     // the paused boot registered are the ones observed.
     $GLOBALS['coexistence']['rest_routes'] = array();
@@ -510,9 +503,17 @@ function coexistence_child($root, $scenario, $official_stub) {
         }
     }
     sort($src_files);
-    // Every hook SUPCheckout registered other than the paused conflict notice.
+    // Every hook SUPCheckout registered other than the paused conflict notice (on
+    // admin_notices, and on network_admin_notices too while UPayments is network-activated:
+    // WordPress.org B1, only a network administrator can deactivate it there).
     $other_hooks = array();
+    $network_notices = 0;
     foreach (array_merge($GLOBALS['coexistence']['actions'], $GLOBALS['coexistence']['filters']) as $registration) {
+        $conflict_notice = is_array($registration[1]) && $registration[1] === array('Simplixi\\SUPCheckout\\Gateway\\OfficialPluginConflict', 'render_notice');
+        if ($registration[0] === 'network_admin_notices' && $conflict_notice) {
+            $network_notices++;
+            continue;
+        }
         if ($registration[0] !== 'admin_notices') {
             $other_hooks[] = (string) $registration[0] . '=' . (is_array($registration[1]) && is_string($registration[1][0]) ? $registration[1][0] . '::' . $registration[1][1] : 'callable');
         }
@@ -529,9 +530,15 @@ function coexistence_child($root, $scenario, $official_stub) {
     $paused_renewal_notices = 0;
     $signing_notices = 0;
     $reactivation_guard_hooks = 0;
+    $active_plugins_filters = 0;
     foreach (array_merge($GLOBALS['coexistence']['actions'], $GLOBALS['coexistence']['filters']) as $registration) {
         if (is_array($registration[1]) && $registration[1][0] === 'Simplixi\\SUPCheckout\\Takeover\\ReactivationGuard') {
             $reactivation_guard_hooks++;
+        }
+        // WordPress.org B1: no SUPCheckout callback may filter the active-plugin options.
+        $ours = is_array($registration[1]) && is_string($registration[1][0]) && strpos($registration[1][0], 'Simplixi\\SUPCheckout\\') === 0;
+        if ($ours && (strpos((string) $registration[0], 'active_plugins') !== false || strpos((string) $registration[0], 'active_sitewide_plugins') !== false)) {
+            $active_plugins_filters++;
         }
     }
     foreach ($GLOBALS['coexistence']['actions'] as $action) {
@@ -542,12 +549,11 @@ function coexistence_child($root, $scenario, $official_stub) {
         if ($action[0] === 'admin_notices' && $paused_renewal_notice) {
             $paused_renewal_notices++;
         }
-        $reactivation_notice = is_array($action[1]) && $action[1] === array('Simplixi\\SUPCheckout\\Takeover\\ReactivationGuard', 'render_notice');
         $signing_notice = is_array($action[1]) && $action[1] === array('Simplixi\\SUPCheckout\\Provider\\SigningDiagnostics', 'render_notice');
         if ($action[0] === 'admin_notices' && $signing_notice) {
             $signing_notices++;
         }
-        if ($action[0] === 'admin_notices' && !$paused_renewal_notice && !$reactivation_notice && !$signing_notice) {
+        if ($action[0] === 'admin_notices' && !$paused_renewal_notice && !$signing_notice) {
             $notices++;
             if (strpos($scenario, 'notice_') === 0) {
                 call_user_func($action[1]);
@@ -558,10 +564,12 @@ function coexistence_child($root, $scenario, $official_stub) {
     echo "PAUSED_RENEWAL_NOTICES:{$paused_renewal_notices}\n";
     echo "SIGNING_NOTICES:{$signing_notices}\n";
     echo "REACTIVATION_GUARD_HOOKS:{$reactivation_guard_hooks}\n";
+    echo "ACTIVE_PLUGINS_FILTERS:{$active_plugins_filters}\n";
     echo 'DECLARED:' . ($declared ? 'yes' : 'no') . "\n";
     echo 'GATEWAY_HOOKS:' . json_encode($gateway_hooks) . "\n";
     echo 'COPY_RUNNER_HOOKS:' . $copy_runner_hooks . "\n";
     echo 'OTHER_HOOKS:' . json_encode($other_hooks, JSON_UNESCAPED_SLASHES) . "\n";
+    echo "NETWORK_NOTICES:{$network_notices}\n";
     echo 'DEACTIVATION_HOOKS:' . json_encode($GLOBALS['coexistence']['deactivation'], JSON_UNESCAPED_SLASHES) . "\n";
     echo 'CLI_COMMANDS:' . json_encode($cli_commands, JSON_UNESCAPED_SLASHES) . "\n";
     echo 'REST_ENDPOINTS:' . array_sum(array_column($GLOBALS['coexistence']['rest_routes'], 1)) . "\n";

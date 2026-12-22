@@ -138,6 +138,8 @@ final class PreflightTest extends TestCase {
         $fact = PreflightFixtures::find($report['facts'], 'official_plugin_active');
         self::assertNotNull($fact);
         self::assertSame(array(array('basename' => 'upayments/UPayments.php', 'version' => '3.1.1')), $fact['data']['plugins']);
+        // WordPress.org B1: the administrator deactivates it on the Plugins screen; the switch never does.
+        self::assertSame('The official UPayments plugin is active. SUPCheckout stays paused until UPayments is deactivated on the Plugins screen; the switch stops before its last step until then.', $fact['message']);
 
         $inactive = Preflight::run_with(PreflightFixtures::env(array('plugins_dir' => $dir, 'active_plugins' => array())));
         self::assertNull(PreflightFixtures::find($inactive['facts'], 'official_plugin_active'));
@@ -611,6 +613,7 @@ final class PreflightTest extends TestCase {
         self::assertSame(array('targets' => array(Keys::SETTINGS_OPTION), 'journal_unreadable' => false), $blocking['data']);
         self::assertStringContainsString(Keys::SETTINGS_OPTION, $blocking['message']);
         self::assertStringContainsString('delete', $blocking['message'], 'the hint names the way out');
+        self::assertStringNotContainsString('deactivating the official plugin', $blocking['message'], 'WordPress.org B1: the switch never deactivates it');
         self::assertStringNotContainsString('test-api-key-123', (string) json_encode($report), 'names only, never values');
         self::assertSame($options_before, $GLOBALS['supcheckout_test_options'], 'read-only: nothing written');
 
@@ -724,7 +727,11 @@ final class PreflightTest extends TestCase {
             'options' => array('external_updates-upayments-V2.2.1', 'your_gateway_version'),
             'transients' => array('upayments_cron_lock'),
             'cron_hooks' => array('puc_cron_check_updates-upayments-V2.2.1', 'upay_hourly_cron_job'),
+            'network_options' => array(),
         ), $fact['data']);
+        // S1 (WordPress.org readiness): Finalize never removes it either.
+        self::assertSame('Data written only by the official UPayments plugin was found. SUPCheckout never deletes another plugin\'s data, not even at Finalize: Finalize lists what remains so you can remove it with that plugin\'s own tools or leave it.', $fact['message']);
+        self::assertSame(array(), $db->executed_matching('SELECT meta_key FROM'), 'a single site has no sitemeta to read');
 
         $query = $db->executed_matching('option_name IN (')[0];
         $official = Keys::official_only();
@@ -737,6 +744,30 @@ final class PreflightTest extends TestCase {
         self::assertSame($expected_args, $query['args']);
 
         self::assertNull(PreflightFixtures::find(Preflight::run_with(PreflightFixtures::env())['facts'], 'official_only_names'));
+    }
+
+    public function test_on_multisite_the_official_update_checker_state_in_sitemeta_is_reported(): void {
+        // R3: a network-activated official update checker keeps its state in sitemeta. The
+        // fake database returns every listed row whatever the WHERE clause, so the R1 bare
+        // slug and a sibling slug also prove the PHP-side match is exact.
+        $db = PreflightFixtures::db(array('SELECT meta_key FROM' => array(
+            'external_updates-upayments',
+            'external_updates-upayments-V2.2.1',
+            'external_updates-woocommerce-upayments',
+            'external_updates-woocommerce-upayments-kfast',
+        )));
+        $db->sitemeta = 'wp_sitemeta';
+
+        $report = Preflight::run_with(PreflightFixtures::env(array('db' => $db)));
+
+        $fact = PreflightFixtures::find($report['facts'], 'official_only_names');
+        self::assertNotNull($fact, 'network options alone are evidence enough to report');
+        self::assertSame(array('external_updates-upayments-V2.2.1', 'external_updates-woocommerce-upayments'), $fact['data']['network_options']);
+        $query = $db->executed_matching('SELECT meta_key FROM')[0];
+        self::assertSame(array('wp_sitemeta', Keys::OFFICIAL_UPDATE_CHECKER_OPTION, 'external\\_updates-upayments%'), $query['args']);
+        self::assertSame(array(), array_filter($db->executed, static function ($statement) {
+            return preg_match('/^\s*(SELECT|SHOW)\s/i', $statement['query']) !== 1;
+        }), 'read-only');
     }
 
     public function test_official_only_transients_held_in_an_external_object_cache_are_reported(): void {
@@ -768,6 +799,7 @@ final class PreflightTest extends TestCase {
             'options' => array('external_updates-woocommerce-upayments'),
             'transients' => array(),
             'cron_hooks' => array('puc_cron_check_updates-woocommerce-upayments'),
+            'network_options' => array(),
         ), $fact['data']);
         $args = $db->executed_matching('option_name IN (')[0]['args'];
         self::assertContains('external_updates-woocommerce-upayments', $args, 'an exact name, not a LIKE prefix');
@@ -850,6 +882,27 @@ final class PreflightTest extends TestCase {
             )),
         )));
         self::assertNotNull(PreflightFixtures::find($report['facts'], 'official_only_user_meta'), 'an official cron hook');
+    }
+
+    public function test_official_evidence_is_the_gate_the_customer_token_fact_uses(): void {
+        // Privacy: the staging sanitizer reuses this exact gate before it removes
+        // customer_unique_token from a copy, so both decide the same way.
+        $dir = PreflightFixtures::plugins_dir(array('upayments' => '3.2.6'));
+        try {
+            self::assertTrue(Preflight::official_evidence(PreflightFixtures::env(array('db' => PreflightFixtures::db(array()), 'plugins_dir' => $dir))), 'an installed official plugin');
+        } finally {
+            PreflightFixtures::remove_dir($dir);
+        }
+        foreach (array(
+            'no evidence' => array(),
+            'only the shared gateway-template option' => array('your_gateway_version'),
+            'only a sibling update checker' => array('external_updates-woocommerce-upayments-kfast'),
+        ) as $case => $rows) {
+            self::assertFalse(Preflight::official_evidence(PreflightFixtures::env(array('db' => PreflightFixtures::db(array('option_name IN (' => $rows))))), $case);
+        }
+        foreach (array('upay_subscription_settings', 'external_updates-woocommerce-upayments', '_transient_upayments_cron_lock') as $name) {
+            self::assertTrue(Preflight::official_evidence(PreflightFixtures::env(array('db' => PreflightFixtures::db(array('option_name IN (' => array($name)))))), $name);
+        }
     }
 
     public function test_upay_subscriptions_table_present_is_reported_and_never_touched(): void {

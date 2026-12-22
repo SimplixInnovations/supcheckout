@@ -18,7 +18,8 @@ defined('ABSPATH') || exit;
  *  3. verify: the journal is readable (`journal_unreadable`), the two token-identity secrets
  *     agree (`options_mismatch`), and the new billing table exists whenever the legacy one
  *     does (`new_table_missing`); record what is reported only (the official 3.0.0
- *     "Checkout (Block)" page, the official tables, the permanent legacy callback route);
+ *     "Checkout (Block)" page, the official tables, the official plugin's own options,
+ *     transients, cron events and network options (S1), the permanent legacy callback route);
  *  4. renew the lease, persist the removal start, check holds() right before the
  *     compare-and-swap, transition cut_over → finalized, flush caches, release the lease;
  *  5. remove the legacy names (FinalizeRemoval), persisting progress after every unit; then
@@ -61,9 +62,11 @@ defined('ABSPATH') || exit;
  * (FinalizeRemoval::SHARED_OPTIONS, reported), the gateway settings sources
  * (woocommerce_upayments_settings is a protected identity and
  * keeping it is fail-safe: settings reads take the new option first), translated
- * third-party values, other plugins' data, the official tables and the "Checkout (Block)"
- * page (reported only). The takeover's own third-party backups exist only for Rollback and
- * are removed.
+ * third-party values, other plugins' data, and everything the official plugin owns: its
+ * options, transients, cron events, network options, tables, user meta and "Checkout
+ * (Block)" page (WordPress.org readiness S1: reported in `official_data` and the other
+ * `reported` entries; SUPCheckout never deletes another plugin's data). The takeover's own
+ * third-party backups exist only for Rollback and are removed.
  *
  * Result: {ok, removed, kept, reported, forced, error, steps, report}; `ok` only with no
  * error and nothing kept. Reports carry names, IDs and counts, never a value.
@@ -161,6 +164,13 @@ final class Finalize {
      */
     public function run($force_after_review) {
         TakeoverState::refresh();
+        if (TakeoverState::is_fresh_install()) {
+            // FreshInstall: the store never held a legacy identity, so there is nothing to
+            // finalize, sweep or report. Nothing is written.
+            $this->step('nothing_to_do');
+            $this->report['nothing_to_do'] = 'fresh_install';
+            return $this->result(null);
+        }
         $state = TakeoverState::get();
         if ($state['status'] === TakeoverState::FINALIZED) {
             return $this->sweep($state);
@@ -201,10 +211,24 @@ final class Finalize {
      * Dry run: what run() would refuse, remove and keep. Read-only: no lease, lock, journal
      * entry, state patch or delete.
      *
-     * @return array{ok:bool, would_refuse:list<string>, status:string, due_at:int, days_left:int, removed:array<string,int>, kept:list<array<string,mixed>>, reported:array<string,mixed>, table:string}
+     * @return array{ok:bool, would_refuse:list<string>, status:string, due_at:int, days_left:int, removed:array<string,int>, kept:list<array<string,mixed>>, reported:array<string,mixed>, table:string, nothing_to_do?:bool}
      */
     public function plan() {
         $state = TakeoverState::get();
+        if (TakeoverState::is_fresh_install()) {
+            return array(
+                'ok' => true,
+                'would_refuse' => array(),
+                'status' => (string) $state['status'],
+                'due_at' => 0,
+                'days_left' => 0,
+                'removed' => $this->removed,
+                'kept' => array(),
+                'reported' => array(),
+                'table' => 'absent',
+                'nothing_to_do' => true,
+            );
+        }
         $refuse = array();
         if ($state['status'] !== TakeoverState::CUT_OVER && $state['status'] !== TakeoverState::FINALIZED) {
             $refuse[] = 'not_cut_over';
@@ -344,7 +368,11 @@ final class Finalize {
     /**
      * Reported, never removed (read before the removal deletes the page's option).
      *
-     * @return array{block_checkout_page: array{page_id:int, status:string}|null, official_tables: list<string>, official_user_meta: array<string, int>, shared_options: list<string>, callback_route: string}
+     * S1 (WordPress.org readiness): `official_data` names the official plugin's own options,
+     * transients, cron events and (R3, multisite) network options that remain; Finalize never
+     * deletes them: the merchant removes them with that plugin's own tools or leaves them.
+     *
+     * @return array{block_checkout_page: array{page_id:int, status:string}|null, official_tables: list<string>, official_user_meta: array<string, int>, shared_options: list<string>, official_data: array{options:list<string>, transients:list<string>, cron_hooks:list<string>, network_options:list<string>}, callback_route: string}
      */
     private function capture_reported() {
         $page = null;
@@ -376,7 +404,8 @@ final class Finalize {
                 $shared[] = $name;
             }
         }
-        return array('block_checkout_page' => $page, 'official_tables' => $tables, 'official_user_meta' => $user_meta, 'shared_options' => $shared, 'callback_route' => Keys::CALLBACK_ROUTE_LEGACY);
+        return array('block_checkout_page' => $page, 'official_tables' => $tables, 'official_user_meta' => $user_meta, 'shared_options' => $shared,
+            'official_data' => FinalizeRemoval::official_data($this->store, $this->system), 'callback_route' => Keys::CALLBACK_ROUTE_LEGACY);
     }
 
     /**
@@ -520,7 +549,7 @@ final class Finalize {
             }
             $locked = 0;
             if ($removal['phase'] !== $phase && ($this->pass === 1 || $phase === FinalizeRemoval::PHASE_TABLE)) {
-                $this->step($phase === FinalizeRemoval::PHASE_TABLE ? (string) $out['table'] : $phase . '_removed');
+                $this->step($phase === FinalizeRemoval::PHASE_TABLE ? (string) $out['table'] : ($phase === FinalizeRemoval::PHASE_OFFICIAL ? 'official_reported' : $phase . '_removed'));
             }
             if ($removal['phase'] !== FinalizeRemoval::PHASE_DONE && $this->budget_spent()) {
                 // The unit's progress is saved: the rerun continues after it.

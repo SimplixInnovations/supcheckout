@@ -310,6 +310,23 @@ final class OrderCopierBatchTest extends TestCase {
         self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
     }
 
+    public function test_the_product_phase_never_copies_the_generic_subscription_note(): void {
+        // WordPress.org readiness B3 (review H1): `_custom_field_id` is generic; never copied.
+        $flagged = new FakeCrudObject(500, '', array('_upay_disable_subscription' => array('yes'), '_custom_field_id' => array('Gold')));
+        $third_party = new FakeCrudObject(501, '', array('_custom_field_id' => array('other-plugin')));
+        $this->store->products[500] = $flagged;
+        $this->store->products[501] = $third_party;
+
+        $this->run_to_end();
+        $this->run_to_end();
+
+        self::assertSame(array(), $flagged->persisted_values('_supcheckout_subscription_note'));
+        self::assertSame(array('Gold'), $flagged->persisted_values('_custom_field_id'));
+        self::assertSame(array('other-plugin'), $third_party->persisted_values('_custom_field_id'));
+        self::assertSame(0, $third_party->saves, 'a product without a copied key is never loaded for saving');
+        self::assertSame(TakeoverState::VERIFIED, TakeoverState::get()['status']);
+    }
+
     // --- Billing-attempts table. ---
 
     public function test_the_table_phase_copies_every_row_and_verifies_counts_and_checksums(): void {

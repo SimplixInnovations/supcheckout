@@ -12,22 +12,33 @@
  *   paused        SUPCheckout activated and paused (step 3); preflight (step 4); constants;
  *                 the pre-switch snapshot is written;
  *   killed        after `run` was SIGKILLed in the middle of the second copy batch (step 7);
- *   verify        after the resumed `run --yes --deactivate-official` (steps 5-6);
+ *   verify        after the resumed `run --yes` stopped before the cutover (the official
+ *                 plugin active), the administrator's `wp plugin deactivate upayments` and
+ *                 the `run --yes` that continued and cut over (steps 5-6);
  *   webhook       after two legacy-route webhook deliveries and one on the new route;
- *   rollback      `rollback --yes --reactivate-official` (step 8);
+ *   rollback      `rollback --yes` (step 8), which leaves the official plugin inactive and
+ *                 says to activate it on the Plugins screen; the administrator then runs
+ *                 `wp plugin activate upayments` (WordPress.org B1: SUPCheckout never changes
+ *                 another plugin's activation);
  *   rolled_back   pre-switch values restored byte for byte, paid orders still paid;
- *   rerun         `run` again (step 9); rerun_verify: the same result, in a fresh process;
+ *   rerun         `run` again (step 9), which stops before the cutover while the official
+ *                 plugin is active; after the administrator deactivates it and `run` cuts
+ *                 over, rerun_verify: the same result, in a fresh process;
  *   finalize      (guarded: only when src/Takeover/Finalize.php exists, 0b Task 11) the irreversible
  *                 finalize forced after review, with one legacy value made to differ;
- *   finalized     legacy names removed only where they verified equal.
+ *   finalized     legacy names removed only where they verified equal; the official
+ *                 plugin's own data kept and reported (S1).
  * Pre-0b SUPCheckout lane: pre0b_seed, pre0b_switch, pre0b_rollback, pre0b_rerun.
  * Large-store cells (A5-02 adds the web-memory walks; the WP-CLI end-to-end switch is kept):
- *   large-store      large_seed, large_run (WP-CLI copy + verify + cutover end to end, within
- *                    budget), then large_walks: the finalize dry run and a budgeted rollback,
- *                    each in one request at a web memory limit with bounded peak-memory growth;
- *   large-store-web  large_seed, large_copy (WP-CLI copy and verify only), large_retire, then
- *                    large_cutover: the switch in one request at a web memory limit with
- *                    bounded peak-memory growth, copy + cutover within the same budget.
+ *   large-store      large_seed, large_copy (WP-CLI copy and verify; it stops before the
+ *                    cutover while the official plugin is active), the administrator's
+ *                    `wp plugin deactivate upayments`, large_run (WP-CLI cutover; copy + verify
+ *                    + cutover within budget), then large_walks: the finalize dry run and a
+ *                    budgeted rollback, each in one request at a web memory limit with bounded
+ *                    peak-memory growth;
+ *   large-store-web  large_seed, large_copy, the administrator's `wp plugin deactivate
+ *                    upayments`, then large_cutover: the switch in one request at a web memory
+ *                    limit with bounded peak-memory growth, copy + cutover within the same budget.
  *
  * Provider traffic: none. tests/integration/fixtures/takeover-matrix-mu-plugin.php answers
  * every UPayments request from a fixture this test stores, refuses anything else, and the
@@ -314,6 +325,14 @@ if ($phase === 'paused') {
         $unknown = is_array($third) ? $third['data']['unknown'] : array();
         supcheckout_cert_assert(preg_grep('/wcml/', $unknown) === array(), 'no WCML reference is reported without WCML data');
     }
+    if (version_compare($version, '3.1.2', '>=')) {
+        // Official 3.2: the update checker and the KFAST customer token are reported, kept.
+        $names = supcheckout_matrix_finding($report, 'facts', 'official_only_names');
+        supcheckout_cert_assert(is_array($names) && in_array('external_updates-woocommerce-upayments', $names['data']['options'], true)
+            && in_array('puc_cron_check_updates-woocommerce-upayments', $names['data']['cron_hooks'], true), 'preflight reports the official 3.2 update checker: ' . wp_json_encode($names));
+        $user_meta = supcheckout_matrix_finding($report, 'facts', 'official_only_user_meta');
+        supcheckout_cert_assert(is_array($user_meta) && (int) ($user_meta['data']['user_meta']['customer_unique_token'] ?? 0) >= 1, 'preflight counts the official customer_unique_token holders: ' . wp_json_encode($user_meta));
+    }
     supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::IDLE, 'the takeover starts idle');
     supcheckout_matrix_save('snapshot-pre-switch.json', supcheckout_matrix_snapshot($manifest['orders'], array((int) $manifest['user_id']), $manifest['wcml']));
     return;
@@ -391,15 +410,19 @@ if ($phase === 'webhook') {
 
 if ($phase === 'rollback') {
     supcheckout_cert_assert(TakeoverState::get()['status'] === TakeoverState::CUT_OVER, 'the store is cut over before the rollback');
-    $rollback = supcheckout_matrix_wp('supcheckout takeover rollback --yes --reactivate-official');
+    $rollback = supcheckout_matrix_wp('supcheckout takeover rollback --yes');
     supcheckout_cert_note('rollback output: ' . $rollback->stdout);
-    supcheckout_cert_assert($rollback->return_code === CliCommands::OK, 'rollback --yes --reactivate-official exits 0: ' . $rollback->stdout . $rollback->stderr);
-    foreach (array('rolled_back', 'copies_removed', 'preflight_ok', 'official_reactivated') as $step) {
+    supcheckout_cert_assert($rollback->return_code === CliCommands::OK, 'rollback --yes exits 0: ' . $rollback->stdout . $rollback->stderr);
+    foreach (array('rolled_back', 'copies_removed', 'preflight_ok') as $step) {
         supcheckout_cert_assert(strpos($rollback->stdout, $step) !== false, 'the rollback reached ' . $step);
     }
+    // WordPress.org B1: the rollback never activates the official plugin; it says how to.
+    supcheckout_cert_assert(strpos($rollback->stdout, 'official_reactivated') === false && strpos($rollback->stdout, \Simplixi\SUPCheckout\Takeover\PluginsScreen::activate_message()) !== false, 'the rollback leaves the official plugin inactive and says to activate it on the Plugins screen: ' . $rollback->stdout);
     supcheckout_cert_assert(stripos($rollback->stdout . $rollback->stderr, 'Cannot redeclare') === false && stripos($rollback->stderr, 'Fatal error') === false, 'the real official plugin was never loaded into the booted rollback process');
+    supcheckout_matrix_flush();
+    supcheckout_cert_assert(!is_plugin_active(SUPCHECKOUT_MATRIX_OFFICIAL), 'the official plugin stays inactive after the rollback');
     $next = supcheckout_matrix_wp('eval "echo defined(\'SUPCHECKOUT_VERSION\') ? \'booted\' : \'paused\';"');
-    supcheckout_cert_assert($next->return_code === 0 && trim($next->stdout) === 'paused', 'the next request runs the real official plugin with SUPCheckout paused: ' . $next->stdout . $next->stderr);
+    supcheckout_cert_assert($next->return_code === 0 && trim($next->stdout) === 'booted', 'until the administrator activates it, SUPCheckout keeps serving the store: ' . $next->stdout . $next->stderr);
     return;
 }
 
@@ -436,10 +459,15 @@ if ($phase === 'rolled_back') {
 }
 
 if ($phase === 'rerun') {
-    // This process booted with the official plugin active (SUPCheckout paused); the
-    // switched store is verified by the next phase, in a fresh process.
+    // This process booted with the official plugin active (SUPCheckout paused). WordPress.org
+    // B1: the run copies and verifies, then stops before the cutover (exit 2) with the
+    // Plugins-screen instruction; the retired --deactivate-official flag is ignored. The
+    // administrator deactivates it and `run` cuts over in the next steps; the switched store
+    // is verified by rerun_verify, in a fresh process.
     $run = supcheckout_matrix_wp('supcheckout takeover run --yes --deactivate-official');
-    supcheckout_cert_assert($run->return_code === CliCommands::OK, 'run again after the rollback cuts over: ' . $run->stdout . $run->stderr);
+    supcheckout_cert_assert($run->return_code === CliCommands::BLOCKED && strpos($run->stdout . $run->stderr, 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen') !== false, 'run again after the rollback stops before the cutover while the official plugin is active: ' . $run->stdout . $run->stderr);
+    supcheckout_matrix_flush();
+    supcheckout_cert_assert(is_plugin_active(SUPCHECKOUT_MATRIX_OFFICIAL) && TakeoverState::get()['status'] === TakeoverState::VERIFIED, 'the official plugin stays active and the store verified');
     return;
 }
 
@@ -472,6 +500,40 @@ if ($phase === 'rerun_verify') {
  *
  * @return bool
  */
+/**
+ * What the official plugin left that Finalize must keep (S1): its Keys::official_only()
+ * options, cron hooks and user meta key counts, by name. The values of the options are
+ * compared too, so a rewrite is caught as well as a deletion.
+ *
+ * @return array<string, mixed>
+ */
+function supcheckout_matrix_official_left() {
+    global $wpdb;
+    $official = Keys::official_only();
+    $options = array();
+    foreach (array_merge($official['options'], array('_transient_upayments_cron_lock')) as $name) {
+        $value = get_option($name, null);
+        if ($value !== null) {
+            $options[$name] = md5((string) maybe_serialize($value));
+        }
+    }
+    $hooks = array();
+    foreach ((array) _get_cron_array() as $events) {
+        foreach (array_keys((array) $events) as $hook) {
+            if (in_array($hook, $official['cron_hooks'], true) || Keys::is_official_update_checker_name((string) $hook, $official['cron_hook_prefixes'])) {
+                $hooks[$hook] = true;
+            }
+        }
+    }
+    ksort($hooks);
+    ksort($options);
+    $user_meta = array();
+    foreach ($official['user_meta'] as $key) {
+        $user_meta[$key] = (int) $wpdb->get_var($wpdb->prepare('SELECT COUNT(*) FROM %i WHERE meta_key = %s', $wpdb->usermeta, $key));
+    }
+    return array('options' => $options, 'cron_hooks' => array_keys($hooks), 'user_meta' => $user_meta);
+}
+
 function supcheckout_matrix_has_finalize() {
     $has = is_file(dirname(__DIR__, 2) . '/src/Takeover/Finalize.php');
     if (!$has) {
@@ -498,10 +560,14 @@ if ($phase === 'finalize') {
         $wpdb->query($wpdb->prepare('UPDATE %i SET meta_value = %s WHERE post_id = %d AND meta_key = %s', $wpdb->postmeta, 'matrix-diverged', $diverged, 'UPayments_Auth'));
     }
     update_option('supcheckout_matrix_diverged_order', $diverged, false);
+    // S1 (WordPress.org readiness): whatever the official plugin left is kept by Finalize.
+    supcheckout_matrix_save('official-before-finalize.json', supcheckout_matrix_official_left());
     $finalize = supcheckout_matrix_wp('supcheckout takeover finalize --yes --force-after-review');
     supcheckout_cert_note('finalize output: ' . $finalize->stdout);
     supcheckout_cert_assert($finalize->return_code === CliCommands::CONFLICTS, 'finalize --yes --force-after-review finalizes and exits 8 for the kept value: ' . $finalize->stdout . $finalize->stderr);
     supcheckout_cert_assert(preg_match('/kept: \S+ UPayments_Auth /', $finalize->stdout) === 1, 'the differing UPayments_Auth is reported as kept');
+    supcheckout_cert_assert(preg_match('/^takeover finalize steps: .*\bofficial_reported\b/m', $finalize->stdout) === 1
+        && strpos($finalize->stdout, 'official_removed') === false, 'S1: the official phase only reports: ' . $finalize->stdout);
     return;
 }
 
@@ -531,7 +597,16 @@ if ($phase === 'finalized') {
     }
     supcheckout_cert_assert(true, 'finalize removed every verified-equal legacy order key and every takeover marker');
     supcheckout_cert_assert(has_action('woocommerce_api_wc_upayments') !== false, 'the legacy callback route is kept forever');
-    supcheckout_cert_assert(!wp_next_scheduled('upay_hourly_cron_job'), 'the official hourly cron is cleared');
+    $official_before = supcheckout_matrix_load('official-before-finalize.json');
+    supcheckout_cert_assert(supcheckout_matrix_official_left() === $official_before, 'S1: Finalize kept every official option, cron event and user meta: ' . wp_json_encode($official_before));
+    if (version_compare($version, '3.1.2', '>=')) {
+        // The official plugin's own update checker removes its cron event when that plugin is
+        // deactivated (PUC UpdateChecker: register_deactivation_hook -> removeUpdaterCron), so the
+        // event is already gone here. TakeoverCliTest proves Finalize keeps one that is still there.
+        supcheckout_cert_assert(isset($official_before['options']['external_updates-woocommerce-upayments'])
+            && $official_before['user_meta']['customer_unique_token'] >= 1, 'the official 3.2 update checker and customer token were there to keep: ' . wp_json_encode($official_before));
+        supcheckout_cert_assert(get_user_meta((int) $manifest['user_id'], 'customer_unique_token', true) === '12345678', 'the official customer token is customer data: never read, copied or removed');
+    }
     if ($version === '3.0.0') {
         $page = (int) supcheckout_matrix_load('block-page.json')['page'];
         supcheckout_cert_assert($page > 0 && get_post_status($page) === 'publish', 'the official "Checkout (Block)" page is reported, never removed');
@@ -603,6 +678,7 @@ if ($phase === 'pre0b_seed') {
     update_user_meta($user_id, '_simplixpay_upayments_migration_result_v1', array('version' => 1, 'batch_digest' => hash('sha256', 'matrix'), 'position' => 0, 'next_offset' => 1, 'input_count' => 1, 'dry_run' => false, 'mode' => 'test'));
 
     \Simplixi\SUPCheckout\Subscription\Presentation::register_product_class();
+    // The class the pre-0b package ships; LegacyProductType replaced it later.
     $product = new WCProductCustomType();
     $product->set_name('Matrix H12 subscription');
     $product->set_regular_price('10.000');
@@ -740,24 +816,17 @@ if ($phase === 'large_seed') {
 }
 
 if ($phase === 'large_run') {
+    // After large_copy and the administrator's `wp plugin deactivate upayments`, the rerun
+    // continues from verified and cuts over (its final verify walks every order again).
     $manifest = supcheckout_matrix_manifest();
     $budget = (int) getenv('SUPCHECKOUT_MATRIX_COPY_BUDGET');
     $started = microtime(true);
-    $run = supcheckout_matrix_wp('supcheckout takeover run --yes --deactivate-official');
+    $run = supcheckout_matrix_wp('supcheckout takeover run --yes');
     $elapsed = microtime(true) - $started;
     supcheckout_cert_assert($run->return_code === CliCommands::OK, 'the large store cuts over: ' . substr($run->stdout, -2000) . $run->stderr);
-    supcheckout_cert_note(sprintf('copy + verify + cutover of %d orders: %.1f s (budget %d s)', $manifest['orders_count'], $elapsed, $budget));
-    supcheckout_cert_assert($elapsed <= $budget, 'the copy completes within the CI budget');
-    preg_match_all('/takeover copy: phase=orders cursor=[0-9]+ orders=([0-9]+)/', $run->stdout, $matches);
-    $totals = array_map('intval', $matches[1]);
-    supcheckout_cert_assert(count($totals) >= (int) ceil($manifest['orders_count'] / 50), 'one progress line per batch: ' . count($totals));
-    $previous = 0;
-    $largest = 0;
-    foreach ($totals as $total) {
-        $largest = max($largest, $total - $previous);
-        $previous = $total;
-    }
-    supcheckout_cert_assert($largest <= 50, 'no copy batch processed more than 50 orders (largest ' . $largest . ')');
+    $copy = supcheckout_matrix_load('large-copy.json');
+    supcheckout_cert_note(sprintf('cutover of %d orders: %.1f s; copy + verify + cutover %.1f s (budget %d s)', $manifest['orders_count'], $elapsed, $copy['elapsed'] + $elapsed, $budget));
+    supcheckout_cert_assert($copy['elapsed'] + $elapsed <= $budget, 'copy + verify + cutover complete within the CI budget');
     $status = supcheckout_matrix_wp_json('supcheckout takeover status --format=json');
     supcheckout_cert_assert($status['status'] === 'cut_over' && supcheckout_matrix_copied_orders($status) === (int) $manifest['orders_count'], 'every order was copied and verified: ' . wp_json_encode($status['totals']));
     return;
@@ -767,12 +836,14 @@ if ($phase === 'large_copy') {
     $manifest = supcheckout_matrix_manifest();
     $budget = (int) getenv('SUPCHECKOUT_MATRIX_COPY_BUDGET');
     $started = microtime(true);
-    // A5-02 web lane: WP-CLI copies (its CLI memory_limit is -1); the switch itself runs in
-    // the large_cutover phase at a web memory limit. With the official plugin still active,
-    // `run` copies and verifies every order, then stops before the switch.
+    // WP-CLI copies (its CLI memory_limit is -1). With the official plugin still active,
+    // `run` copies and verifies every order, then stops before the switch (WordPress.org B1:
+    // SUPCheckout never deactivates it). The switch itself runs after the administrator's
+    // `wp plugin deactivate upayments`: large_run (WP-CLI) or, in the A5-02 web lane,
+    // large_cutover at a web memory limit.
     $run = supcheckout_matrix_wp('supcheckout takeover run --yes');
     $elapsed = microtime(true) - $started;
-    supcheckout_cert_assert($run->return_code === CliCommands::BLOCKED && strpos($run->stdout . $run->stderr, 'the copy is verified but the store was not switched') !== false, 'the large store copies and verifies, then waits for the official plugin to be retired: ' . substr($run->stdout, -2000) . $run->stderr);
+    supcheckout_cert_assert($run->return_code === CliCommands::BLOCKED && strpos($run->stdout . $run->stderr, 'the copy is verified but the store was not switched') !== false && strpos($run->stdout . $run->stderr, 'Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen') !== false, 'the large store copies and verifies, then waits for the administrator to deactivate the official plugin: ' . substr($run->stdout, -2000) . $run->stderr);
     supcheckout_cert_note(sprintf('copy + verify of %d orders: %.1f s (budget %d s)', $manifest['orders_count'], $elapsed, $budget));
     supcheckout_cert_assert($elapsed <= $budget, 'the copy completes within the CI budget');
     supcheckout_matrix_save('large-copy.json', array('elapsed' => $elapsed));
@@ -791,20 +862,12 @@ if ($phase === 'large_copy') {
     return;
 }
 
-if ($phase === 'large_retire') {
-    // The onboarding driver retires the official plugin in its own tick, so the switch runs
-    // in a fresh process where the official code is not loaded.
-    $retired = Onboarding::from_wordpress()->retire_official(true, 'switch');
-    supcheckout_cert_assert($retired->is_ok() && $retired->data()['deactivated'] === SUPCHECKOUT_MATRIX_OFFICIAL, 'the official plugin is retired with consent: ' . $retired->message());
-    return;
-}
-
 if ($phase === 'large_cutover') {
     $manifest = supcheckout_matrix_manifest();
     $limit = supcheckout_matrix_web_memory_limit();
     $started = microtime(true);
     list($outcome, $growth) = supcheckout_matrix_peak_growth(static function () {
-        return Onboarding::from_wordpress()->cutover(false);
+        return Onboarding::from_wordpress()->cutover();
     });
     $elapsed = microtime(true) - $started;
     supcheckout_cert_assert($outcome->is_ok(), 'the large store cuts over in one request at memory_limit=' . $limit . ': ' . $outcome->message() . ' ' . wp_json_encode($outcome->data()));
@@ -834,7 +897,7 @@ if ($phase === 'large_walks') {
     // every order runs before the transition).
     list($rollback, $growth) = supcheckout_matrix_peak_growth(static function () {
         $system = new BudgetedWordPressSystem(new WordPressCutoverSystem(), time() + DriverStep::TICK_BUDGET, 'time', true);
-        return (new Rollback(new WordPressCopyStore(), $system))->run(false);
+        return (new Rollback(new WordPressCopyStore(), $system))->run();
     });
     supcheckout_cert_assert(in_array('orders_synced', $rollback['steps'], true) && in_array('rolled_back', $rollback['steps'], true) && ($rollback['ok'] || $rollback['error'] === 'yielded'), 'the budgeted rollback back-syncs every order and transitions: ' . wp_json_encode(array('error' => $rollback['error'], 'steps' => $rollback['steps'])));
     supcheckout_matrix_assert_growth('budgeted Rollback (back-sync of every order)', $growth, $manifest);

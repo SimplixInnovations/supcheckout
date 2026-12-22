@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Tests\Takeover\Onboarding;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\CliCommands;
 use Simplixi\SUPCheckout\Takeover\Finalize;
 use Simplixi\SUPCheckout\Takeover\Journal;
@@ -107,33 +108,60 @@ final class OnboardingTest extends TestCase {
 
     public function test_plan_run_refuses_a_finalized_store_with_the_state_code(): void {
         $this->seed_state('finalized');
-        $outcome = $this->onboarding()->plan_run(false);
+        $outcome = $this->onboarding()->plan_run();
         self::assertSame(array(Outcome::STATE, 'state', 'state "finalized" does not allow run'), array($outcome->code(), $outcome->reason(), $outcome->message()));
     }
 
-    public function test_plan_run_on_cut_over_with_official_active_and_no_consent_is_official_still_active(): void {
-        $this->seed_state('cut_over');
-        $this->system->official = 'upayments/UPayments.php';
-        $outcome = $this->onboarding()->plan_run(false);
-        self::assertSame(Outcome::OFFICIAL_STILL_ACTIVE, $outcome->code());
-        self::assertSame('cut over, but the official UPayments plugin (upayments/UPayments.php) is active again; SUPCheckout stays paused. Rerun with --deactivate-official', $outcome->message());
+    public function test_plan_run_on_a_fresh_install_has_nothing_to_switch(): void {
+        // WordPress.org readiness B3: a store that started on SUPCheckout (FreshInstall).
+        self::assertTrue(TakeoverState::record_classification(true));
+        $outcome = $this->onboarding()->plan_run();
+        self::assertSame(Outcome::OK, $outcome->code());
+        self::assertSame('this store started on SUPCheckout; there is nothing to switch', $outcome->message());
+        self::assertSame(array('next' => 'done', 'status' => 'finalized'), $outcome->data());
     }
 
-    public function test_plan_run_on_cut_over_with_consent_is_the_cutover_tail(): void {
+    public function test_plan_run_on_cut_over_with_official_active_is_official_still_active(): void {
+        $this->seed_state('cut_over');
+        $this->system->official = 'upayments/UPayments.php';
+        $outcome = $this->onboarding()->plan_run();
+        self::assertSame(Outcome::OFFICIAL_STILL_ACTIVE, $outcome->code());
+        self::assertSame('cut over, but the official UPayments plugin (upayments/UPayments.php) is active again; SUPCheckout stays paused. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $outcome->message());
+    }
+
+    public function test_plan_run_on_cut_over_never_plans_a_deactivation_even_for_an_old_caller(): void {
+        // WordPress.org B1: the retired `cutover_tail` (a consented deactivation) is gone.
         $this->seed_state('cut_over');
         $outcome = $this->onboarding()->plan_run(true);
-        self::assertSame(array(Outcome::OK, 'cutover_tail'), array($outcome->code(), $outcome->data()['next']));
+        self::assertSame(Outcome::OFFICIAL_STILL_ACTIVE, $outcome->code());
+        self::assertSame('upayments/UPayments.php', $this->system->official);
     }
 
     public function test_plan_run_on_cut_over_with_the_official_plugin_inactive_is_done(): void {
         $this->seed_state('cut_over');
+        TakeoverState::patch(array(CachePurger::MARKER => 'cut_over@' . TakeoverState::get()['cut_over_at']));
         $this->system->official = null;
-        $outcome = $this->onboarding()->plan_run(false);
+        $outcome = $this->onboarding()->plan_run();
         self::assertSame(array(Outcome::OK, 'done', 'already cut over; nothing to do'), array($outcome->code(), $outcome->data()['next'], $outcome->message()));
     }
 
+    /**
+     * Review L-2: a worker killed between the verified → cut_over transition and its cache
+     * purge leaves no purge marker. The next run must finish that purge (idempotently),
+     * not report "nothing to do" while caches keep serving pre-switch checkout HTML.
+     */
+    public function test_plan_run_on_a_cut_over_store_whose_purge_never_ran_plans_to_finish_it(): void {
+        $this->seed_state('cut_over');
+        $this->system->official = null;
+        $outcome = $this->onboarding()->plan_run();
+        self::assertSame(array(Outcome::OK, 'finish_purge'), array($outcome->code(), $outcome->data()['next']));
+
+        TakeoverState::patch(array(CachePurger::MARKER => 'rolled_back@5'));
+        self::assertSame('finish_purge', $this->onboarding()->plan_run()->data()['next'], 'a marker of an earlier transition does not count');
+    }
+
     public function test_plan_run_on_an_idle_store_is_run(): void {
-        $outcome = $this->onboarding()->plan_run(false);
+        $outcome = $this->onboarding()->plan_run();
         self::assertSame(array(Outcome::OK, 'run'), array($outcome->code(), $outcome->data()['next']));
     }
 
@@ -185,7 +213,7 @@ final class OnboardingTest extends TestCase {
     }
 
     public function test_cutover_on_an_idle_store_is_refused_as_not_verified(): void {
-        $outcome = $this->onboarding()->cutover(true);
+        $outcome = $this->onboarding()->cutover();
         self::assertSame(array(Outcome::STATE, 'not_verified'), array($outcome->code(), $outcome->reason()));
     }
 
@@ -231,48 +259,39 @@ final class OnboardingTest extends TestCase {
         self::assertSame(array('status', 'cut_over_at', 'rolled_back_at', 'rollback', 'finalize', 'phase', 'cursor', 'cursors', 'totals', 'mismatches', 'anomalies', 'journal', 'quiesced', 'official_plugin', 'stale_claims', 'warnings'), array_keys($this->onboarding()->status()));
     }
 
-    // --- retire_official. ---
+    // --- require_official_inactive (WordPress.org B1). ---
 
-    public function test_retire_official_for_a_switch_without_consent_is_blocked_official_active(): void {
-        $outcome = $this->onboarding()->retire_official(false, 'switch');
+    public function test_require_official_inactive_for_a_switch_is_blocked_official_active(): void {
+        $outcome = $this->onboarding()->require_official_inactive('switch');
         self::assertSame(array(Outcome::BLOCKED, 'official_active'), array($outcome->code(), $outcome->reason()));
-        self::assertSame('the official UPayments plugin (upayments/UPayments.php) is active; the copy is verified but the store was not switched. Rerun with --deactivate-official, or deactivate it first', $outcome->message());
-        self::assertSame(array(), $this->system->deactivated);
+        self::assertSame('the official UPayments plugin (upayments/UPayments.php) is active; the copy is verified but the store was not switched. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", on the Plugins screen (or run `wp plugin deactivate upayments/UPayments.php`), then rerun', $outcome->message());
+        self::assertSame('upayments/UPayments.php', $this->system->official, 'never deactivated');
+        self::assertArrayNotHasKey(Rollback::OFFICIAL_RECORD, array_filter(TakeoverState::get()), 'nothing recorded');
     }
 
-    public function test_retire_official_with_consent_deactivates_and_records_the_basename(): void {
-        $outcome = $this->onboarding()->retire_official(true, 'rollback');
-        self::assertTrue($outcome->is_ok());
-        self::assertSame('upayments/UPayments.php', $outcome->data()['deactivated']);
-        self::assertSame(array('official plugin deactivated: upayments/UPayments.php'), $outcome->lines());
-        self::assertTrue($outcome->data()['recorded']);
-        self::assertSame('upayments/UPayments.php', TakeoverState::get()[Rollback::OFFICIAL_RECORD]);
+    public function test_require_official_inactive_for_a_rollback_is_blocked_official_active(): void {
+        $outcome = $this->onboarding()->require_official_inactive('rollback');
+        self::assertSame(array(Outcome::BLOCKED, 'official_active'), array($outcome->code(), $outcome->reason()));
+        self::assertStringStartsWith('the official UPayments plugin (upayments/UPayments.php) is active; nothing was rolled back. ', $outcome->message());
     }
 
-    public function test_a5_07_retire_official_warns_when_the_deactivation_cannot_be_recorded(): void {
-        $this->seed_state('verified');
-        self::lose_state_swaps(PHP_INT_MAX);
-
-        $outcome = $this->onboarding()->retire_official(true, 'switch');
-
-        self::assertTrue($outcome->is_ok(), 'the plugin is deactivated: the switch goes on');
-        self::assertSame(array('upayments/UPayments.php'), $this->system->deactivated);
-        self::assertFalse($outcome->data()['recorded']);
-        self::assertContains('warning: official_deactivation_not_recorded (a rollback will not reactivate upayments/UPayments.php; activate it yourself afterwards)', $outcome->lines());
-    }
-
-    public function test_retire_official_with_nothing_active_deactivates_nothing(): void {
+    public function test_require_official_inactive_with_nothing_active_is_ok(): void {
         $this->system->official = null;
-        $outcome = $this->onboarding()->retire_official(false, 'switch');
-        self::assertSame(array(Outcome::OK, null, array()), array($outcome->code(), $outcome->data()['deactivated'], $outcome->lines()));
+        $outcome = $this->onboarding()->require_official_inactive('switch');
+        self::assertSame(array(Outcome::OK, array()), array($outcome->code(), $outcome->lines()));
+    }
+
+    public function test_require_official_inactive_refuses_an_unknown_purpose(): void {
+        $outcome = $this->onboarding()->require_official_inactive('finalize');
+        self::assertSame(array(Outcome::ERROR, 'invalid_purpose'), array($outcome->code(), $outcome->reason()));
     }
 
     // --- rewind. ---
 
-    public function test_plan_rewind_from_cut_over_asks_for_retiring_the_official_plugin(): void {
+    public function test_plan_rewind_from_cut_over_requires_the_official_plugin_inactive(): void {
         $this->seed_state('cut_over');
         $outcome = $this->onboarding()->plan_rewind(Rollback::MODE_ROLLBACK);
-        self::assertSame(array(Outcome::OK, true), array($outcome->code(), $outcome->data()['retire_official']));
+        self::assertSame(array(Outcome::OK, true), array($outcome->code(), $outcome->data()['requires_official_inactive']));
     }
 
     public function test_plan_rewind_refuses_an_abort_of_an_idle_store(): void {
@@ -328,7 +347,7 @@ final class OnboardingTest extends TestCase {
             'removal_pending' => true, 'transitioned_at' => 5000, 'pass' => 1, 'found' => 0,
         )));
 
-        $outcome = $this->onboarding()->rewind(Rollback::MODE_ROLLBACK, false, $system);
+        $outcome = $this->onboarding()->rewind(Rollback::MODE_ROLLBACK, $system);
 
         self::assertSame(array(4, 'yielded'), array($outcome->code(), $outcome->reason()));
         self::assertSame(5120, $outcome->data()['resume_at']);

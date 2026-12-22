@@ -10,10 +10,13 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
 
 /**
  * 0c Task 10 security review (owner ruling 2026-10-19): `manage_woocommerce` stays on every
- * route, and a request that consents to deactivating or reactivating the official plugin,
- * or a real finalize, also needs `activate_plugins`. A Shop Manager (manage_woocommerce
- * without activate_plugins) gets 403 supcheckout_capability_plugins with no operation and
- * no rate slot spent; everything else stays open to them.
+ * route, and a real finalize also needs `activate_plugins`. A Shop Manager
+ * (manage_woocommerce without activate_plugins) gets 403 supcheckout_capability_plugins
+ * with no operation and no rate slot spent; everything else stays open to them.
+ *
+ * WordPress.org B1 retired the deactivate_official / reactivate_official consents: no
+ * request (de)activates the official plugin any more, so those flags, still accepted from
+ * an older client, are ignored and no longer gate anything.
  */
 final class PluginCapabilityTest extends RestTestCase {
     private static function as_shop_manager(): void {
@@ -26,10 +29,6 @@ final class PluginCapabilityTest extends RestTestCase {
      */
     public static function gatedProvider(): array {
         return array(
-            'switch deactivate_official' => array('/onboarding/switch', TakeoverState::IDLE, array('confirm' => true, 'deactivate_official' => true), 'switch', 'switch'),
-            'rollback deactivate_official' => array('/onboarding/rollback', TakeoverState::CUT_OVER, array('confirm' => true, 'deactivate_official' => true), 'rollback', 'rollback'),
-            'rollback reactivate_official' => array('/onboarding/rollback', TakeoverState::CUT_OVER, array('confirm' => true, 'reactivate_official' => true), 'rollback', 'rollback'),
-            'abort reactivate_official' => array('/onboarding/abort', TakeoverState::VERIFIED, array('confirm' => true, 'reactivate_official' => true), 'abort', 'abort'),
             'finalize' => array('/onboarding/finalize', TakeoverState::CUT_OVER, array('confirm' => 'FINALIZE'), 'finalize', 'finalize'),
             'finalize force_after_review' => array('/onboarding/finalize', TakeoverState::CUT_OVER, array('confirm' => 'FINALIZE', 'force_after_review' => true), 'finalize', 'finalize'),
         );
@@ -46,6 +45,9 @@ final class PluginCapabilityTest extends RestTestCase {
             'switch without the official-plugin flag' => array('/onboarding/switch', TakeoverState::IDLE, array('confirm' => true)),
             'rollback without the official-plugin flags' => array('/onboarding/rollback', TakeoverState::CUT_OVER, array('confirm' => true)),
             'abort without reactivate_official' => array('/onboarding/abort', TakeoverState::VERIFIED, array('confirm' => true)),
+            'switch with the retired deactivate_official' => array('/onboarding/switch', TakeoverState::IDLE, array('confirm' => true, 'deactivate_official' => true)),
+            'rollback with the retired flags' => array('/onboarding/rollback', TakeoverState::CUT_OVER, array('confirm' => true, 'deactivate_official' => true, 'reactivate_official' => true)),
+            'abort with the retired reactivate_official' => array('/onboarding/abort', TakeoverState::VERIFIED, array('confirm' => true, 'reactivate_official' => true)),
             'finalize dry run' => array('/onboarding/finalize', TakeoverState::CUT_OVER, array('dry_run' => true)),
         );
     }

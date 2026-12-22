@@ -4,7 +4,7 @@
 /docs/project/                          @SimplixInnovationsAdmin
 /.github/                               @SimplixInnovationsAdmin
 /supcheckout.php                        @SimplixInnovationsAdmin
-/UPayments.php                          @SimplixInnovationsAdmin
 /src/Token/                             @SimplixInnovationsAdmin
 /src/Subscription/                      @SimplixInnovationsAdmin
+/src/Privacy/                           @SimplixInnovationsAdmin
 /src/Blocks/PaymentMethodType.php       @SimplixInnovationsAdmin

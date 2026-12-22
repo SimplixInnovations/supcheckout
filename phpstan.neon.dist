@@ -29,7 +29,6 @@ parameters:
         - src/Autoloader.php
         - src/Blocks/PaymentMethodRegistration.php
         - src/Blocks/PaymentMethodType.php
-        - src/Bootstrap/BasenameMigration.php
         - src/Bootstrap/Deactivation.php
         - src/Bootstrap/Requirements.php
         - src/Bootstrap/Translations.php
@@ -66,6 +65,9 @@ parameters:
         - src/Provider/RequestSigner.php
         - src/Provider/SigningDiagnostics.php
         - src/Provider/SigningSecret.php
+        - src/Privacy/PersonalData.php
+        - src/Privacy/PersonalDataStore.php
+        - src/Privacy/WordPressPersonalDataStore.php
         - src/Release/Identity.php
         - src/Rest/OnboardingController.php
         - src/Rest/RequestGuard.php
@@ -88,7 +90,8 @@ parameters:
         - src/Subscription/Scheduling/DueParentWorker.php
         - src/Subscription/Scheduling/HistoricalEnrollment.php
         - src/Subscription/Scheduling/LifecycleScheduler.php
-        - src/Subscription/WCProductCustomType.php
+        - src/Subscription/ProductType.php
+        - src/Subscription/LegacyProductType.php
         - src/Takeover/BackSync.php
         - src/Takeover/BillingTableCopier.php
         - src/Takeover/BudgetedSystem.php
@@ -106,6 +109,7 @@ parameters:
         - src/Takeover/FinalizeCommand.php
         - src/Takeover/FinalizeRemoval.php
         - src/Takeover/FinalizeStore.php
+        - src/Takeover/FreshInstall.php
         - src/Takeover/Journal.php
         - src/Takeover/JournalReplay.php
         - src/Takeover/Keys.php
@@ -126,6 +130,7 @@ parameters:
         - src/Takeover/Onboarding/SetupChecks.php
         - src/Takeover/OrderCopier.php
         - src/Takeover/PausedBoot.php
+        - src/Takeover/PluginsScreen.php
         - src/Takeover/Preflight.php
         - src/Takeover/Quiesce.php
         - src/Takeover/QuiesceLease.php

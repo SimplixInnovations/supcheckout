@@ -26,10 +26,14 @@ final class BlocksReactiveContractTest extends TestCase {
             'Array.isArray(liveCartItems)',
             $this->client_source
         );
+        // WordPress.org readiness B3: a line is a subscription line under either type name.
+        self::assertStringContainsString('liveCartItems.some(isSubscriptionLine)', $this->client_source);
         self::assertStringContainsString(
-            'liveCartItems.some(product => product && product.type === \'custom_type\')',
+            'const isSubscriptionLine = product => !!product && subscriptionTypes.indexOf(product.type) !== -1;',
             $this->client_source
         );
+        self::assertStringContainsString(': [\'custom_type\'];', $this->client_source);
+        self::assertStringContainsString("'subscription_product_types' => Keys::subscription_product_types(),", $this->server_source);
     }
 
     public function test_blocks_payment_rows_do_not_repeat_a_server_snapshot_cart_total(): void {

@@ -22,7 +22,14 @@ final class IdentityTest extends TestCase {
         self::assertNotSame(Identity::LEGACY_MAIN_FILE, Identity::MAIN_FILE);
         self::assertFileExists(dirname(__DIR__, 3) . '/' . Identity::MAIN_FILE);
         self::assertStringContainsString('Plugin Name:', (string) file_get_contents(dirname(__DIR__, 3) . '/' . Identity::MAIN_FILE));
-        self::assertStringNotContainsString('Plugin Name:', (string) file_get_contents(dirname(__DIR__, 3) . '/' . Identity::LEGACY_MAIN_FILE));
+    }
+
+    public function test_the_pre_rename_main_file_is_history_and_never_shipped(): void {
+        // S2 (WordPress.org readiness): the transitional shim and its basename migration
+        // are gone. A file named like the official plugin's main file must never return.
+        $root = dirname(__DIR__, 3);
+        self::assertFileDoesNotExist($root . '/' . Identity::LEGACY_MAIN_FILE);
+        self::assertFileDoesNotExist($root . '/src/Bootstrap/BasenameMigration.php');
     }
 
     public function test_version_remains_an_independent_pre_one_release(): void {

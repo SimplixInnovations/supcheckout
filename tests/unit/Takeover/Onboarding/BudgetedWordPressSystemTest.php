@@ -90,9 +90,8 @@ final class BudgetedWordPressSystemTest extends TestCase {
         self::assertTrue($system->unschedule_event(2, 'g', array(1)));
         self::assertSame('upayments/UPayments.php', $system->official_plugin());
         self::assertSame(array('upayments/UPayments.php'), $system->installed_official_plugins());
-        self::assertTrue($system->deactivate_plugin('upayments/UPayments.php'));
-        self::assertNull($system->official_plugin());
-        self::assertTrue($system->activate_plugin('upayments/UPayments.php'));
+        self::assertFalse(method_exists($system, 'deactivate_plugin'), 'WordPress.org B1');
+        self::assertFalse(method_exists($system, 'activate_plugin'), 'WordPress.org B1');
         self::assertSame(1800000000, $system->now());
         self::assertSame(array('ran' => array('object_cache'), 'manual' => array(), 'failed' => array()), $system->purge_caches());
     }

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SUPCheckout for UPayments
  * Plugin URI: https://github.com/SimplixInnovations/supcheckout
- * Description: Independently engineered UPayments payment integration for WooCommerce by Simplix Innovations.
+ * Description: Take UPayments payments in WooCommerce checkout. Built and maintained by Simplix Innovations.
  * Version: 0.1.0
  * Author: Simplix Innovations
  * Author URI: https://simplixi.com
@@ -10,7 +10,9 @@
  * Requires PHP: 7.4
  * WC requires at least: 10.8
  * WC tested up to: 11.4
+ * Requires Plugins: woocommerce
  * License: MIT
+ * License URI: https://opensource.org/license/mit/
  * Text Domain: supcheckout
  * Domain Path: /languages
  */

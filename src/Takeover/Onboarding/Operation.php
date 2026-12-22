@@ -15,7 +15,7 @@ defined('ABSPATH') || exit;
  * The option cache is flushed before every read. An unreadable stored record reads as
  * outcome 'invalid' and is never overwritten.
  *
- * Record: id (uuid4), kind, consent (three strict booleans), user_id, started_at,
+ * Record: id (uuid4), kind, consent (force_after_review, a strict boolean), user_id, started_at,
  * updated_at, outcome, phase, steps (last 50 strings), attempts (string => int),
  * busy_retries, cooldown_retries, error, hint, next_at, report, self_test.
  *
@@ -58,7 +58,13 @@ final class Operation {
 
     private const FINISHED = array(self::DONE, self::BLOCKED, self::FAILED);
 
-    private const CONSENT_KEYS = array('deactivate_official', 'reactivate_official', 'force_after_review');
+    /**
+     * The consents an operation records. The former deactivate_official and
+     * reactivate_official consents are retired (WordPress.org B1: SUPCheckout never changes
+     * another plugin's activation); an older record or caller that still carries them loses
+     * them here.
+     */
+    private const CONSENT_KEYS = array('force_after_review');
 
     /** Fields update() may change, with the type each must have. */
     private const UPDATABLE = array(
@@ -91,7 +97,7 @@ final class Operation {
      * Start an operation unless one is running or the record is unreadable.
      *
      * @param string               $kind    One of the KIND_* constants.
-     * @param array<string, mixed> $consent Only the three consent keys survive, each true only when strictly true.
+     * @param array<string, mixed> $consent Only the CONSENT_KEYS survive, each true only when strictly true.
      * @param int                  $user_id Acting user.
      * @param int                  $now     Current unix time.
      * @return array<string, mixed>|null The new record, null when refused or lost to a concurrent start.

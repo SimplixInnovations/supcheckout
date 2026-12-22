@@ -2,6 +2,7 @@
 
 namespace Simplixi\SUPCheckout\Gateway;
 
+use Simplixi\SUPCheckout\Takeover\PluginsScreen;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 
 defined('ABSPATH') || exit;
@@ -17,10 +18,17 @@ defined('ABSPATH') || exit;
  * processing payments until it is deactivated. On a store that has already switched
  * (cut_over or finalized) the notice says so instead: payments started after the switch
  * call back on the `supcheckout` route, which a paused SUPCheckout does not answer
- * (A5-01). Takeover\ReactivationGuard refuses that reactivation while SUPCheckout runs.
+ * (A5-01); a fresh install, which used SUPCheckout from the start, is told that without
+ * any mention of a switch. SUPCheckout never changes another plugin's activation (WordPress.org B1): the
+ * notice links to the Plugins screen, filtered to UPayments, where the administrator
+ * deactivates it; a network-activated UPayments is pointed to the Network Admin Plugins
+ * screen, because it pauses SUPCheckout on every site of the network.
  */
 final class OfficialPluginConflict {
     private const MAIN_FILE = 'UPayments.php';
+
+    /** @var bool The conflicting plugin pause_if_active() found is network-activated. */
+    private static $network = false;
 
     /**
      * Register the admin notice and report true when SUPCheckout must stay paused.
@@ -33,7 +41,11 @@ final class OfficialPluginConflict {
         if ($conflict === null) {
             return false;
         }
+        self::$network = self::is_network_active($conflict);
         add_action('admin_notices', array(self::class, 'render_notice'));
+        if (self::$network) {
+            add_action('network_admin_notices', array(self::class, 'render_notice'));
+        }
         return true;
     }
 
@@ -56,8 +68,8 @@ final class OfficialPluginConflict {
         if (!function_exists('get_option') || !function_exists('plugin_basename')) {
             return array();
         }
-        // Every entry inside SUPCheckout's own directory is ours, including the
-        // transitional supcheckout/UPayments.php shim; only other directories count.
+        // Every entry inside SUPCheckout's own directory is ours; only other
+        // directories count.
         $own_dir = self::own_dir($plugin_file);
         $active = get_option('active_plugins', array());
         $active = is_array($active) ? $active : array();
@@ -132,7 +144,21 @@ final class OfficialPluginConflict {
     }
 
     /**
-     * The paused notice, worded for the takeover state.
+     * @param string $basename Conflicting plugin basename.
+     * @return bool Whether it is network-activated (multisite only).
+     */
+    private static function is_network_active($basename) {
+        if (!function_exists('is_multisite') || !is_multisite() || !function_exists('get_site_option')) {
+            return false;
+        }
+        $sitewide = get_site_option('active_sitewide_plugins', array());
+        return is_array($sitewide) && array_key_exists($basename, $sitewide);
+    }
+
+    /**
+     * The paused notice, worded for the takeover state, with a link to the Plugins screen
+     * filtered to the official plugin (PluginsScreen::SEARCH; the Network Admin one for a
+     * network-activated UPayments).
      *
      * @return void
      */
@@ -141,11 +167,27 @@ final class OfficialPluginConflict {
             return;
         }
         $status = TakeoverState::get()['status'];
+        $network = self::$network
+            ? ' ' . esc_html__('UPayments is network-activated, which pauses SUPCheckout on every site of this network; only a network administrator can deactivate it, on the Network Admin Plugins screen.', 'supcheckout')
+            : '';
+        $link = self::plugins_link(self::$network);
         if ($status !== TakeoverState::CUT_OVER && $status !== TakeoverState::FINALIZED) {
             echo '<div class="notice notice-warning"><p><strong>'
                 . esc_html__('SUPCheckout is paused.', 'supcheckout')
                 . '</strong> '
-                . esc_html__('The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the UPayments plugin to switch to SUPCheckout; your gateway settings stay in place.', 'supcheckout')
+                . esc_html__('The UPayments plugin is also active, and the two cannot run at the same time. UPayments keeps processing payments until you switch. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", to switch to SUPCheckout; your gateway settings stay in place.', 'supcheckout')
+                // $network is esc_html__() output and $link is built from esc_url()/esc_html__().
+                . $network . $link // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built, above and in plugins_link().
+                . '</p></div>';
+            return;
+        }
+        if (TakeoverState::is_fresh_install()) {
+            // A fresh install never switched from anything (WordPress.org readiness B3).
+            echo '<div class="notice notice-error"><p><strong>'
+                . esc_html__('SUPCheckout is paused.', 'supcheckout')
+                . '</strong> '
+                . esc_html__('This store has used SUPCheckout from the start, and the UPayments plugin is now active. Payments started with SUPCheckout cannot complete while SUPCheckout is paused, and UPayments does not have SUPCheckout\'s gateway settings, saved cards or orders. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", now to resume SUPCheckout.', 'supcheckout')
+                . $network . $link // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built, in render_notice() and plugins_link().
                 . '</p></div>';
             return;
         }
@@ -155,10 +197,23 @@ final class OfficialPluginConflict {
         echo '<div class="notice notice-error"><p><strong>'
             . esc_html__('SUPCheckout is paused.', 'supcheckout')
             . '</strong> '
-            . esc_html__('This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the UPayments plugin now to resume SUPCheckout.', 'supcheckout')
+            . esc_html__('This store has already switched to SUPCheckout, and the UPayments plugin is active again. Payments started after the switch cannot complete while SUPCheckout is paused, and UPayments does not have the gateway settings changed after the switch. Deactivate the plugin named "UPayments" (by UPayments Company), not "SUPCheckout for UPayments", now to resume SUPCheckout.', 'supcheckout')
             . ' '
             . esc_html($way_back)
+            . $network . $link // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where built, in render_notice() and plugins_link().
             . '</p></div>';
+    }
+
+    /**
+     * @param bool $network The Network Admin Plugins screen.
+     * @return string A space and an escaped link to the filtered Plugins screen, or '' when no admin URL is available.
+     */
+    private static function plugins_link($network) {
+        $url = PluginsScreen::url('active', $network);
+        if ($url === '') {
+            return '';
+        }
+        return ' <a href="' . esc_url($url) . '">' . esc_html__('Go to the Plugins screen', 'supcheckout') . '</a>';
     }
 
     private function __construct() {}

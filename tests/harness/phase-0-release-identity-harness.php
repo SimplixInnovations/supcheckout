@@ -70,7 +70,14 @@ use Simplixi\SUPCheckout\Release\Identity;
 // Public product header: canonical SUPCheckout identity on the independent 0.x line.
 p0_assert(p0_header_value($bootstrap, 'Plugin Name') === 'SUPCheckout for UPayments', 'public header exposes canonical SUPCheckout product name');
 p0_assert(p0_header_value($bootstrap, 'Plugin URI') === 'https://github.com/SimplixInnovations/supcheckout', 'plugin URI exposes canonical SUPCheckout repository target');
-p0_assert(p0_header_value($bootstrap, 'Description') === 'Independently engineered UPayments payment integration for WooCommerce by Simplix Innovations.', 'plugin description remains provider-accurate during identity transition');
+// B4 (WordPress.org readiness): the code derives from the MIT-licensed UPayments plugin, so the
+// description no longer claims independent engineering; LICENSE and readme Credits carry the lineage.
+p0_assert(p0_header_value($bootstrap, 'Description') === 'Take UPayments payments in WooCommerce checkout. Built and maintained by Simplix Innovations.', 'plugin description is provider-accurate and claims no independent engineering');
+p0_assert(stripos($bootstrap, 'Independently engineered') === false, 'plugin header no longer says "Independently engineered" (B4)');
+// S3: WordPress 6.5+ plugin dependencies; the Requirements notice stays as a fallback.
+p0_assert(p0_header_value($bootstrap, 'Requires Plugins') === 'woocommerce', 'plugin header declares Requires Plugins: woocommerce (S3)');
+// N1: the header and the readme declare the same license and license URI.
+p0_assert(p0_header_value($bootstrap, 'License URI') === 'https://opensource.org/license/mit/', 'plugin header names the MIT license URI, as the readme does');
 p0_assert(p0_header_value($bootstrap, 'Version') === Identity::VERSION, 'header version matches canonical release identity');
 p0_assert(p0_header_value($bootstrap, 'Author') === 'Simplix Innovations', 'plugin author is Simplix Innovations');
 p0_assert(p0_header_value($bootstrap, 'Author URI') === 'https://simplixi.com', 'author URI is Simplix');
@@ -99,8 +106,9 @@ p0_assert(!is_dir($root . '/vendor/plugin-update-checker'), 'bundled Plugin Upda
 
 // Exactly one physical main file: the owner-approved supcheckout.php rename (Sub-project 0a, 2026-10-16).
 p0_assert(basename($bootstrap_path) === Identity::MAIN_FILE, 'main filename is the approved supcheckout.php bootstrap');
-$legacy_shim = (string) @file_get_contents($root . '/' . Identity::LEGACY_MAIN_FILE);
-p0_assert(p0_header_value($legacy_shim, 'Plugin Name') === null, 'pre-rename UPayments.php is only a header-less shim, so supcheckout.php is the one plugin main file');
+// The transitional pre-rename shim was removed for WordPress.org (S2): no root file carries
+// the pre-rename (and official plugin's) main-file name.
+p0_assert(!file_exists($root . '/' . Identity::LEGACY_MAIN_FILE), 'pre-rename UPayments.php is gone, so supcheckout.php is the one plugin main file');
 
 // Core compatibility identities must remain discoverable in the source tree.
 // Sub-project 0a Task 3 namespaces the gateway class (spec: no legacy global class may

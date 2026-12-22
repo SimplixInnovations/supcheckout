@@ -25,9 +25,15 @@ final class SubscriptionActions {
             return;
         }
 
-        $action = isset($_POST['upay_action']) && is_string($_POST['upay_action'])
-            ? sanitize_key(wp_unslash($_POST['upay_action']))
-            : '';
+        // WordPress.org readiness B3: the field the form renders now (Keys) wins; the other
+        // name of the pair is still accepted for a form rendered before the switch.
+        $action = '';
+        foreach (Keys::subscription_action_fields() as $field) {
+            if (isset($_POST[$field])) {
+                $action = is_string($_POST[$field]) ? sanitize_key(wp_unslash($_POST[$field])) : '';
+                break;
+            }
+        }
 
         $order_id = isset($_POST['order_id'])
             ? absint(wp_unslash($_POST['order_id']))

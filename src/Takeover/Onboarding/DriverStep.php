@@ -3,6 +3,7 @@
 namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 
 use Simplixi\SUPCheckout\Takeover\BudgetedSystem;
+use Simplixi\SUPCheckout\Takeover\CachePurger;
 use Simplixi\SUPCheckout\Takeover\CopyRunner;
 use Simplixi\SUPCheckout\Takeover\Rollback;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -19,8 +20,13 @@ defined('ABSPATH') || exit;
  *
  * Phases: switch preflight → copy → retire → cutover → self_test; rollback and abort guard →
  * rewind; finalize; finalize_dry_run plan; preflight, self_test and setup_checks run once.
- * The official plugin is deactivated in its own tick (next_delay 0), so Cutover and a
- * rollback run in a fresh process where its code is not loaded.
+ * The `retire` phase (its name kept for stored records) only checks that the official
+ * plugin is inactive: SUPCheckout never deactivates or activates it (WordPress.org B1).
+ * While it is active the operation ends BLOCKED `official_active` with the hint
+ * PluginsScreen::deactivate_message() and `report.plugins_url`; once the administrator
+ * deactivated it, starting the operation again continues from the saved state. A rollback
+ * or abort that leaves an installed UPayments inactive ends DONE with the hint
+ * PluginsScreen::activate_message() and `report.official_inactive`.
  *
  * Long work (Cutover, the pre-transition part of Rollback and Finalize, the Finalize plan)
  * uses one attempt per entry, at most MAX_LONG_ATTEMPTS: a host that kills the tick leaves
@@ -164,7 +170,10 @@ final class DriverStep {
         $long = null;
         switch (isset($op['kind']) ? $op['kind'] : '') {
             case Operation::KIND_SWITCH:
-                if (self::switched_past($status, $phase)) {
+                if (self::purge_skipped($status, $phase)) {
+                    $phase = 'cutover';
+                    $long = 'cutover';
+                } elseif (self::switched_past($status, $phase)) {
                     $phase = 'self_test';
                 } elseif ($status === TakeoverState::VERIFIED && in_array($phase, array('retire', 'cutover'), true)) {
                     $long = 'cutover';
@@ -259,6 +268,12 @@ final class DriverStep {
      */
     private function switch_tick($status) {
         $phase = $this->result['phase'];
+        if (self::purge_skipped($status, $phase)) {
+            // Re-review R1-1: the cutover tick died between the transition and its purge;
+            // Cutover's already-cut-over tail purges once, then the self-test follows.
+            $this->switch_cutover();
+            return;
+        }
         if (self::switched_past($status, $phase)) {
             // Moved by the CLI, or a crash after the swap: the switch still ends with its self-test.
             $this->next('self_test', 0);
@@ -283,7 +298,8 @@ final class DriverStep {
      * A switch whose store is already switched goes to its self-test: from any phase on a
      * finalized store, and from the copy, retire and cutover phases on a cut-over one. The
      * preflight phase on a cut-over store still asks plan_run() first, so an official
-     * plugin that is active again is retired (with consent) or refused before the self-test.
+     * plugin that is active again is refused before the self-test. A cut-over store whose
+     * transition purge never ran is checked first (purge_skipped()).
      *
      * @param string $status TakeoverState status.
      * @param string $phase  Operation phase.
@@ -299,27 +315,36 @@ final class DriverStep {
         return $status === TakeoverState::CUT_OVER && in_array($phase, array('copy', 'retire', 'cutover'), true);
     }
 
+    /**
+     * A switch resumed in its retire or cutover phase on a cut-over store whose transition
+     * purge never ran (a worker killed between the transition and CachePurger::purge_once()).
+     * The preflight phase reaches the same case through plan_run()'s `finish_purge`.
+     *
+     * @param string $status TakeoverState status.
+     * @param string $phase  Operation phase.
+     * @return bool
+     */
+    private static function purge_skipped($status, $phase) {
+        return $status === TakeoverState::CUT_OVER && in_array($phase, array('retire', 'cutover'), true)
+            && CachePurger::pending(TakeoverState::get());
+    }
+
     /** @return void */
     private function switch_preflight() {
-        $plan = $this->onboarding->plan_run($this->consent('deactivate_official'));
+        $plan = $this->onboarding->plan_run();
         if (!$plan->is_ok()) {
             $this->refused($plan);
             return;
         }
         $next = $plan->data()['next'];
+        if ($next === 'finish_purge') {
+            // Review L-2: the cutover's purge never ran; Cutover's cut-over tail runs it once.
+            $this->switch_cutover();
+            return;
+        }
         if ($next === 'done') {
             // Cut over meanwhile (a concurrent CLI run): never finish without the self-test.
             $this->next('self_test', 0, array('message' => $plan->message()));
-            return;
-        }
-        if ($next === 'cutover_tail') {
-            $tail = $this->onboarding->cutover(true);
-            $this->engine_steps($tail);
-            if ($tail->is_ok()) {
-                $this->next('self_test', 0, self::outcome_report($tail));
-                return;
-            }
-            $this->refused($tail);
             return;
         }
         $preflight = $this->onboarding->check_preflight();
@@ -403,15 +428,9 @@ final class DriverStep {
 
     /** @return void */
     private function switch_retire() {
-        $retired = $this->onboarding->retire_official($this->consent('deactivate_official'), 'switch');
-        if (!$retired->is_ok()) {
-            $this->retire_refused($retired);
-            return;
-        }
-        if ($retired->data()['deactivated'] !== null) {
-            // Cutover runs in the next action: a fresh process without the official plugin's code.
-            $this->add_steps(self::deactivation_steps($retired));
-            $this->next('cutover', 0);
+        $official = $this->onboarding->require_official_inactive('switch');
+        if (!$official->is_ok()) {
+            $this->refused($official);
             return;
         }
         $this->switch_cutover();
@@ -423,7 +442,7 @@ final class DriverStep {
         if (!$this->count_attempt('cutover')) {
             return;
         }
-        $cutover = $this->onboarding->cutover($this->consent('deactivate_official'));
+        $cutover = $this->onboarding->cutover();
         $this->engine_steps($cutover);
         $report = self::outcome_report($cutover);
         if ($cutover->is_ok()) {
@@ -438,7 +457,7 @@ final class DriverStep {
         } elseif ($reason === 'official_active') {
             $this->next('retire', 0, $report);
         } elseif ($cutover->code() === Outcome::OFFICIAL_STILL_ACTIVE) {
-            $this->end(Operation::BLOCKED, 'official_still_active', DriverHints::OFFICIAL, $report);
+            $this->end(Operation::BLOCKED, 'official_still_active', DriverHints::official((string) $this->op['kind']), $report);
         } elseif ($cutover->code() === Outcome::STATE) {
             TakeoverState::refresh();
             $status = (string) TakeoverState::get()['status'];
@@ -478,7 +497,7 @@ final class DriverStep {
         $report = Bounded::document($report);
         update_option(self::last_report_option(Operation::KIND_SELF_TEST), $report, false);
         $this->add_steps(array('self_test_ran'));
-        $warnings = array_merge(empty($report['ok']) ? array('self_test_failed') : array(), $this->unrecorded_warning());
+        $warnings = empty($report['ok']) ? array('self_test_failed') : array();
         $this->end(Operation::DONE, null, null, array('self_test' => $report, 'warnings' => $warnings));
     }
 
@@ -498,14 +517,11 @@ final class DriverStep {
                 $this->refused($plan);
                 return;
             }
-            if (!empty($plan->data()['retire_official'])) {
-                $retired = $this->onboarding->retire_official($this->consent('deactivate_official'), 'rollback');
-                if (!$retired->is_ok()) {
-                    $this->retire_refused($retired);
+            if (!empty($plan->data()['requires_official_inactive'])) {
+                $official = $this->onboarding->require_official_inactive($mode);
+                if (!$official->is_ok()) {
+                    $this->refused($official);
                     return;
-                }
-                if ($retired->data()['deactivated'] !== null) {
-                    $this->add_steps(self::deactivation_steps($retired));
                 }
             }
             // The rewind runs in the next action (a fresh process, and its own watchdog).
@@ -519,7 +535,7 @@ final class DriverStep {
         if ($status === self::rewind_long_status($kind) && !$this->count_attempt('rewind')) {
             return;
         }
-        $this->engine_result('rewind', $this->onboarding->rewind($mode, $this->consent('reactivate_official'), $this->system), 'conflicts');
+        $this->engine_result('rewind', $this->onboarding->rewind($mode, $this->system), 'conflicts');
     }
 
     // --- finalize. ---
@@ -558,10 +574,10 @@ final class DriverStep {
         $data = $outcome->data();
         $report = self::outcome_report($outcome);
         $engine = isset($data['result']) && is_array($data['result']) ? $data['result'] : array();
-        $warnings = isset($engine['warnings']) && is_array($engine['warnings']) && in_array('official_not_reactivated', $engine['warnings'], true) ? array('official_not_reactivated') : array();
-        $unrecorded = $this->unrecorded_warning();
+        // An installed UPayments left inactive by a rollback or abort: never activated here.
+        $inactive_hint = isset($data['official_inactive'], $data['hint']) && is_string($data['hint']) ? $data['hint'] : null;
         if ($outcome->is_ok()) {
-            $this->end(Operation::DONE, null, null, $report + array('warnings' => $unrecorded));
+            $this->end(Operation::DONE, null, $inactive_hint, $report + array('warnings' => array()));
             return;
         }
         $reason = (string) $outcome->reason();
@@ -573,12 +589,10 @@ final class DriverStep {
         } elseif ($outcome->code() === Outcome::CONFLICTS) {
             $list = $conflict_as === 'kept' ? 'kept' : 'conflicts';
             $report[$conflict_as] = isset($engine[$list]) && is_array($engine[$list]) ? $engine[$list] : array();
-            $hint = isset($engine['report']['settings_diverged']) ? DriverHints::SETTINGS_KEPT : null;
-            $this->end(Operation::DONE, null, $hint, $report + array('warnings' => array_merge(array($conflict_as), $warnings, $unrecorded)));
-        } elseif ($outcome->code() === Outcome::OFFICIAL_NOT_REACTIVATED) {
-            $this->end(Operation::DONE, null, null, $report + array('warnings' => array_merge(array('official_not_reactivated'), $unrecorded)));
+            $hint = isset($engine['report']['settings_diverged']) ? DriverHints::SETTINGS_KEPT : $inactive_hint;
+            $this->end(Operation::DONE, null, $hint, $report + array('warnings' => array($conflict_as)));
         } elseif ($outcome->code() === Outcome::BLOCKED) {
-            $this->end(Operation::BLOCKED, $reason, DriverHints::OFFICIAL, $report);
+            $this->end(Operation::BLOCKED, $reason, DriverHints::official((string) $this->op['kind']), $report);
         } elseif ($reason === 'stale_claims') {
             $this->end(Operation::FAILED, 'stale_claims', DriverHints::stale_claims((string) $this->op['kind']), $report);
         } else {
@@ -664,20 +678,8 @@ final class DriverStep {
     private function refused(Outcome $outcome) {
         $blocked = in_array($outcome->code(), array(Outcome::BLOCKED, Outcome::OFFICIAL_STILL_ACTIVE), true);
         $reason = $outcome->reason() === null ? 'error' : (string) $outcome->reason();
-        $hint = $blocked ? DriverHints::OFFICIAL : ($reason === 'stale_claims' ? DriverHints::stale_claims((string) $this->op['kind']) : null);
+        $hint = $blocked ? DriverHints::official((string) $this->op['kind']) : ($reason === 'stale_claims' ? DriverHints::stale_claims((string) $this->op['kind']) : null);
         $this->end($blocked ? Operation::BLOCKED : Operation::FAILED, $reason, $hint, self::outcome_report($outcome));
-    }
-
-    /**
-     * @param Outcome $retired A refused retire_official().
-     * @return void
-     */
-    private function retire_refused(Outcome $retired) {
-        if ($retired->reason() === 'official_active') {
-            $this->end(Operation::BLOCKED, 'official_active', DriverHints::OFFICIAL, self::outcome_report($retired));
-            return;
-        }
-        $this->end(Operation::FAILED, 'deactivation_failed', DriverHints::OFFICIAL, self::outcome_report($retired));
     }
 
     /**
@@ -752,8 +754,15 @@ final class DriverStep {
     private static function outcome_report(Outcome $outcome) {
         $data = $outcome->data();
         $report = array('message' => $outcome->message());
-        foreach (array('result', 'report', 'mismatches') as $key) {
+        foreach (array('result', 'report', 'mismatches', 'official_inactive') as $key) {
             if (isset($data[$key]) && is_array($data[$key])) {
+                $report[$key] = $data[$key];
+            }
+        }
+        // The Plugins screen, filtered to UPayments, for an official_active refusal or an
+        // official_inactive notice; the official basename is not personal data.
+        foreach (array('plugins_url', 'official_plugin') as $key) {
+            if (isset($data[$key]) && is_string($data[$key]) && $data[$key] !== '') {
                 $report[$key] = $data[$key];
             }
         }
@@ -768,35 +777,12 @@ final class DriverStep {
         return isset($this->op['consent'][$key]) && $this->op['consent'][$key] === true;
     }
 
-    /**
-     * @return list<string> `official_deactivation_unrecorded` when a step of this operation
-     *                      (stored, or in this tick) lost the deactivation record (A5-07).
-     */
-    private function unrecorded_warning() {
-        $steps = array_merge(self::stored_steps($this->op), $this->result['steps']);
-        return in_array('official_deactivation_unrecorded', $steps, true) ? array('official_deactivation_unrecorded') : array();
-    }
-
     /** @return int */
     private function clock() {
         return (int) call_user_func($this->clock);
     }
 
     // --- Pure helpers. ---
-
-    /**
-     * @param Outcome $retired A successful retire_official() that deactivated the plugin.
-     * @return list<string> `official_deactivated`, plus `official_deactivation_unrecorded`
-     *                      when the record for a later reactivation was lost (A5-07).
-     */
-    private static function deactivation_steps(Outcome $retired) {
-        $data = $retired->data();
-        $steps = array('official_deactivated');
-        if (isset($data['recorded']) && $data['recorded'] === false) {
-            $steps[] = 'official_deactivation_unrecorded';
-        }
-        return $steps;
-    }
 
     /** @return string The copy runner's phase and cursor (fresh read). */
     private static function copy_position() {

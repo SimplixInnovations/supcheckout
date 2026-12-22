@@ -27,7 +27,7 @@ final class OperationTest extends TestCase {
 
         self::assertNotNull($op);
         self::assertSame(
-            array('switch', 'running', 7, 1000, array('deactivate_official' => true, 'reactivate_official' => false, 'force_after_review' => false)),
+            array('switch', 'running', 7, 1000, array('force_after_review' => false)),
             array($op['kind'], $op['outcome'], $op['user_id'], $op['started_at'], $op['consent'])
         );
         self::assertMatchesRegularExpression('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/', $op['id']);
@@ -149,9 +149,10 @@ final class OperationTest extends TestCase {
     }
 
     public function test_consent_is_whitelisted_and_strictly_boolean(): void {
-        $op = Operation::start('switch', array('deactivate_official' => 'true', 'reactivate_official' => 1, 'evil' => true), 1, 1000);
+        // WordPress.org B1: the retired official-plugin consents are dropped like any unknown key.
+        $op = Operation::start('switch', array('deactivate_official' => true, 'reactivate_official' => true, 'force_after_review' => 'true', 'evil' => true), 1, 1000);
 
-        self::assertSame(array('deactivate_official' => false, 'reactivate_official' => false, 'force_after_review' => false), $op['consent']);
+        self::assertSame(array('force_after_review' => false), $op['consent']);
     }
 
     public function test_an_unreadable_record_reads_invalid_and_is_never_overwritten(): void {

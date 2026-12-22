@@ -25,13 +25,20 @@
  *                                        `_envelope`, and an Application Password without the
  *                                        nonce refused. Run paused and again switched.
  *   SUPCHECKOUT_CERT_PHASE=rest_paused   the 8 paused routes and their access rules, a REST
- *                                        preflight, then a REST switch driven to the end
- *                                        (self-test included), payment state untouched;
+ *                                        preflight, then a REST switch that stops blocked
+ *                                        (official_active, the Plugins-screen hint and link;
+ *                                        WordPress.org B1: SUPCheckout never deactivates the
+ *                                        official plugin); the administrator deactivates it
+ *                                        with `wp plugin deactivate` and a second switch is
+ *                                        driven to the end (self-test included), payment
+ *                                        state untouched;
  *   SUPCHECKOUT_CERT_PHASE=rest_switched in a fresh, fully booted process: the 12 routes, the
  *                                        self-test, the setup checks, a finalize dry run and
  *                                        the finalize refused before 30 days;
- *   SUPCHECKOUT_CERT_PHASE=rest_rollback a REST rollback with the official stand-in
- *                                        reactivated; the 120 s settle is a scheduled resume;
+ *   SUPCHECKOUT_CERT_PHASE=rest_rollback a REST rollback that leaves the official stand-in
+ *                                        inactive with the Plugins-screen hint, then the
+ *                                        administrator activates it with `wp plugin activate`;
+ *                                        the 120 s settle is a scheduled resume;
  *   SUPCHECKOUT_CERT_PHASE=rest_sweep    (after the CLI finalize) a REST finalize sweep, then
  *                                        a rollback refused.
  *
@@ -42,6 +49,7 @@
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/lib/takeover-cert.php';
 
+use Simplixi\SUPCheckout\Rest\RequestGuard;
 use Simplixi\SUPCheckout\Rest\Responses;
 use Simplixi\SUPCheckout\Rest\Routes;
 use Simplixi\SUPCheckout\Takeover\CopyRemoval;
@@ -565,21 +573,24 @@ if ($phase === 'rest_paused') {
     $customer_id = $customer instanceof WP_User ? (int) $customer->ID : (int) wp_insert_user(array('user_login' => SUPCHECKOUT_TAKEOVER_REST_CUSTOMER, 'user_pass' => wp_generate_password(24), 'user_email' => SUPCHECKOUT_TAKEOVER_REST_CUSTOMER . '@example.test', 'role' => 'customer'));
     supcheckout_cert_assert($customer_id > 0 && !user_can($customer_id, 'manage_woocommerce'), 'a customer without manage_woocommerce exists');
     supcheckout_takeover_rest_expect(supcheckout_takeover_rest_call('GET', '/onboarding/status', null, $customer_id), 403, 'rest_forbidden', 'a customer, GET status');
-    supcheckout_takeover_rest_expect(supcheckout_takeover_rest_call('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => true), $customer_id), 403, 'rest_forbidden', 'a customer with the nonce, POST switch');
+    supcheckout_takeover_rest_expect(supcheckout_takeover_rest_call('POST', '/onboarding/switch', array('confirm' => true), $customer_id), 403, 'rest_forbidden', 'a customer with the nonce, POST switch');
     require_once ABSPATH . 'wp-admin/includes/user.php';
     wp_delete_user($customer_id);
 
     $switch_bucket = supcheckout_takeover_rest_option_raw(RateLimiter::OPTION_PREFIX . 'switch');
-    supcheckout_takeover_rest_expect(supcheckout_takeover_rest_call('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => true), null, false), 403, 'supcheckout_nonce_invalid', 'an administrator without the nonce, POST switch');
+    supcheckout_takeover_rest_expect(supcheckout_takeover_rest_call('POST', '/onboarding/switch', array('confirm' => true), null, false), 403, 'supcheckout_nonce_invalid', 'an administrator without the nonce, POST switch');
     $unknown = supcheckout_takeover_rest_call('POST', '/onboarding/switch', array('confirm' => true, 'deactivateOfficial' => true));
     supcheckout_takeover_rest_expect($unknown, 400, 'supcheckout_unknown_parameter', 'POST switch {"confirm":true,"deactivateOfficial":true}');
     supcheckout_cert_assert(($unknown['data']['data']['params'] ?? null) === array('deactivateOfficial'), 'the misspelled consent flag is named: ' . $unknown['json']);
-    // A Shop Manager has manage_woocommerce but not activate_plugins (0c security review).
+    // A Shop Manager has manage_woocommerce but not activate_plugins (0c security review): a
+    // real finalize still needs it. The official-plugin consents that also needed it are
+    // retired (WordPress.org B1).
     $manager_id = (int) wp_insert_user(array('user_login' => 'supcheckout-rest-shop-manager', 'user_pass' => wp_generate_password(24), 'user_email' => 'supcheckout-rest-shop-manager@example.test', 'role' => 'shop_manager'));
     supcheckout_cert_assert($manager_id > 0 && user_can($manager_id, 'manage_woocommerce') && !user_can($manager_id, 'activate_plugins'), 'a shop manager with manage_woocommerce and without activate_plugins exists');
-    supcheckout_takeover_rest_expect(supcheckout_takeover_rest_call('POST', '/onboarding/switch', array('confirm' => true, 'deactivate_official' => true), $manager_id), 403, 'supcheckout_capability_plugins', 'a shop manager with the nonce, POST switch with deactivate_official');
+    $finalize_bucket = supcheckout_takeover_rest_option_raw(RateLimiter::OPTION_PREFIX . 'finalize');
+    supcheckout_takeover_rest_expect(supcheckout_takeover_rest_call('POST', '/onboarding/finalize', array('confirm' => RequestGuard::FINALIZE_WORD), $manager_id), 403, 'supcheckout_capability_plugins', 'a shop manager with the nonce, POST finalize');
     wp_delete_user($manager_id);
-    supcheckout_cert_assert(Operation::current() === null && supcheckout_takeover_rest_option_raw(RateLimiter::OPTION_PREFIX . 'switch') === $switch_bucket, 'the refused requests created no operation and spent no rate slot');
+    supcheckout_cert_assert(Operation::current() === null && supcheckout_takeover_rest_option_raw(RateLimiter::OPTION_PREFIX . 'switch') === $switch_bucket && supcheckout_takeover_rest_option_raw(RateLimiter::OPTION_PREFIX . 'finalize') === $finalize_bucket, 'the refused requests created no operation and spent no rate slot');
     supcheckout_cert_assert(supcheckout_takeover_rest_official_active(), 'nothing was deactivated');
 
     $status = supcheckout_takeover_rest_status('paused');
@@ -598,8 +609,9 @@ if ($phase === 'rest_paused') {
     update_option(SUPCHECKOUT_TAKEOVER_REST_ORDERS, $orders, false);
     supcheckout_cert_note('snapshot of ' . count($orders) . ' orders taken before the switch');
     supcheckout_takeover_rest_open_bucket('switch');
+    // The retired deactivate_official flag is accepted from an older client and ignored.
     $switch_id = supcheckout_takeover_rest_start('/onboarding/switch', array('confirm' => true, 'deactivate_official' => true), Operation::KIND_SWITCH);
-    supcheckout_cert_assert(Operation::current()['consent']['deactivate_official'] === true, 'the operation carries the deactivation consent');
+    supcheckout_cert_assert(!array_key_exists('deactivate_official', (array) Operation::current()['consent']), 'the retired flag is never recorded: ' . wp_json_encode(Operation::current()['consent']));
     // A second admin while the switch runs. Each start runs its cheap plan before the
     // single-flight check, so an abort, which this store's state never allows, is refused
     // by its plan (409 supcheckout_state); a rollback, whose plan allows resuming the
@@ -612,10 +624,29 @@ if ($phase === 'rest_paused') {
     supcheckout_takeover_rest_expect($in_progress, 409, 'supcheckout_operation_in_progress', 'POST rollback while the switch runs');
     supcheckout_cert_assert(($in_progress['data']['data']['operation_id'] ?? null) === $switch_id, 'the 409 names the running switch: ' . $in_progress['json']);
 
+    // WordPress.org B1: the switch copies and verifies, then stops blocked while the official
+    // plugin is active, with the Plugins-screen hint and link. Nothing deactivates it.
+    $blocked = supcheckout_takeover_rest_drive($switch_id);
+    supcheckout_cert_assert($blocked['outcome'] === Operation::BLOCKED && $blocked['error'] === 'official_active', 'the switch stops blocked with official_active: ' . wp_json_encode($blocked));
+    supcheckout_cert_assert($blocked['hint'] === \Simplixi\SUPCheckout\Takeover\PluginsScreen::deactivate_message('switch') && strpos((string) $blocked['hint'], 'Then run the switch again (wp supcheckout takeover run).') !== false, 'the hint names the official plugin and the switch to run again: ' . wp_json_encode($blocked['hint']));
+    supcheckout_cert_assert(isset($blocked['report']['plugins_url']) && strpos((string) $blocked['report']['plugins_url'], 'plugins.php?plugin_status=active&s=UPayments%20Plugin') !== false, 'the report links the filtered Plugins screen: ' . wp_json_encode($blocked['report']));
+    foreach (array('preflight_passed', 'copy_verified') as $step) {
+        supcheckout_cert_assert(in_array($step, $blocked['steps'], true), 'the blocked switch reached ' . $step . ': ' . wp_json_encode($blocked['steps']));
+    }
+    supcheckout_cert_assert(!in_array('official_deactivated', $blocked['steps'], true) && !in_array('cut_over', $blocked['steps'], true), 'the blocked switch deactivated nothing and did not cut over: ' . wp_json_encode($blocked['steps']));
+    supcheckout_cert_assert(supcheckout_takeover_rest_official_active() && supcheckout_takeover_rest_state() === TakeoverState::VERIFIED, 'the official plugin stays active and the store verified');
+
+    // The administrator deactivates it, then selects Continue: a second switch continues
+    // from verified and is driven to the end.
+    $deactivate = supcheckout_takeover_cert_admin_official('deactivate');
+    supcheckout_cert_assert($deactivate->return_code === 0 && !supcheckout_takeover_rest_official_active(), 'the administrator deactivates the stand-in: ' . $deactivate->stdout . $deactivate->stderr);
+    supcheckout_takeover_rest_open_bucket('switch');
+    $switch_id = supcheckout_takeover_rest_start('/onboarding/switch', array('confirm' => true), Operation::KIND_SWITCH);
     $op = supcheckout_takeover_rest_drive_done($switch_id);
-    foreach (array('preflight_passed', 'copy_verified', 'official_deactivated', 'cut_over', 'caches_flushed', 'self_test_ran') as $step) {
+    foreach (array('cut_over', 'caches_flushed', 'self_test_ran') as $step) {
         supcheckout_cert_assert(in_array($step, $op['steps'], true), 'the switch reached ' . $step . ': ' . wp_json_encode($op['steps']));
     }
+    supcheckout_cert_assert(!in_array('official_deactivated', $op['steps'], true), 'the switch never deactivates the official plugin: ' . wp_json_encode($op['steps']));
     supcheckout_cert_assert(supcheckout_takeover_rest_state() === TakeoverState::CUT_OVER, 'TakeoverState is cut_over');
     supcheckout_cert_assert(!supcheckout_takeover_rest_official_active(), 'the official plugin stand-in is inactive');
 
@@ -694,9 +725,10 @@ if ($phase === 'rest_switched') {
 if ($phase === 'rest_rollback') {
     supcheckout_cert_assert(supcheckout_takeover_rest_state() === TakeoverState::CUT_OVER && !supcheckout_takeover_rest_official_active(), 'the store is cut over and the stand-in inactive before the rollback');
     supcheckout_takeover_rest_open_bucket('rollback');
+    // The retired reactivate_official flag is accepted from an older client and ignored.
     $rollback_id = supcheckout_takeover_rest_start('/onboarding/rollback', array('confirm' => true, 'reactivate_official' => true), Operation::KIND_ROLLBACK);
     // A double click: the second start inside the 10 s window is rate limited.
-    $double = supcheckout_takeover_rest_call('POST', '/onboarding/rollback', array('confirm' => true, 'reactivate_official' => true));
+    $double = supcheckout_takeover_rest_call('POST', '/onboarding/rollback', array('confirm' => true));
     supcheckout_takeover_rest_expect($double, 429, 'supcheckout_rate_limited', 'a second POST rollback within 10 s');
     supcheckout_cert_assert(Operation::current()['id'] === $rollback_id, 'exactly one rollback operation exists');
 
@@ -711,11 +743,15 @@ if ($phase === 'rest_rollback') {
     $op = supcheckout_takeover_rest_drive_done($rollback_id, $observe);
     $longest = $yields === array() ? 0 : max($yields);
     supcheckout_cert_assert($longest >= CopyRemoval::SETTLE_SECONDS - 5 && $longest <= CopyRemoval::SETTLE_SECONDS, 'the rollback yielded at the settle barrier and was resumed by an action scheduled ' . $longest . ' s later (yields seen: ' . wp_json_encode(array_values(array_unique($yields))) . ')');
-    foreach (array('rolled_back', 'copies_removed', 'preflight_ok', 'official_reactivated') as $step) {
+    foreach (array('rolled_back', 'copies_removed', 'preflight_ok') as $step) {
         supcheckout_cert_assert(in_array($step, $op['steps'], true), 'the rollback reached ' . $step . ': ' . wp_json_encode($op['steps']));
     }
     supcheckout_cert_note('rollback warnings: ' . wp_json_encode($op['report']['warnings'] ?? null));
-    supcheckout_cert_assert(supcheckout_takeover_rest_official_active(), 'the official plugin stand-in is active again');
+    // WordPress.org B1: the rollback never activates the official plugin; it says how to.
+    supcheckout_cert_assert(!in_array('official_reactivated', $op['steps'], true) && !supcheckout_takeover_rest_official_active(), 'the rollback leaves the official plugin inactive: ' . wp_json_encode($op['steps']));
+    supcheckout_cert_assert($op['hint'] === \Simplixi\SUPCheckout\Takeover\PluginsScreen::activate_message() && strpos((string) ($op['report']['plugins_url'] ?? ''), 'plugins.php?plugin_status=inactive&s=UPayments%20Plugin') !== false, 'the rollback hints to activate it on the filtered Plugins screen: ' . wp_json_encode(array($op['hint'], $op['report'])));
+    $activate = supcheckout_takeover_cert_admin_official('activate');
+    supcheckout_cert_assert($activate->return_code === 0 && supcheckout_takeover_rest_official_active(), 'the administrator activates the official plugin stand-in again: ' . $activate->stdout . $activate->stderr);
     TakeoverState::refresh();
     $state = TakeoverState::get();
     supcheckout_cert_assert($state['status'] === TakeoverState::PREFLIGHT_OK && !Rollback::removal_pending($state), 'the state is preflight_ok with no removal pending, as "Cut over again and finalize" requires');

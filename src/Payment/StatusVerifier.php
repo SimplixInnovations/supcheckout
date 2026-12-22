@@ -19,8 +19,12 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * (like every other 401), and recorded for the admin.
  */
 final class StatusVerifier {
-    /** Track ID characters accepted for the status path: see normalize_track_id(). */
-    private const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\z/';
+    /**
+     * Track ID characters accepted for the status path (see normalize_track_id()) and,
+     * since I-6, at the callback boundary (PaymentLifecycle::parse_track_id()): one
+     * pattern, so a track the status path would refuse is never stored or counted.
+     */
+    public const TRACK_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9_-]{0,254}\z/';
 
     /**
      * Order meta holding the exact amount of the latest successful Charge:

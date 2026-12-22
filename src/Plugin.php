@@ -11,6 +11,7 @@ use Simplixi\SUPCheckout\Bootstrap\Requirements;
 use Simplixi\SUPCheckout\Bootstrap\Translations;
 use Simplixi\SUPCheckout\Bootstrap\WooCommerceDeclarations;
 use Simplixi\SUPCheckout\Gateway\GatewayRegistration;
+use Simplixi\SUPCheckout\Privacy\PersonalData;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Release\Identity;
 use Simplixi\SUPCheckout\Rest\Routes as RestRoutes;
@@ -18,6 +19,7 @@ use Simplixi\SUPCheckout\Subscription\Composition as SubscriptionComposition;
 use Simplixi\SUPCheckout\Subscription\SchedulerBootstrap;
 use Simplixi\SUPCheckout\Takeover\Cli as TakeoverCli;
 use Simplixi\SUPCheckout\Takeover\CopyRunner;
+use Simplixi\SUPCheckout\Takeover\FreshInstall;
 use Simplixi\SUPCheckout\Takeover\Onboarding\AsyncDriver;
 use Simplixi\SUPCheckout\Takeover\ReactivationGuard;
 
@@ -41,6 +43,10 @@ final class Plugin {
             return;
         }
         self::$main_file = (string) $main_file;
+        // WordPress.org readiness B3: a site without a takeover-state record is classified
+        // once, before any registration reads a Keys name. A store with no legacy footprint
+        // starts in the SUPCheckout namespace; anything else keeps today's names.
+        FreshInstall::boot();
         // A4-01 (U7): first, so the bundled translations resolve for every later string.
         Translations::register(self::$main_file);
         GatewayRegistration::register();
@@ -59,6 +65,9 @@ final class Plugin {
         // UPayments request signing: the missing-secret / rejected-signature notice, cleared
         // by any gateway settings write.
         SigningDiagnostics::register();
+        // WordPress.org readiness: the personal data exporter and eraser for the UPayments
+        // tokens SUPCheckout keeps (Tools > Export / Erase Personal Data).
+        PersonalData::register();
         // A3-08: SUPCheckout's own schedules stop on deactivation. A file hook, not a
         // runtime hook, so the callbacks above keep their order; ::class loads no file.
         register_deactivation_hook(self::$main_file, array(Deactivation::class, 'deactivate'));
