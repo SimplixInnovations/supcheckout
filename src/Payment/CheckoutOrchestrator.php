@@ -13,6 +13,7 @@ use Simplixi\SUPCheckout\Token\CustomerTokenIdentity;
 defined('ABSPATH') || exit;
 
 require_once __DIR__ . '/OrderLock.php';
+require_once __DIR__ . '/ChargeLookup.php';
 require_once __DIR__ . '/ProviderErrorSummary.php';
 
 /**
@@ -1648,7 +1649,7 @@ class CheckoutOrchestrator {
                     // completing an earlier attempt) may have changed this order while the
                     // Charge was in flight, so the attempt rotation runs under the same
                     // per-order lock as callbacks, on a fresh read, and never on a paid order.
-                    return $this->record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $redirect_url, $amount_str, $currency);
+                    return $this->record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $redirect_url, $amount_str, $currency, ChargeLookup::from_charge_response($result['data']));
 
             } catch (\Throwable $e) {
                 // Fail-closed: catch TypeError (PHP 8+) and Exception (PHP 7.2+).
@@ -1670,9 +1671,10 @@ class CheckoutOrchestrator {
          * @param string|null $redirect_url          Provider payment page; null when the response had no usable link.
          * @param string      $amount_str            The exact amount token sent as order.amount.
          * @param string      $currency              The currency sent with it.
+         * @param array       $lookup_ids            ChargeLookup::from_charge_response().
          * @return array WooCommerce process_payment result.
          */
-        private function record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $redirect_url, $amount_str, $currency) {
+        private function record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $redirect_url, $amount_str, $currency, array $lookup_ids) {
             $lock_token = null;
             for ($try = 0; $try < self::ATTEMPT_LOCK_TRIES && $lock_token === null; $try++) {
                 if ($try > 0) {
@@ -1682,6 +1684,7 @@ class CheckoutOrchestrator {
             }
             if ($lock_token === null) {
                 $this->gateway->log('Charge succeeded but the order lock stayed busy; attempt not recorded.', 'warning');
+                $this->note_unrecorded_attempt($order_id, $unique_order_id);
                 wc_add_notice(__("Payment request could not be completed. Please try again.", 'supcheckout'), "error");
                 return ["result" => "failure", "redirect" => wc_get_checkout_url()];
             }
@@ -1695,6 +1698,7 @@ class CheckoutOrchestrator {
                 if ($order->is_paid() || !$order->needs_payment()) {
                     // Paid meanwhile (for example by a late capture of an earlier
                     // attempt): never rotate a paid order or send the customer to pay again.
+                    $this->remember_extra_attempt($order, $unique_order_id, $lookup_ids);
                     $paid_redirect = method_exists($this->gateway, 'get_return_url')
                         ? $this->gateway->get_return_url($order)
                         : wc_get_checkout_url();
@@ -1719,6 +1723,7 @@ class CheckoutOrchestrator {
                     Keys::update_order_meta($order, '_simplixpay_upayments_prior_requested_v1',
                         array_slice($prior, -self::MAX_PRIOR_PROVIDER_ATTEMPTS)
                     );
+                    ChargeLookup::remember($order, $unique_order_id, $lookup_ids);
                     $order->save_meta_data();
                     return $this->checkout_failure();
                 }
@@ -1752,6 +1757,7 @@ class CheckoutOrchestrator {
                 );
                 // A new attempt re-enters the hourly reconciliation sweep (PaymentLifecycle).
                 $order->delete_meta_data('_supcheckout_sweep_parked_v1');
+                ChargeLookup::remember($order, $unique_order_id, $lookup_ids);
                 $order->save_meta_data();
 
                 return $redirect_url === null
@@ -1760,6 +1766,54 @@ class CheckoutOrchestrator {
             } finally {
                 OrderLock::release($order_id, $lock_token);
             }
+        }
+
+        /**
+         * A Charge that UPayments accepted while this order was being paid. It joins the end
+         * of the bound identities, so its own capture is recorded as a second payment. The
+         * current attempt, its amount and the order status stay as they are. An order paid
+         * another way has no UPayments attempt yet; this one then becomes its identity.
+         *
+         * @param object $order           Fresh order, under the order lock.
+         * @param string $unique_order_id Provider order identity of this Charge.
+         * @param array  $lookup_ids      ChargeLookup::from_charge_response().
+         * @return void
+         */
+        private function remember_extra_attempt($order, $unique_order_id, array $lookup_ids) {
+            $current = Keys::read_order_meta($order, 'UPayments_order_id');
+            if (!is_string($current) || $current === '') {
+                Keys::update_order_meta($order, 'UPayments_order_id', $unique_order_id);
+            } else {
+                $prior = Keys::read_order_meta($order, '_simplixpay_upayments_prior_requested_v1');
+                $prior = is_array($prior) ? array_values(array_filter($prior, 'is_string')) : array();
+                $prior[] = $unique_order_id;
+                Keys::update_order_meta($order, '_simplixpay_upayments_prior_requested_v1',
+                    array_slice($prior, -self::MAX_PRIOR_PROVIDER_ATTEMPTS)
+                );
+            }
+            ChargeLookup::remember($order, $unique_order_id, $lookup_ids);
+            $order->save_meta_data();
+        }
+
+        /**
+         * The order lock stayed busy, so the accepted Charge is not on the order and its
+         * callback cannot match. Only a private note is added: it changes no order data, so
+         * it is safe without the lock.
+         *
+         * @param int    $order_id        WooCommerce order ID.
+         * @param string $unique_order_id Provider order identity of this Charge.
+         * @return void
+         */
+        private function note_unrecorded_attempt($order_id, $unique_order_id) {
+            $order = wc_get_order($order_id);
+            if (!is_object($order)) {
+                return;
+            }
+            $order->add_order_note(sprintf(
+                /* translators: %s: UPayments order ID of the payment request. */
+                __('UPayments accepted a payment request (order ID %s), but SUPCheckout could not record it because another process was updating the order, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment.', 'supcheckout'),
+                $unique_order_id
+            ));
         }
 
         /** @return array WooCommerce process_payment failure, with the customer's generic notice. */
