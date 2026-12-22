@@ -161,8 +161,8 @@ Only exact provider values receive state-changing meaning:
 | `PENDING` | `PENDING` | remain unpaid; reconcile |
 | `AUTHORIZED` | `PENDING` | remain unpaid; reconcile |
 | `APPROVED` | `PENDING` | remain unpaid; reconcile |
-| `NOT CAPTURED` with transaction `status` `PENDING` | `PENDING` | never paid yet: remain unpaid; reconcile; never final |
-| `NOT CAPTURED` (any other `status`, or none) / `FAILED` / `ERROR` | `FAILED` | fail only an unverified/unpaid order; keep checking until the result is final |
+| `NOT CAPTURED` with transaction `status` `PENDING`, not final | `PENDING` | not paid yet: remain unpaid; reconcile |
+| `NOT CAPTURED` (final, or any other `status`, or none) / `FAILED` / `ERROR` | `FAILED` | fail only an unverified/unpaid order; keep checking until the result is final |
 | `CANCELED` | `CANCELLED` | final: cancel only an unverified/unpaid order. Not final: fail it and keep checking |
 | `FAILURE` / `CANCELLED` (undocumented; the official plugin handles them) | `FAILED` / `CANCELLED` | as the two rows above |
 | `NULL` provider result | `INDETERMINATE` | remain unpaid; reconcile |
@@ -172,7 +172,7 @@ Only exact provider values receive state-changing meaning:
 
 Unknown future values fail closed. Provider documentation indicating pending/processing/NULL-style outcomes are non-terminal is preserved rather than guessed into failure.
 
-**The transaction-level `status` field is not the result.** The table above classifies the transaction's `result`. The separate `data.transaction.status` field is not used for classification, with one exception: `NOT CAPTURED` with `status: "PENDING"` (`error_message: "Not Processed"`) is UPayments' documented answer for a payment page that was opened but not paid, so it is pending and not a decline. `ProviderResult::is_not_processed()` decides this for every path (callback, re-check, sweep, lookup); it compares the status without case or surrounding space, and even `isTerminalStatus: true` does not make such an answer final. No `status` value can ever make a payment captured. The takeover rehearsal (2026-10-18, order #11590, `docs/project/evidence/TAKEOVER-REHEARSAL-2026-10-18.md`) observed this sandbox response for a KNET session that errored before authorization:
+**The transaction-level `status` field is not the result.** The table above classifies the transaction's `result`. The separate `data.transaction.status` field is not used for classification, with one exception: `NOT CAPTURED` with `status: "PENDING"` (`error_message: "Not Processed"`) is UPayments' documented answer for a payment page that was opened but not paid, so it is pending and not a decline. `ProviderResult::is_not_processed()` decides this for every path (callback, re-check, sweep, lookup); it compares the status without case or surrounding space. `isTerminalStatus: true` always wins: with it the same answer is a final decline, as UPayments documents for an expired link and for white-label KNET. A missing or false flag leaves it pending. No `status` value can ever make a payment captured. The takeover rehearsal (2026-10-18, order #11590, `docs/project/evidence/TAKEOVER-REHEARSAL-2026-10-18.md`) observed this sandbox response for a KNET session that errored before authorization:
 - `transaction.status: "error"`;
 - `result: null`, `payment_date: null`, `tran_id: ""`;
 - no `isTerminalStatus` field.
@@ -278,9 +278,11 @@ When neither the notification nor the browser return arrives, the order has no t
 | The `trackId` of the Charge response is unknown (404) or another payment's | a try | next run asks for the session, if the Charge named one |
 | Older than 48 hours | the end | removed without a request |
 
+A customer who returns to the store with a result that is still pending sees the neutral "We are confirming your payment" page, because paying again at once could charge them twice. The order keeps the WooCommerce status `pending` and the cart is not emptied, so they can still pay it later: from My account → Orders → Pay, from the order's payment link, or by placing the same checkout again.
+
 No lookup ends silently, and none changes the status by itself:
 
-- **No callback received.** An unpaid order whose lookup finds no payment gets this note once, in the first sweep at least 45 minutes after its newest Charge (30 minutes for an order without an identifier). A second try later adds nothing. `_supcheckout_no_callback_noted_v1` = `lookup` means the note is still owed.
+- **No callback received.** An unpaid order whose lookup finds no payment gets this note once, in the first sweep at least 45 minutes after its newest Charge (30 minutes for an order without an identifier). A second try later adds nothing. `_supcheckout_no_callback_noted_v1` = `lookup` means the note is still owed, `noted` that it is written, so overlapping runs write it once.
 - **The check of the found track is refused** (HTTP 400, 401 or 403), or its answer is a decline that an order in another status ignores: the same note, once.
 - **The answer cannot be used** (a capture without a payment ID, a missing or invalid amount) or is about another payment: one note names the payment request and asks for a review.
 
