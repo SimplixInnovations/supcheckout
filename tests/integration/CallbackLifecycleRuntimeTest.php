@@ -302,9 +302,8 @@ foreach (array('legacy' => $r5_old, 'new' => $r5_new) as $r5_names => $n) {
     $r5_query_order($p . 'token-mine', 'on-hold', array($n['token'] => $p . 'token-a', $n['subscription'] => 'paused'), $method, $user_id);
     $r5_query_order($p . 'token-other', 'on-hold', array($n['token'] => $p . 'token-b', $n['subscription'] => 'paused'), $method, $other_user_id);
 
-    if ($r5_is_new) {
-        $r5_cut_over->setValue(null, true);
-    }
+    // Set for both rounds: a fresh install already uses the new names.
+    $r5_cut_over->setValue(null, $r5_is_new);
     $r5_labels = function (array $ids) use (&$r5_query_orders, $p) {
         $labels = array();
         foreach ($r5_query_orders as $label => $o) {
