@@ -6,6 +6,7 @@ use Simplixi\SUPCheckout\Admin\GatewaySettings;
 use Simplixi\SUPCheckout\Provider\MultiMerchantContract;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Subscription\Helpers\Utils;
+use Simplixi\SUPCheckout\Subscription\RenewalCardBaseline;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 use Simplixi\SUPCheckout\Token\CustomerTokenIdentity;
@@ -14,6 +15,7 @@ defined('ABSPATH') || exit;
 
 require_once __DIR__ . '/OrderLock.php';
 require_once __DIR__ . '/ChargeLookup.php';
+require_once __DIR__ . '/AttemptPlan.php';
 require_once __DIR__ . '/ProviderErrorSummary.php';
 
 /**
@@ -26,6 +28,8 @@ class CheckoutOrchestrator {
     // Earlier provider order identities stay payable until their links expire;
     // PaymentLifecycle uses this bounded history to accept their late captures.
     private const MAX_PRIOR_PROVIDER_ATTEMPTS = 5;
+    /** Client errors that do not prove UPayments ignored the Charge: timeout, conflict, closed connection. */
+    private const UNCLEAR_CLIENT_ERRORS = array(408, 409, 499);
     // paymentGateway.src for non-white-label accounts (official UPayments 3.1.1 parity).
     private const NON_WHITELABEL_GATEWAY_SRC = 'knet';
     // Bounded wait for the per-order lock after a successful Charge (about one second).
@@ -83,6 +87,53 @@ class CheckoutOrchestrator {
 
     private function execute_request($route, $method, $body = null) {
         return call_user_func($this->requestExecutor, $route, $method, $body);
+    }
+
+    /**
+     * Whether no payment can ever follow from this Charge: it was not sent, or UPayments
+     * clearly refused it. A timeout, a 5xx or any other unclear answer is not a refusal.
+     *
+     * @param mixed $transport Charge transport result.
+     * @return bool
+     */
+    private static function charge_was_refused($transport) {
+        if (!is_array($transport)) {
+            return false;
+        }
+        if (isset($transport['signing_error'])) {
+            return true;
+        }
+        if (!isset($transport['http_status'], $transport['curl_errno']) || (int) $transport['curl_errno'] !== 0) {
+            return false;
+        }
+        $status = (int) $transport['http_status'];
+        if ($status >= 400 && $status < 500) {
+            return !in_array($status, self::UNCLEAR_CLIENT_ERRORS, true);
+        }
+        if ($status !== 201 || !isset($transport['body']) || !is_string($transport['body'])) {
+            return false;
+        }
+        $answer = json_decode($transport['body'], true);
+        return is_array($answer) && ($answer['status'] ?? null) === false;
+    }
+
+    /**
+     * A failure here only makes a later card check less certain, never the checkout.
+     *
+     * @param int   $order_id Order.
+     * @param array $opened   RenewalCardBaseline::open() result.
+     * @return void
+     */
+    private function withdraw_card_check($order_id, array $opened) {
+        try {
+            $order = wc_get_order($order_id);
+            if (is_object($order) && CustomerTokenIdentity::force_refresh_order_meta($order)) {
+                RenewalCardBaseline::withdraw($order, $opened);
+                $order->save_meta_data();
+            }
+        } catch (\Throwable $e) {
+            $this->gateway->log('The refused payment request stays in the renewal-card check.', 'warning');
+        }
     }
 
     /**
@@ -1519,6 +1570,12 @@ class CheckoutOrchestrator {
                 return array('result' => 'failure', 'redirect' => wc_get_checkout_url());
             }
 
+            // The cards the customer has now, so the card this payment adds can be told apart
+            // later. One bounded read; a failed one never blocks checkout.
+            $cards_before = $isSaveCard && $subscription_plan !== 'one_time'
+                ? RenewalCardBaseline::cards_before($gateway, $order, $unique_order_id, $user_id, $token_result)
+                : null;
+
             // === PHASE C+: FINAL IDENTITY CONTEXT GATE ===
             // For non-ordinary payments, revalidate the atomic identity context
             // one last time and require exact match against the scope+generation
@@ -1546,8 +1603,17 @@ class CheckoutOrchestrator {
 
             $gateway->log(__("Create payment request prepared.", 'supcheckout'));
 
+            $opened = null;
+            if (!$is_ordinary_payment) {
+                $opened = RenewalCardBaseline::open($order, $unique_order_id, $user_id, $cards_before);
+                $order->save_meta_data();
+            }
+
             // === PHASE E: CHARGE ===
             $transport = $this->execute_request('charge', 'POST', $params);
+            if ($opened !== null && self::charge_was_refused($transport)) {
+                $this->withdraw_card_check($order_id, $opened);
+            }
 
             // A save-card Charge may add a card: the cached checkout list (A3-01) is
             // dropped whatever the Charge outcome, so the next render lists afresh.
@@ -1649,7 +1715,7 @@ class CheckoutOrchestrator {
                     // completing an earlier attempt) may have changed this order while the
                     // Charge was in flight, so the attempt rotation runs under the same
                     // per-order lock as callbacks, on a fresh read, and never on a paid order.
-                    return $this->record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $redirect_url, $amount_str, $currency, ChargeLookup::from_charge_response($result['data']));
+                    return $this->record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token, $redirect_url, $amount_str, $currency, ChargeLookup::from_charge_response($result['data']));
 
             } catch (\Throwable $e) {
                 // Fail-closed: catch TypeError (PHP 8+) and Exception (PHP 7.2+).
@@ -1668,13 +1734,14 @@ class CheckoutOrchestrator {
          * @param string      $unique_order_id       Provider order identity of this Charge.
          * @param string|null $subscription_plan     Selected plan.
          * @param mixed       $subscription_interval Selected interval.
+         * @param string|null $credit_card_token     Selected saved card; null for a new card.
          * @param string|null $redirect_url          Provider payment page; null when the response had no usable link.
          * @param string      $amount_str            The exact amount token sent as order.amount.
          * @param string      $currency              The currency sent with it.
          * @param array       $lookup_ids            ChargeLookup::from_charge_response().
          * @return array WooCommerce process_payment result.
          */
-        private function record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $redirect_url, $amount_str, $currency, array $lookup_ids) {
+        private function record_new_attempt($order_id, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token, $redirect_url, $amount_str, $currency, array $lookup_ids) {
             $lock_token = null;
             for ($try = 0; $try < self::ATTEMPT_LOCK_TRIES && $lock_token === null; $try++) {
                 if ($try > 0) {
@@ -1695,6 +1762,10 @@ class CheckoutOrchestrator {
                     wc_add_notice(__("Payment request could not be completed. Please try again.", 'supcheckout'), "error");
                     return ["result" => "failure", "redirect" => wc_get_checkout_url()];
                 }
+                $has_plan = $subscription_plan && $subscription_plan !== 'one_time';
+                // Stores without subscriptions never need the plan of an attempt.
+                $keeps_plans = $has_plan || ($this->gateway->autoDeduction ?? '') === 'yes'
+                    || Keys::read_order_meta($order, '_upay_subscription_plan') !== '';
                 if ($order->is_paid() || !$order->needs_payment()) {
                     // Paid meanwhile (for example by a late capture of an earlier
                     // attempt): never rotate a paid order or send the customer to pay again.
@@ -1724,11 +1795,18 @@ class CheckoutOrchestrator {
                         array_slice($prior, -self::MAX_PRIOR_PROVIDER_ATTEMPTS)
                     );
                     ChargeLookup::remember($order, $unique_order_id, $lookup_ids);
+                    if ($keeps_plans) {
+                        AttemptPlan::remember($order, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token);
+                    }
                     $order->save_meta_data();
                     return $this->checkout_failure();
                 }
 
-                if ($subscription_plan && $subscription_plan !== 'one_time') {
+                if ($keeps_plans) {
+                    AttemptPlan::supersede($order, is_string($previous_order_id) && $previous_order_id !== '' ? array_merge($prior, array($previous_order_id)) : $prior, $has_plan);
+                    AttemptPlan::remember($order, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token);
+                }
+                if ($has_plan) {
                     Keys::delete_order_meta($order, '_upay_subscription_plan');
                     Keys::add_order_meta($order, '_upay_subscription_plan', $subscription_plan);
                     Keys::delete_order_meta($order, '_upay_subscription_interval');

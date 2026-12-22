@@ -10,6 +10,8 @@
 final class SUPCheckout_Test_Lost_Callback_Order {
     /** @var array<int,array<string,mixed>> Saved orders by ID. */
     public static $saved = array();
+    /** @var callable|null Runs in payment_complete() with the order, as WooCommerce's hooks do. */
+    public static $on_complete = null;
 
     private $state;
     private $changed = array();
@@ -74,6 +76,9 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         $this->state['transaction_id'] = (string) $transaction_id;
         $this->state['status'] = 'processing';
         $this->save();
+        if (self::$on_complete !== null) {
+            (self::$on_complete)($this);
+        }
     }
     public function update_status($status, $note = '') {
         $this->state['status'] = $status;
@@ -119,6 +124,7 @@ function supcheckout_test_reset_lost_callback() {
     supcheckout_test_reset_wp_options();
     supcheckout_test_reset_wp_http();
     SUPCheckout_Test_Lost_Callback_Order::$saved = array();
+    SUPCheckout_Test_Lost_Callback_Order::$on_complete = null;
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Lost_Callback_Store();
     $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new SUPCheckout_Test_Lost_Callback_WC();
     $GLOBALS['supcheckout_test_cron'] = array();

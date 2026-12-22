@@ -4,13 +4,20 @@ namespace Simplixi\SUPCheckout\Account;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Payment\OrderLock;
+use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Takeover\Keys;
+use Simplixi\SUPCheckout\Token\CustomerTokenIdentity;
 
 /**
  * My Account pause / resume / unsubscribe POST handler for manual UPayments
  * subscription orders (was the anonymous 'init' closure in the main file).
  */
 final class SubscriptionActions {
+    // Bounded wait for the order lock (about one second).
+    private const LOCK_ATTEMPTS = 4;
+    private const LOCK_WAIT_MICROSECONDS = 300000;
+
     /** @return void */
     public static function register() {
         add_action('init', array(self::class, 'handle'));
@@ -82,12 +89,9 @@ final class SubscriptionActions {
             exit;
         }
 
-        $current_status = Keys::read_order_meta($order, '_upay_subscription_status') ?: 'active';
-        $transition_allowed = ($action === 'unsubscribe' && in_array($current_status, array('active', 'paused'), true))
-            || ($action === 'pause' && $current_status === 'active')
-            || ($action === 'resume' && $current_status === 'paused');
-        if (!$transition_allowed) {
-            wc_add_notice(__('Invalid subscription state transition.', 'supcheckout'), 'error');
+        $refusal = self::refusal($order, $action);
+        if ($refusal !== null) {
+            wc_add_notice($refusal, 'error');
             wp_safe_redirect(wc_get_account_endpoint_url('view-order') . $order_id);
             exit;
         }
@@ -109,18 +113,12 @@ final class SubscriptionActions {
             exit;
         }
 
-        if ($action === 'unsubscribe') {
-            Keys::update_order_meta($order, '_upay_subscription_status', 'cancelled');
-            wc_add_notice(__('Your subscription has been cancelled.', 'supcheckout'), 'success');
-        } elseif ($action === 'pause') {
-            Keys::update_order_meta($order, '_upay_subscription_status', 'paused');
-            wc_add_notice(__('Subscription paused.', 'supcheckout'), 'success');
-        } elseif ($action === 'resume') {
-            Keys::update_order_meta($order, '_upay_subscription_status', 'active');
-            wc_add_notice(__('Subscription resumed.', 'supcheckout'), 'success');
+        $refusal = self::change($order, $order_id, $action);
+        if ($refusal !== null) {
+            wc_add_notice($refusal, 'error');
+            wp_safe_redirect(wc_get_account_endpoint_url('view-order') . $order_id);
+            exit;
         }
-
-        $order->save();
 
         // R4: explicit customer-transition scheduling contract (best-effort).
         // Payment safety never depends on queue cancellation succeeding.
@@ -135,6 +133,72 @@ final class SubscriptionActions {
 
         wp_safe_redirect(wc_get_account_endpoint_url('view-order') . $order_id);
         exit;
+    }
+
+    /**
+     * Why the order's current state does not allow the action, or null.
+     *
+     * @param object $order  Order.
+     * @param string $action Allowed action.
+     * @return string|null Customer notice.
+     */
+    private static function refusal($order, $action) {
+        // Without a renewal card there is nothing to resume (A1-08); unsubscribe still works.
+        if ($action !== 'unsubscribe' && RenewalCardCapture::needs_card($order)) {
+            return RenewalCardCapture::customer_text();
+        }
+        $current_status = Keys::read_order_meta($order, '_upay_subscription_status') ?: 'active';
+        $transition_allowed = ($action === 'unsubscribe' && in_array($current_status, array('active', 'paused'), true))
+            || ($action === 'pause' && $current_status === 'active')
+            || ($action === 'resume' && $current_status === 'paused');
+        return $transition_allowed ? null : __('Invalid subscription state transition.', 'supcheckout');
+    }
+
+    /**
+     * Change the subscription under the order lock, on its latest saved state. The background
+     * card check writes the same status: neither may overwrite the other.
+     *
+     * @param object $order    Order.
+     * @param int    $order_id Its ID.
+     * @param string $action   Allowed action, already authorized.
+     * @return string|null Customer notice when nothing was changed.
+     */
+    private static function change($order, $order_id, $action) {
+        $lock = OrderLock::acquire($order_id);
+        for ($attempt = 1; $lock === null && $attempt < self::LOCK_ATTEMPTS; $attempt++) {
+            usleep(self::LOCK_WAIT_MICROSECONDS);
+            $lock = OrderLock::acquire($order_id);
+        }
+        if ($lock === null) {
+            return self::busy_text();
+        }
+        try {
+            if (!CustomerTokenIdentity::force_refresh_order_meta($order)) {
+                return self::busy_text();
+            }
+            $refusal = self::refusal($order, $action);
+            if ($refusal !== null) {
+                return $refusal;
+            }
+            if ($action === 'unsubscribe') {
+                Keys::update_order_meta($order, '_upay_subscription_status', 'cancelled');
+                wc_add_notice(__('Your subscription has been cancelled.', 'supcheckout'), 'success');
+            } elseif ($action === 'pause') {
+                Keys::update_order_meta($order, '_upay_subscription_status', 'paused');
+                wc_add_notice(__('Subscription paused.', 'supcheckout'), 'success');
+            } elseif ($action === 'resume') {
+                Keys::update_order_meta($order, '_upay_subscription_status', 'active');
+                wc_add_notice(__('Subscription resumed.', 'supcheckout'), 'success');
+            }
+            $order->save();
+            return null;
+        } finally {
+            OrderLock::release($order_id, $lock);
+        }
+    }
+
+    private static function busy_text() {
+        return __('Your subscription could not be changed just now. Please try again.', 'supcheckout');
     }
 
     private function __construct() {}

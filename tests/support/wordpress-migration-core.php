@@ -86,6 +86,11 @@ namespace Simplixi\SUPCheckout\Token {
             }
 
             public static function force_refresh_order_meta($order) {
+                if (is_object($order) && property_exists($order, 'saved_meanwhile')) {
+                    foreach ($order->saved_meanwhile as $key => $value) {
+                        $order->update_meta_data($key, $value);
+                    }
+                }
                 return is_object($order) && (!property_exists($order, 'refresh_ok') || $order->refresh_ok === true);
             }
             public static function clear_stale_attempt_metadata($order) {
@@ -93,17 +98,41 @@ namespace Simplixi\SUPCheckout\Token {
             }
 
 
-            public static function get_historical_meta_cardinality($order, $key) {
+            /** Orders with scalar meta (checkout and renewal-card tests) list their rows themselves. */
+            private static function meta_rows($order, $key) {
+                if (is_object($order) && method_exists($order, 'meta_rows')) {
+                    return $order->meta_rows($key);
+                }
                 if (!is_object($order) || !property_exists($order, 'meta') || !is_array($order->meta)) {
+                    return null;
+                }
+                return isset($order->meta[$key]) && is_array($order->meta[$key]) ? $order->meta[$key] : array();
+            }
+
+            public static function get_historical_meta_cardinality($order, $key) {
+                $rows = self::meta_rows($order, $key);
+                if ($rows === null) {
                     return array('status' => self::META_DUPLICATE_OR_INVALID, 'value' => null);
                 }
-                if (!isset($order->meta[$key]) || !is_array($order->meta[$key]) || count($order->meta[$key]) === 0) {
+                if ($rows === array()) {
                     return array('status' => self::META_NONE, 'value' => null);
                 }
-                if (count($order->meta[$key]) !== 1 || !is_scalar($order->meta[$key][0])) {
+                if (count($rows) !== 1 || !is_scalar($rows[0])) {
                     return array('status' => self::META_DUPLICATE_OR_INVALID, 'value' => null);
                 }
-                return array('status' => self::META_EXACTLY_ONE, 'value' => $order->meta[$key][0]);
+                return array('status' => self::META_EXACTLY_ONE, 'value' => $rows[0]);
+            }
+
+            /** Same rules as the real class for a non-null token. */
+            public static function validate_token_runtime_context($token, $kind, $scope, $generation_id, $expected_scope, $expected_generation) {
+                return self::is_valid_token_for_kind($token, $kind)
+                    && self::is_valid_scope($scope) && $scope === $expected_scope
+                    && self::is_valid_scope($generation_id) && $generation_id === $expected_generation;
+            }
+
+            /** What the test put in supcheckout_test_token_result. */
+            public static function get_or_establish_token($user_id, $api_key, $is_test_mode, callable $create) {
+                return $GLOBALS['supcheckout_test_token_result'];
             }
 
             public static function get_bootstrap_lock_name() {

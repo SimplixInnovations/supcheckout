@@ -2,7 +2,10 @@
 
 namespace Simplixi\SUPCheckout\Privacy;
 
+use Simplixi\SUPCheckout\Payment\AttemptPlan;
 use Simplixi\SUPCheckout\Payment\ChargeLookup;
+use Simplixi\SUPCheckout\Subscription\RenewalCardBaseline;
+use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 defined('ABSPATH') || exit;
@@ -15,7 +18,9 @@ defined('ABSPATH') || exit;
  *   site and credential scope), under its legacy and SUPCheckout names;
  * - the UPayments card token and customer token kept on each order;
  * - erased only: the payment-session identifiers an order keeps for up to 48 hours to find
- *   a payment whose callback was lost (Payment\ChargeLookup);
+ *   a payment whose callback was lost (Payment\ChargeLookup), and the keyed card digests of
+ *   an unfinished payment (Subscription\RenewalCardBaseline, Payment\AttemptPlan), and the
+ *   times of the shopper's payments with a customer token that are older than a week;
  * - read-only: the customer token another plugin saved in the user profile
  *   (Keys::official_only()['user_meta']; the UPayments plugin writes it). The key is not
  *   namespaced, so the token is labelled as the UPayments plugin's data only when the store
@@ -195,6 +200,46 @@ final class PersonalData {
             }
         }
         $result['done'] = count($ids) < self::PAGE_SIZE;
+        return $result['done'] && $user_id !== null ? self::erase_payment_times($store, $user_id, $result) : $result;
+    }
+
+    /**
+     * When this shopper paid with the customer token: one bounded batch of orders per request,
+     * after the shopper's own orders. The orders can belong to somebody else; nothing else on
+     * them is touched, though saving has WooCommerce's usual effects (modified date, update hook).
+     * Recent times stay, because an open card check can still need them. A search that fails is
+     * reported, never read as "nothing left".
+     *
+     * @param PersonalDataStore    $store   Store.
+     * @param int                  $user_id The shopper's account.
+     * @param array<string, mixed> $result  Result so far.
+     * @return array{items_removed: bool, items_retained: bool, messages: list<string>, done: bool}
+     */
+    private static function erase_payment_times(PersonalDataStore $store, $user_id, array $result) {
+        $ids = $store->charged_order_ids($user_id, true, self::PAGE_SIZE);
+        foreach ($ids ?? array() as $order_id) {
+            $order = $store->order($order_id);
+            if ($order !== null && RenewalCardBaseline::forget_old_charges($order, $user_id)) {
+                $order->save();
+                $result['items_removed'] = true;
+            }
+        }
+        // WordPress asks for the next page until it is done, so a batch that did not change
+        // anything has to end it.
+        $left = $ids === null || $ids === array() ? $ids : $store->charged_order_ids($user_id, true, self::PAGE_SIZE);
+        if ($left !== null && $left !== array() && $left !== $ids) {
+            $result['done'] = false;
+            return $result;
+        }
+        $recent = $store->charged_order_ids($user_id, false, 1);
+        if ($left !== array() || $recent === null) {
+            $result['items_retained'] = true;
+            $result['messages'][] = __('Could not remove every time of the shopper\'s UPayments payments. Run the erase tool again.', 'supcheckout');
+        }
+        if ($recent !== null && $recent !== array()) {
+            $result['items_retained'] = true;
+            $result['messages'][] = __('Kept the times of the shopper\'s UPayments payments in the last 7 days: an unfinished check of a renewal card may still need them. Run the erase tool again after 7 days to remove them.', 'supcheckout');
+        }
         return $result;
     }
 
@@ -257,6 +302,14 @@ final class PersonalData {
         if (ChargeLookup::forget($order)) {
             $order->save();
             $result['items_removed'] = true;
+        }
+        // Digests that compare saved cards; an unfinished card check then ends as "Card needed".
+        foreach (array(RenewalCardBaseline::META, AttemptPlan::META) as $digests) {
+            if ($order->get_meta($digests) !== '') {
+                $order->delete_meta_data($digests);
+                $order->save();
+                $result['items_removed'] = true;
+            }
         }
         $has_tokens = self::order_value($order, '_upay_credit_card_token') !== '' || self::order_value($order, '_upay_customer_unique_token') !== '';
         if ($has_tokens && self::is_active_subscription($order)) {
@@ -327,7 +380,8 @@ final class PersonalData {
         if (self::order_value($order, 'UPayments_AutoDeduction') === 'yes') {
             return false;
         }
-        return self::order_value($order, '_upay_subscription_status') !== 'cancelled';
+        // Without a renewal card (A1-08) there is nothing the tokens could renew.
+        return self::order_value($order, '_upay_subscription_status') !== 'cancelled' && !RenewalCardCapture::needs_card($order);
     }
 
     /**

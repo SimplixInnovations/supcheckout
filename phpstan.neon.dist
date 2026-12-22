@@ -46,6 +46,7 @@ parameters:
         - src/Migration/MigrationExecutor.php
         - src/Migration/MigrationPreflight.php
         - src/Migration/MigrationSettings.php
+        - src/Payment/AttemptPlan.php
         - src/Payment/ChargeLookup.php
         - src/Payment/CheckoutOrchestrator.php
         - src/Payment/CheckoutPayload.php
@@ -87,6 +88,8 @@ parameters:
         - src/Subscription/Presentation.php
         - src/Subscription/ProductTypeHooks.php
         - src/Subscription/RenewalCardAuthority.php
+        - src/Subscription/RenewalCardBaseline.php
+        - src/Subscription/RenewalCardCapture.php
         - src/Subscription/SchedulerBootstrap.php
         - src/Subscription/Scheduling/ActionSchedulerBridge.php
         - src/Subscription/Scheduling/DueParentWorker.php

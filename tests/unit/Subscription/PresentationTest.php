@@ -593,6 +593,48 @@ final class PresentationTest extends TestCase {
         }
     }
 
+    public function test_card_needed_is_not_shown_as_active(): void {
+        foreach (array('active', 'paused') as $status) {
+            $order = $this->subscriptionOrder();
+            $order->meta['_upay_subscription_status'] = $status;
+            $order->meta['_supcheckout_renewal_card_state_v1'] = 'needs_reauth';
+
+            ob_start();
+            Presentation::render_admin_summary($order);
+            $admin = (string) ob_get_clean();
+            ob_start();
+            Presentation::render_account_subscription_status($order);
+            $list = (string) ob_get_clean();
+            $account = $this->accountOutput($order);
+
+            foreach (array('admin' => $admin, 'orders list' => $list, 'account' => $account) as $place => $html) {
+                self::assertStringContainsString('Card needed', $html, "$place, $status");
+                self::assertStringNotContainsString('>Active<', $html, "$place, $status");
+                self::assertStringNotContainsString('>Paused<', $html, "$place, $status");
+                self::assertStringNotContainsString('Next Billing Date', $html, "$place, $status");
+            }
+            self::assertStringContainsString('The payment was received, but SUPCheckout could not tell for certain which card was used', $admin);
+            self::assertStringContainsString('Collect the next renewal manually or send the customer a payment link.', $admin);
+            self::assertStringContainsString('Your payment was received. We have no card on file to renew this subscription. To continue it later, buy it again and choose a saved card at checkout.', $account);
+            self::assertStringNotContainsString('value="resume"', $account);
+            self::assertStringNotContainsString('value="pause"', $account);
+            self::assertStringContainsString('value="unsubscribe"', $account, 'the customer can still cancel');
+        }
+    }
+
+    public function test_a_cancelled_subscription_is_shown_as_cancelled_even_without_a_card(): void {
+        $order = $this->subscriptionOrder();
+        $order->meta['_upay_subscription_status'] = 'cancelled';
+        $order->meta['_supcheckout_renewal_card_state_v1'] = 'needs_reauth';
+        ob_start();
+        Presentation::render_admin_summary($order);
+        Presentation::render_account_subscription_status($order);
+        $html = (string) ob_get_clean();
+
+        self::assertStringNotContainsString('Card needed', $html);
+        self::assertStringContainsString('Cancelled', $html);
+    }
+
     private function subscriptionOrder(): \WC_Order {
         $order = new \WC_Order();
         $order->meta = array(
