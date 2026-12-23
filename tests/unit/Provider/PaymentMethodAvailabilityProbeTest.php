@@ -5,6 +5,8 @@ namespace Simplixi\SUPCheckout\Tests\Provider;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use Simplixi\SUPCheckout\Provider\PaymentMethodAvailability;
+use Simplixi\SUPCheckout\Takeover\Preflight;
+use Simplixi\SUPCheckout\Tests\Takeover\PreflightFixtures;
 
 /**
  * PaymentMethodAvailability::probe(): the read-only variant the takeover Preflight
@@ -196,6 +198,55 @@ final class PaymentMethodAvailabilityProbeTest extends TestCase {
 
         self::assertSame(1, $calls);
         self::assertSame(array('result' => 'failure'), $result);
+    }
+
+    /**
+     * A checkout often uses the one availability request of the minute first. What it
+     * remembers must still name the Secret Key (HMAC), not the API key.
+     */
+    public function test_a_refusal_remembered_by_a_checkout_keeps_its_reason(): void {
+        $refused = array('transport_ok' => false, 'http_status' => 401, 'curl_errno' => 0, 'body' => '{"message":"INVALID_SIGNATURE"}', 'signature_rejected' => true);
+        $plain = array('signature_rejected' => false) + $refused;
+        $cases = array(
+            'the signature' => array($refused, true, 'signature_rejected', 'check the Secret Key (HMAC) and the server clock'),
+            'the API key' => array($plain, false, 'rejected', 'did not confirm the saved API key'),
+            'a flag of another type' => array(array('signature_rejected' => 1) + $refused, false, 'rejected', 'did not confirm the saved API key'),
+        );
+        foreach ($cases as $label => list($answer, $named, $reason, $text)) {
+            \supcheckout_test_reset_availability();
+            $calls = 0;
+            $service = new PaymentMethodAvailability(false, 'k', $this->transport($calls, $answer), 'wrong-secret');
+            self::assertSame(array('result' => 'failure'), $service->fetch(), $label . ': the checkout gets what it always got');
+            self::assertSame(array('result' => 'failure'), $service->fetch_for_display(), $label);
+            $this->seed_transient($service, $GLOBALS['supcheckout_test_availability']['transients'][$this->transient($service)], time() + 60);
+
+            $probed = $service->probe();
+            self::assertSame(array('result' => 'failure') + ($named ? array('signature_rejected' => true) : array()), $probed, $label);
+            $findings = Preflight::credential_findings(
+                PreflightFixtures::env(array('availability' => static function () use ($probed) {
+                    return $probed;
+                })),
+                array('api_key' => 'k', 'hmac_signature_key' => 'wrong-secret', 'test_mode' => 'no')
+            );
+            $finding = PreflightFixtures::find($findings, Preflight::CREDENTIAL_UNVERIFIED);
+            self::assertSame($reason, $finding['data']['reason'], $label);
+            self::assertStringContainsString($text, $finding['message'], $label);
+            self::assertSame(1, $calls, $label . ': no new request');
+        }
+    }
+
+    public function test_only_the_known_reason_is_a_valid_remembered_refusal(): void {
+        $refusal = array('schema' => 3, 'state' => 'failure', 'reason' => 'signature_rejected');
+        self::assertSame('failure', PaymentMethodAvailability::classify_cached($refusal));
+        foreach (array(
+            array('reason' => 'other') + $refusal,
+            array('reason' => true) + $refusal,
+            array('schema' => 2) + $refusal,
+            array('state' => 'success') + $refusal,
+            $refusal + array('extra' => 1),
+        ) as $index => $value) {
+            self::assertFalse(PaymentMethodAvailability::classify_cached($value), (string) $index);
+        }
     }
 
     /** @return void */
