@@ -162,6 +162,20 @@ final class CredentialFollowUpTest extends TestCase {
         self::assertCount(10, self::asked());
     }
 
+    /** Free places of the first run go to the orders of the hourly run, as before. */
+    public function test_the_first_run_also_asks_about_the_other_open_orders(): void {
+        self::kept(1, 2);
+        \SUPCheckout_Test_Lost_Callback_Order::create(50, 'attempt-50', array('created' => self::START - 7200, 'meta' => array(
+            '_simplixpay_upayments_status_track_v1' => 'track-50', '_simplixpay_upayments_status_requested_v1' => 'attempt-50',
+        )));
+        self::save_the_keys();
+
+        self::assertSame(1, self::run_all());
+
+        self::assertSame(array(1, 2, 50), self::asked());
+        self::assertContains(array('update', 'supcheckout_credentials_checked_since', self::START + 60, false), $GLOBALS['supcheckout_test_option_calls'], 'the time is not autoloaded');
+    }
+
     /** The first run asks about other orders too; the ones after it ask only about unchecked notifications. */
     public function test_the_following_runs_leave_every_other_order_alone(): void {
         self::kept(1, 11);
@@ -209,10 +223,26 @@ final class CredentialFollowUpTest extends TestCase {
         self::save_the_keys();
         self::next_run();
         \WC()->gateway->hmacSecret = '';
+        $queries = count($GLOBALS['supcheckout_test_order_queries']);
 
         self::assertSame(1, self::run_all());
 
         self::assertCount(10, self::asked());
+        self::assertCount($queries, $GLOBALS['supcheckout_test_order_queries'], 'no order is even looked for');
+    }
+
+    /** Also when some orders of the same run were still accepted. */
+    public function test_a_refused_signature_in_the_middle_of_a_run_ends_the_chain(): void {
+        self::kept(1, 24);
+        $answer = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($answer) {
+            return strpos($url, 'track-3') === false ? $answer($url) : array('response' => array('code' => 401), 'body' => '{"status":false,"message":"INVALID_SIGNATURE"}');
+        };
+        self::save_the_keys();
+
+        self::assertSame(1, self::run_all());
+
+        self::assertSame(array(1, 2, 3), self::asked());
     }
 
     /** The requests of the minute are used up: the orders keep their own check, and the chain ends. */
@@ -279,6 +309,22 @@ final class CredentialFollowUpTest extends TestCase {
 
         self::assertSame(array('credentials' => array(60), 'credentials_rest' => array()), self::waiting());
         self::assertSame(2, self::run_all());
+        self::assertSame(range(1, 24), self::asked());
+    }
+
+    /** The change comes when a run has just begun, before it looks for the next one. */
+    public function test_a_run_schedules_nothing_beside_the_run_after_a_newer_change(): void {
+        self::kept(1, 24);
+        self::save_the_keys();
+        self::next_run();
+        $GLOBALS['supcheckout_sweep_test']['credential_rests'] = array();
+        self::save_the_keys('secret-3');
+        self::free_the_requests();
+
+        ReconciliationSweep::run('credentials_rest');
+
+        self::assertSame(array('credentials' => array(60), 'credentials_rest' => array()), self::waiting());
+        self::assertSame(1, self::run_all());
         self::assertSame(range(1, 24), self::asked());
     }
 

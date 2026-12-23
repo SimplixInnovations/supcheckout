@@ -212,6 +212,17 @@ final class RenewalWithoutTrackTest extends TestCase {
         self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
     }
 
+    /** With a proven track the reason is still that the renewal was paid. */
+    public function test_a_final_payment_with_its_track_is_held_as_not_saved(): void {
+        self::charged('dispatching');
+        \supcheckout_test_change_claim(array('track_id' => 'track-1', 'dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 3 * 86400)));
+        \supcheckout_test_status('CAPTURED', true);
+        \WC_Order::$refuse_payment = true;
+
+        self::assertSame(RenewalReview::NOT_SAVED, self::check());
+        self::assertSame(array('held', 'not_saved'), array_slice(self::now(), 0, 2));
+    }
+
     /** An answer that is not final is no confirmed payment, whether or not the order can be saved. */
     #[DataProvider('refusals')]
     public function test_a_payment_that_is_not_final_can_be_closed_although_its_track_cannot_be_kept(string $state, bool $throws): void {
