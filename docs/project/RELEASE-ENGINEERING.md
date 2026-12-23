@@ -23,10 +23,16 @@ Sections below labeled Historical are retained audit evidence and are not curren
 **Accepted package:** `supcheckout-0.1.0.zip` — **62 files**, SHA-256 `8ef8869421807d0370089c03a3766964274da44213cec3a2a9729119f30bc156`
 **Historical Approach 3 (superseded):** `146d65a1c182630c1acc651cacafe30cff5f6b79` / 62 files / `0f9c4b6004b31c80b837bd1adca8cf0226abc67fc2c87d6bc3da937b1552d1dd`
 **Historical Approach 2 (superseded):** `0c883d609906676966002eb022a82a9656eeacc5` / 51 files / `58eba75019416f39a09211c87e7ccbcbb635834fb20bc890e9efbd5fec859655`
-**Revamp development package (NOT owner accepted):** The dependency batch of 2026-12-23: **169 files**, SHA-256 `82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5` (on top of the renewal-settlement package of #263; no plugin code changed).
+**Revamp development package (NOT owner accepted):** The crash fix for payments being saved: **169 files**, SHA-256 `8aa39a1689a6d63732cfdd9bdc741826594180306d41b0dc08442c643d6f8538` (on top of the dependency-batch package of #264; see `CHANGELOG.md`, "A second payment for the same order" and "A server that stops while a payment is being saved"). The merge of the crash fix makes it the final package for the owner's staging test and live switch.
+
+- **Build (crash fix):** `scripts/build-release.sh`, run twice at the `fix/track-saved-first` head (on top of #264); the two archives are byte-identical, and `scripts/verify-release.sh` verified the archive.
+- **Last change that changes distributable bytes:** the crash fix (what a payment needs is saved before anything it replaces is deleted, and a second payment of an order is no longer overlooked).
+- **Against the dependency-batch package:** 169 files against 169; the manifest differs only in files under `src/`.
+
+Historical dependency-batch package (#264, superseded by the crash-fix package; merged to `main` as `6ba23de1`): **169 files**, SHA-256 `82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5` (on top of the renewal-settlement package of #263; no plugin code changed).
 
 - **Build (dependency batch):** `scripts/build-release.sh`, run twice at the `maintenance/deps-2026-12-23` head (on top of #263); the two archives are byte-identical, and `scripts/verify-release.sh` verified the archive.
-- **Last change that changes distributable bytes:** the dependency batch of 2026-12-23 (only reference lines of the language files).
+- **Last change of the dependency-batch package that changed distributable bytes:** the dependency batch of 2026-12-23 (only reference lines of the language files).
 - **Against the renewal-settlement package:** 169 files against 169; the manifest differs only in `languages/` (`supcheckout.pot`, `supcheckout-ar.po`).
 
 Historical renewal-settlement package (#263, superseded by the dependency-batch package; merged to `main` as `b9b6f66`): **169 files**, SHA-256 `f7d29a76a3229842ec9d04baa8e2306b8df965623a63096525fee344d1f5eb7a` (on top of the notification-signature package of #262; automatic renewal charges stay blocked: see `CHANGELOG.md`, "Automatic subscription renewals: how a charge ends, still switched off").
