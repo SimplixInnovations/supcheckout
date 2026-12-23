@@ -20,7 +20,7 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * uninstall is unchanged.
  *
  * Removed:
- * - the hourly reconciliation sweep and its throttle marker (ReconciliationSweep::unschedule()),
+ * - the hourly reconciliation sweep and its two times (ReconciliationSweep::unschedule()),
  *   so the first admin, WP-Cron or WP-CLI request after a reactivation schedules it again;
  * - the new-name twin of the subscription tick; Subscription\Cron\Scheduler::init() schedules
  *   it again on the first request after a reactivation while subscriptions are enabled;
