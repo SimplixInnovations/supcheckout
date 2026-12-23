@@ -29,7 +29,8 @@ use Simplixi\SUPCheckout\Takeover\Keys;
  * up to 120 orders an hour, still within the re-checks' share of StatusRateGate.
  * Without an API key and a Secret Key (HMAC) a run asks nothing and marks no order, and the
  * first answer that refuses the credentials ends its requests. One extra run follows a
- * change of the credentials (CredentialRecheck).
+ * change of the credentials (CredentialRecheck), and more runs of ten orders follow that one
+ * until every kept notification has been checked (recheck_unchecked()).
  */
 final class ReconciliationSweep {
     public const HOOK = 'supcheckout_reconciliation_sweep';
@@ -43,6 +44,10 @@ final class ReconciliationSweep {
     // The argument of the run after the credentials changed.
     private const CREDENTIALS_CHANGED = 'credentials';
     private const CREDENTIAL_CHECK_SECONDS = 60;
+    // The argument of a run that goes on with the orders which that one left.
+    private const CREDENTIALS_REST = 'credentials_rest';
+    // Non-autoloaded: when the run after the last change of the credentials began.
+    private const CHECKED_SINCE_OPTION = 'supcheckout_credentials_checked_since';
     // Action Scheduler gives an action 300 seconds. No request starts after REQUESTS_UNTIL
     // (a lookup is two requests of at most 15 seconds each), no upkeep after UPKEEP_UNTIL.
     private const REQUESTS_UNTIL_SECONDS = 200;
@@ -118,9 +123,9 @@ final class ReconciliationSweep {
     }
 
     /**
-     * Deactivation cleanup (A3-08): cancels the recurring action, its follow-up and the check
+     * Deactivation cleanup (A3-08): cancels the recurring action, its follow-up and the checks
      * after a credential change (exact hook, arguments and group, never group-wide) and
-     * deletes the throttle marker, so a reactivation schedules the sweep on its first admin, WP-Cron or WP-CLI request. Before Action Scheduler
+     * deletes the throttle marker and the time of the last such check, so a reactivation schedules the sweep on its first admin, WP-Cron or WP-CLI request. Before Action Scheduler
      * initialises only the marker goes; ensure_scheduled() then finds the existing action.
      *
      * @return void
@@ -133,9 +138,11 @@ final class ReconciliationSweep {
                 as_unschedule_all_actions(self::HOOK, array(), self::GROUP);
                 as_unschedule_all_actions(self::HOOK, array(self::LOOKUPS_ONLY), self::GROUP);
                 as_unschedule_all_actions(self::HOOK, array(self::CREDENTIALS_CHANGED), self::GROUP);
+                as_unschedule_all_actions(self::HOOK, array(self::CREDENTIALS_REST), self::GROUP);
             }
         } finally {
             delete_option(self::ENSURED_OPTION);
+            delete_option(self::CHECKED_SINCE_OPTION);
         }
     }
 
@@ -143,14 +150,26 @@ final class ReconciliationSweep {
      * Runs only from Action Scheduler, which ships with WooCommerce.
      *
      * @param string $only LOOKUPS_ONLY for a follow-up, CREDENTIALS_CHANGED after a change of
-     *                     the credentials; nothing for the hourly run.
+     *                     the credentials, CREDENTIALS_REST for the runs after that one;
+     *                     nothing for the hourly run.
      * @return void
      */
     public static function run($only = '') {
         $started = time();
         $can_ask = PaymentLifecycle::can_ask();
+        if ($only === self::CREDENTIALS_REST) {
+            if ($can_ask) {
+                self::recheck_unchecked($started, (int) get_option(self::CHECKED_SINCE_OPTION, 0), false);
+            }
+            return;
+        }
+        if ($only === self::CREDENTIALS_CHANGED && $can_ask) {
+            update_option(self::CHECKED_SINCE_OPTION, $started, false);
+            $can_ask = self::recheck_unchecked($started, $started, true);
+        } elseif ($only !== self::LOOKUPS_ONLY) {
+            $can_ask = $can_ask && self::recheck_orders($started, self::candidates(array()));
+        }
         if ($only !== self::LOOKUPS_ONLY) {
-            $can_ask = $can_ask && self::recheck_orders($started, $only === self::CREDENTIALS_CHANGED);
             self::note_missing_callbacks();
         }
         $left = $can_ask && self::look_up_charges($started + self::REQUESTS_UNTIL_SECONDS);
@@ -160,12 +179,44 @@ final class ReconciliationSweep {
     }
 
     /**
-     * An order the time limit leaves out is still a candidate in the next hourly run.
+     * The orders whose notification was not checked since the credentials changed, ten in a
+     * run. The next run waits already while this one asks, so a run that is cut off is
+     * continued too. It ends when:
+     * - no such order is left. Each order asked about gets a sweep time after $since, whatever
+     *   the answer, and only orders created before $since count, so their number only falls;
+     * - UPayments refuses the credentials;
+     * - no sweep time could be saved in a whole batch, because another plugin stops it.
+     * After 48 hours no order from before $since is young enough, whatever happens.
      *
+     * @param int  $started     When this run began.
+     * @param int  $since       When the run after the change of the credentials began.
+     * @param bool $with_others Whether free places go to the orders of the hourly run.
      * @return bool False when UPayments refused the credentials.
      */
-    private static function recheck_orders($started, $credentials_changed) {
-        foreach (self::candidates($credentials_changed) as $order_id) {
+    private static function recheck_unchecked($started, $since, $with_others) {
+        $unchecked = self::unchecked($since);
+        if ($unchecked !== array()) {
+            self::schedule_once(self::CREDENTIALS_REST, self::FOLLOW_UP_SECONDS);
+        }
+        $is_accepted = self::recheck_orders($started, $with_others ? self::candidates($unchecked) : $unchecked);
+        if ($unchecked !== array()) {
+            $left = $is_accepted ? self::unchecked($since) : array();
+            if ($left === array() || array_diff($unchecked, $left) === array()) {
+                self::cancel(self::CREDENTIALS_REST);
+            }
+        }
+        return $is_accepted;
+    }
+
+    /**
+     * An order the time limit leaves out is still a candidate in the next hourly run.
+     *
+     * @param int       $started   When this run began.
+     * @param list<int> $order_ids Orders to ask about.
+     * @return bool False when UPayments refused the credentials.
+     */
+    private static function recheck_orders($started, array $order_ids) {
+        foreach ($order_ids as $order_id) {
             if (time() >= $started + self::REQUESTS_UNTIL_SECONDS) {
                 break;
             }
@@ -232,35 +283,56 @@ final class ReconciliationSweep {
         return count($order_ids) >= self::SCAN;
     }
 
-    /** Checks open orders a minute after the credentials changed. */
+    /** Checks open orders a minute after the credentials changed, from the beginning. */
     public static function schedule_credential_check() {
+        self::cancel(self::CREDENTIALS_REST);
         self::schedule_once(self::CREDENTIALS_CHANGED, self::CREDENTIAL_CHECK_SECONDS);
     }
 
     /**
-     * One waiting run of each kind at a time. Only the status "pending" counts: as_has_scheduled_action()
-     * is also true for a run in progress, which may be this one, or one that has already asked
-     * with the old credentials.
+     * One waiting run of each kind at a time, and none that goes on with the last change of the
+     * credentials while the run after a newer one waits.
      */
     private static function schedule_once($kind, $delay) {
-        $args = array($kind);
-        if (!function_exists('as_schedule_single_action') || !function_exists('as_get_scheduled_actions')
-            || (class_exists('ActionScheduler') && !\ActionScheduler::is_initialized())
-        ) {
+        if (!self::can_schedule()) {
             return;
         }
         try {
-            $waiting = as_get_scheduled_actions(
-                array('hook' => self::HOOK, 'args' => $args, 'group' => self::GROUP, 'status' => 'pending', 'per_page' => 1),
-                'ids'
-            );
-            if ($waiting === array()) {
-                as_schedule_single_action(time() + $delay, self::HOOK, $args, self::GROUP);
+            if (!self::is_waiting($kind) && !($kind === self::CREDENTIALS_REST && self::is_waiting(self::CREDENTIALS_CHANGED))) {
+                as_schedule_single_action(time() + $delay, self::HOOK, array($kind), self::GROUP);
             }
         } catch (\Throwable $e) {
             // Action Scheduler could not save it: the next hourly run goes on.
             return;
         }
+    }
+
+    /**
+     * Only the status "pending" counts: as_has_scheduled_action() is also true for a run in
+     * progress, which may be this one, or one that has already asked with the old credentials.
+     */
+    private static function is_waiting($kind) {
+        return as_get_scheduled_actions(
+            array('hook' => self::HOOK, 'args' => array($kind), 'group' => self::GROUP, 'status' => 'pending', 'per_page' => 1),
+            'ids'
+        ) !== array();
+    }
+
+    private static function cancel($kind) {
+        if (!self::can_schedule()) {
+            return;
+        }
+        try {
+            as_unschedule_all_actions(self::HOOK, array($kind), self::GROUP);
+        } catch (\Throwable $e) {
+            // One more run is harmless: it finds nothing, or ends for the same reason.
+            return;
+        }
+    }
+
+    private static function can_schedule() {
+        return function_exists('as_schedule_single_action') && function_exists('as_get_scheduled_actions') && function_exists('as_unschedule_all_actions')
+            && !(class_exists('ActionScheduler') && !\ActionScheduler::is_initialized());
     }
 
     /**
@@ -322,36 +394,60 @@ final class ReconciliationSweep {
      * orders whose last sweep is older than the recheck window; oldest first within each
      * query.
      * An order with a live scheduled check is skipped and keeps its slot.
-     * After a change of the credentials, every order whose callback was never verified comes
-     * first, however recently it was swept: that sweep may have had no working credentials.
-     * Automatic renewal orders come next. They wait on-hold and RenewalSettlement asks about
-     * them, but its checks may all have been used up without working credentials.
      *
-     * @param bool $credentials_changed Whether the credentials have just changed.
+     * @param list<int> $order_ids Orders that come first.
      * @return list<int>
      */
-    private static function candidates($credentials_changed) {
+    private static function candidates(array $order_ids) {
         $now = time();
-        $since = '>' . ($now - self::LOOKBACK_SECONDS);
-        $ids = array();
-        $passes = $credentials_changed ? array(
-            array('failed_unverified', array('pending', 'failed'), $now, null),
-            array('failed_unverified', array('on-hold'), $now, RenewalOrder::CREATED_VIA),
-        ) : array();
+        $created = '>' . ($now - self::LOOKBACK_SECONDS);
         foreach (PaymentLifecycle::SWEEP_GROUPS as $group => $status) {
-            $passes[] = array($group, array($status), $now - self::RECHECK_AFTER_SECONDS, null);
+            $order_ids = self::add($order_ids, $group, array($status), $created, $now - self::RECHECK_AFTER_SECONDS, null);
         }
-        foreach ($passes as list($group, $statuses, $swept_before, $created_via)) {
-            foreach (array(null, $swept_before) as $checked_before) {
-                $meta_query = PaymentLifecycle::sweep_candidate_meta_query($group, $checked_before);
-                foreach (self::query($statuses, $since, $meta_query, self::SCAN, $created_via) as $order_id) {
-                    if (in_array($order_id, $ids, true) || PaymentLifecycle::has_live_scheduled_check($order_id)) {
-                        continue;
-                    }
-                    $ids[] = $order_id;
-                    if (count($ids) >= self::BATCH) {
-                        return $ids;
-                    }
+        return $order_ids;
+    }
+
+    /**
+     * Orders whose callback was never verified, unless they were swept after $since: an earlier
+     * sweep may have had no working credentials. Automatic renewal orders come last. They wait
+     * on-hold and RenewalSettlement asks about them, but its checks may all have been used up
+     * without working credentials.
+     *
+     * @param int $since Unix time; 0 for none.
+     * @return list<int> At most BATCH.
+     */
+    private static function unchecked($since) {
+        $oldest = time() - self::LOOKBACK_SECONDS;
+        if ($since <= $oldest) {
+            return array();
+        }
+        $created = $oldest . '...' . $since;
+        $order_ids = self::add(array(), 'failed_unverified', array('pending', 'failed'), $created, $since, null);
+        return self::add($order_ids, 'failed_unverified', array('on-hold'), $created, $since, RenewalOrder::CREATED_VIA);
+    }
+
+    /**
+     * @param list<int>    $ids          Orders already chosen.
+     * @param string       $group        Key of PaymentLifecycle::SWEEP_GROUPS.
+     * @param list<string> $statuses     Order statuses.
+     * @param string       $created      See query().
+     * @param int          $swept_before Orders swept since then are left out.
+     * @param string|null  $created_via  See query().
+     * @return list<int> At most BATCH.
+     */
+    private static function add(array $ids, $group, array $statuses, $created, $swept_before, $created_via) {
+        if (count($ids) >= self::BATCH) {
+            return $ids;
+        }
+        foreach (array(null, $swept_before) as $checked_before) {
+            $meta_query = PaymentLifecycle::sweep_candidate_meta_query($group, $checked_before);
+            foreach (self::query($statuses, $created, $meta_query, self::SCAN, $created_via) as $order_id) {
+                if (in_array($order_id, $ids, true) || PaymentLifecycle::has_live_scheduled_check($order_id)) {
+                    continue;
+                }
+                $ids[] = $order_id;
+                if (count($ids) >= self::BATCH) {
+                    return $ids;
                 }
             }
         }

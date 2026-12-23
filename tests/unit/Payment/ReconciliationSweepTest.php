@@ -118,6 +118,7 @@ final class ReconciliationSweepTest extends TestCase {
 
     public function test_unschedule_removes_the_action_and_the_marker_so_a_reactivation_schedules_at_once(): void {
         $GLOBALS['supcheckout_sweep_test']['has_result'] = true;
+        $GLOBALS['supcheckout_test_options']['supcheckout_credentials_checked_since'] = time();
         ReconciliationSweep::ensure_scheduled();
         self::assertArrayHasKey(self::MARKER, $GLOBALS['supcheckout_test_options']);
 
@@ -127,7 +128,9 @@ final class ReconciliationSweepTest extends TestCase {
             array(ReconciliationSweep::HOOK, array(), 'supcheckout'),
             array(ReconciliationSweep::HOOK, array('lookups'), 'supcheckout'),
             array(ReconciliationSweep::HOOK, array('credentials'), 'supcheckout'),
-        ), $GLOBALS['supcheckout_sweep_test']['unschedule_calls'], 'exact hook, arguments and group: the sweep, its follow-up and the check after a credential change');
+            array(ReconciliationSweep::HOOK, array('credentials_rest'), 'supcheckout'),
+        ), $GLOBALS['supcheckout_sweep_test']['unschedule_calls'], 'exact hook, arguments and group: the sweep, its follow-up, and both checks after a credential change');
+        self::assertArrayNotHasKey('supcheckout_credentials_checked_since', $GLOBALS['supcheckout_test_options']);
         self::assertArrayNotHasKey(self::MARKER, $GLOBALS['supcheckout_test_options']);
         ReconciliationSweep::ensure_scheduled();
         self::assertCount(1, $GLOBALS['supcheckout_sweep_test']['schedule_calls'], 'the next admin request inside the old throttle window schedules again');
