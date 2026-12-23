@@ -4,11 +4,16 @@
  * storage. From a chosen write on, nothing reaches the database any more, which is what a
  * killed process leaves. Then WP-Cron and the hourly sweep run as they do without any person,
  * and the payment must be recorded, once. No request leaves the store.
+ *
+ * Another process can also work on the same order, between two writes of this one or while this
+ * one waits for UPayments. It has its own memory, and nothing it saved may be lost.
  */
 
 require_once __DIR__ . '/bootstrap.php';
 
+use Simplixi\SUPCheckout\Payment\ChargeLookup;
 use Simplixi\SUPCheckout\Payment\CheckoutOrchestrator;
+use Simplixi\SUPCheckout\Payment\OrderLock;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -27,8 +32,15 @@ $writes_left = null;
 // After how many of these writes another process does its work, and the work; null for never.
 // The order lock counts here: before it is taken, the other process can record its payment.
 $meanwhile = null;
+$as_other_process = static function (callable $work) {
+    // What this process has read before stays as it was.
+    $memory = clone $GLOBALS['wp_object_cache'];
+    wp_cache_flush();
+    $work();
+    $GLOBALS['wp_object_cache'] = $memory;
+};
 $uncounted = '/commentmeta`|`comment_count`|_transient_|order_lock_v1_|upay_status_v1_|status_gate_v1_|reserved_stock|^\s*INSERT INTO \S+ \( `date_updated_gmt`, `id`, `type` \)/';
-add_filter('query', static function ($query) use (&$writes_left, &$meanwhile, $uncounted) {
+add_filter('query', static function ($query) use (&$writes_left, &$meanwhile, $uncounted, $as_other_process) {
     if (($writes_left === null && $meanwhile === null) || !preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $query)) {
         return $query;
     }
@@ -41,27 +53,39 @@ add_filter('query', static function ($query) use (&$writes_left, &$meanwhile, $u
     if ($writes_left !== null) {
         $writes_left--;
     } elseif ($meanwhile[0]-- === 0) {
-        $other_process = $meanwhile[1];
+        $work = $meanwhile[1];
         $meanwhile = null;
-        // Its own memory. What this process has read before stays as it was.
-        $memory = clone $GLOBALS['wp_object_cache'];
-        wp_cache_flush();
-        $other_process();
-        $GLOBALS['wp_object_cache'] = $memory;
+        $as_other_process($work);
     }
     return $query;
 }, PHP_INT_MAX);
 
-// Track => transaction; a track that is not there gets no answer.
+// Track or payment session => transaction; one that is not there gets no answer.
 $answers = array();
-add_filter('pre_http_request', static function ($preempt, $args, $url) use (&$answers) {
-    $track = basename((string) wp_parse_url($url, PHP_URL_PATH));
-    if (strpos($url, 'get-payment-status') === false || !isset($answers[$track])) {
-        return new WP_Error('blocked', 'No request leaves this test.');
+// What another process does while this one waits for its next answer; null for nothing.
+$during_request = null;
+// The payment attempt of the last payment request.
+$charged = null;
+add_filter('pre_http_request', static function ($preempt, $args, $url) use (&$answers, &$during_request, &$charged, $as_other_process) {
+    if ($during_request !== null) {
+        $work = $during_request;
+        $during_request = null;
+        $as_other_process($work);
+    }
+    if (substr($url, -7) === '/charge') {
+        $charged = json_decode($args['body'], true)['order']['id'];
+        $data = array('link' => 'https://sandbox.upayments.com/?session_id=interrupted');
+    } else {
+        $query = (string) wp_parse_url($url, PHP_URL_QUERY);
+        $asked = $query === '' ? basename((string) wp_parse_url($url, PHP_URL_PATH)) : substr($query, strlen('session_id='));
+        if (strpos($url, 'get-payment-status') === false || !isset($answers[$asked])) {
+            return new WP_Error('blocked', 'No request leaves this test.');
+        }
+        $data = array('transaction' => $answers[$asked]);
     }
     return array(
         'headers' => array(),
-        'body' => wp_json_encode(array('status' => true, 'data' => array('transaction' => $answers[$track]))),
+        'body' => wp_json_encode(array('status' => true, 'data' => $data)),
         'response' => array('code' => 201, 'message' => ''),
         'cookies' => array(),
         'filename' => null,
@@ -77,6 +101,7 @@ add_action('woocommerce_payment_complete', static function ($order_id) use (&$co
 $gateway = Keys::find_gateway(WC()->payment_gateways()->payment_gateways());
 supcheckout_cert_assert(is_object($gateway), 'the gateway is registered as ' . Keys::gateway_id());
 $gateway->hmacSecret = 'test-secret';
+$gateway->paymentData = array('whitelabled' => false);
 
 /** A new request: every write arrives again, and no memory or lock of the stopped one is left. */
 $new_request = static function () use (&$writes_left) {
@@ -395,6 +420,138 @@ $notify($order_id, "first-$order_id", "attempt-2-$order_id");
 remove_action('woocommerce_after_order_object_save', $write_late);
 $answers["second-$order_id"] = $transaction($order_id, "second-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
 supcheckout_cert_assert($known_later($order_id) === array("payment-first-$order_id", "payment-second-$order_id"), 'a notification that WooCommerce does not know yet is read from the database');
+wc_get_order($order_id)->delete(true);
+
+// Another process works on the order while this one waits for UPayments, up to 15 seconds.
+$own_check = array(
+    'the check of the queue' => array('attempt-1', static function ($id) use ($notify, $run_events) {
+        $notify($id, "own-$id", "attempt-1-$id");
+        return static function () use ($id, $run_events) { $run_events($id); };
+    }),
+    'the hourly check' => array('attempt-2', static function ($id) use ($notify) {
+        $notify($id, "own-$id", "attempt-2-$id");
+        foreach (Keys::cron_hook_names('simplixpay_upayments_reconcile_order') as $hook) {
+            wp_clear_scheduled_hook($hook, array($id));
+        }
+        return static function () use ($id) { PaymentLifecycle::sweep_order($id); };
+    }),
+    'the lookup of a payment session' => array('attempt-2', static function ($id) use (&$answers) {
+        $order = wc_get_order($id);
+        ChargeLookup::remember($order, "attempt-2-$id", array('session' => "session-$id", 'track' => null), time() - HOUR_IN_SECONDS);
+        $order->save();
+        $answers["session-$id"] = $answers["own-$id"] + array('session_id' => "session-$id");
+        return static function () use ($id) { PaymentLifecycle::recover_lost_callback($id); };
+    }),
+);
+foreach ($own_check as $name => list($own_attempt, $prepare)) {
+    foreach (array('records the other payment', 'keeps another notification', 'keeps another notification and UPayments gives no answer', 'refunds the order') as $event) {
+        $new_request();
+        $order_id = $new_order();
+        $own = $transaction($order_id, "own-$order_id", "$own_attempt-$order_id", 'CAPTURED', true);
+        $is_only_kept = strpos($event, 'keeps another notification') === 0;
+        $other_attempt = $is_only_kept === ($own_attempt === 'attempt-1') ? 'attempt-1' : 'attempt-2';
+        $other = $transaction($order_id, "other-$order_id", "$other_attempt-$order_id", 'CAPTURED', true);
+        if ($name === 'the lookup of a payment session') {
+            $answers["own-$order_id"] = $own;
+        }
+        $run = $prepare($order_id);
+        $answers["own-$order_id"] = $own;
+        if ($event === 'keeps another notification and UPayments gives no answer') {
+            unset($answers["own-$order_id"]);
+        }
+        $new_request();
+        $completed = array();
+        $during_request = static function () use ($event, $order_id, $other, $other_attempt, &$answers, $notify) {
+            if ($event === 'refunds the order') {
+                wc_get_order($order_id)->update_status('refunded');
+                return;
+            }
+            if ($event === 'records the other payment') {
+                $answers["other-$order_id"] = $other;
+            }
+            $notify($order_id, "other-$order_id", "$other_attempt-$order_id");
+        };
+        $run();
+        supcheckout_cert_assert($during_request === null, $name . ' asks UPayments');
+        $new_request();
+        foreach (Keys::meta_names('_simplixpay_upayments_unverified_track_v1') as $key) {
+            supcheckout_cert_assert(count(wc_get_order($order_id)->get_meta($key, false)) <= 1, "$name waits while another process $event: one kept notification");
+        }
+        $answers["other-$order_id"] = $other;
+        $answers["own-$order_id"] = $own;
+        $known = $known_later($order_id);
+        $order = wc_get_order($order_id);
+        $is_right = $event === 'refunds the order'
+            ? $order->get_status() === 'refunded' && $known === array() && $completed === array()
+            : $known === array("payment-other-$order_id", "payment-own-$order_id") && count($completed) === 1 && !$is_kept_in_queue($order_id)
+                && ($event !== 'records the other payment' || $order->get_transaction_id() === "payment-other-$order_id");
+        supcheckout_cert_assert($is_right, "$name waits while another process $event: the order is " . $order->get_status() . ', completed ' . count($completed) . ' times, known ' . implode('/', $known));
+        $order->delete(true);
+    }
+}
+
+// The customer pays again: the checkout asks for a new payment page while another process works.
+foreach (array('records the earlier payment', 'keeps an earlier notification', 'cancels the order', 'refunds the order') as $event) {
+    $new_request();
+    $order_id = $new_order();
+    $start_payment($order_id, "earlier-$order_id", 'monthly');
+    $earlier = $transaction($order_id, "early-$order_id", "earlier-$order_id", 'CAPTURED', true);
+    $new_request();
+    $completed = array();
+    $during_request = static function () use ($event, $order_id, $earlier, &$answers, $notify) {
+        if ($event === 'cancels the order' || $event === 'refunds the order') {
+            wc_get_order($order_id)->update_status($event === 'cancels the order' ? 'cancelled' : 'refunded');
+            return;
+        }
+        if ($event === 'records the earlier payment') {
+            $answers["early-$order_id"] = $earlier;
+        }
+        $notify($order_id, "early-$order_id", "earlier-$order_id");
+    };
+    $result = $gateway->process_payment($order_id);
+    supcheckout_cert_assert($during_request === null && is_string($charged) && $charged !== "earlier-$order_id", 'the checkout asks UPayments for a payment page');
+    $is_sent_to_pay = $result['result'] === 'success' && strpos($result['redirect'], 'https://sandbox.upayments.com/') === 0;
+    $new_request();
+    $order = wc_get_order($order_id);
+    $status = $order->get_status();
+    $attempt = Keys::read_order_meta($order, 'UPayments_order_id');
+    $plan = Keys::read_order_meta($order, '_upay_subscription_plan');
+    $was_paid = $order->is_paid();
+    // The new page is paid as well.
+    $answers["early-$order_id"] = $earlier;
+    $answers["new-$order_id"] = $transaction($order_id, "new-$order_id", $charged, 'CAPTURED', true);
+    $notify($order_id, "new-$order_id", $charged);
+    $known = $known_later($order_id);
+    $order = wc_get_order($order_id);
+    $both = array("payment-early-$order_id", "payment-new-$order_id");
+    $expected = array(
+        'records the earlier payment' => $was_paid && !$is_sent_to_pay && $attempt === "earlier-$order_id" && $plan === 'monthly'
+            && $known === $both && $order->get_transaction_id() === $both[0] && count($completed) === 1,
+        'keeps an earlier notification' => $status === 'pending' && $is_sent_to_pay && $attempt === $charged && $known === $both && count($completed) === 1,
+        'cancels the order' => $status === 'cancelled' && !$is_sent_to_pay && $attempt === "earlier-$order_id" && $known === array($both[1]),
+        'refunds the order' => $status === 'refunded' && !$is_sent_to_pay && $attempt === "earlier-$order_id" && $known === array() && $order->get_status() === 'refunded',
+    );
+    supcheckout_cert_assert($expected[$event], "the checkout waits while another process $event: the order is $status, " . ($is_sent_to_pay ? 'the customer pays again' : 'nobody pays again') . ", plan $plan, later " . $order->get_status() . ', completed ' . count($completed) . ' times, known ' . implode('/', $known));
+    $order->delete(true);
+}
+
+// The lock itself: whoever has it, or did not get it, reads the order from the database next.
+$new_request();
+$order_id = $new_order();
+foreach (array('taken', 'busy') as $state) {
+    $new_request();
+    wc_get_order($order_id)->get_meta('_interrupted_test');
+    $token = null;
+    $as_other_process(static function () use ($order_id, $state, &$token) {
+        $order = wc_get_order($order_id);
+        $order->update_meta_data('_interrupted_test', $state);
+        $order->save();
+        $token = $state === 'busy' ? OrderLock::acquire($order_id) : null;
+    });
+    supcheckout_cert_assert((OrderLock::acquire($order_id) !== null) === ($state === 'taken'), 'the order lock is ' . $state);
+    supcheckout_cert_assert(wc_get_order($order_id)->get_meta('_interrupted_test') === $state, 'the order is read from the database when its lock is ' . $state);
+}
+$new_request();
 wc_get_order($order_id)->delete(true);
 
 // Another plugin refuses only the save with the paid status. WooCommerce has sent its emails by
