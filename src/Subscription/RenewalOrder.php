@@ -219,6 +219,23 @@ final class RenewalOrder {
     }
 
     /**
+     * Keeps the track of an answer that UPayments bound to this order, for the next question
+     * about it: when the answer to the charge was lost, nothing else has the track. In a save
+     * of its own, because the caller removes the copy that the notification left. A track that
+     * is already recorded stays.
+     *
+     * @param mixed  $order    Order, read under its lock.
+     * @param string $track_id Track.
+     * @return void
+     */
+    public static function keep_track($order, $track_id) {
+        if (self::is_renewal($order) && (string) Keys::read_order_meta($order, 'UPayments_TrackID') === '') {
+            Keys::update_order_meta($order, 'UPayments_TrackID', $track_id);
+            $order->save();
+        }
+    }
+
+    /**
      * @param \WC_Order $order Renewal order.
      * @return bool True while the charge of this order can still be settled.
      */

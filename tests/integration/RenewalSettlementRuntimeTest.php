@@ -180,6 +180,35 @@ try {
     $check($row);
     supcheckout_cert_assert($claim($parent)['state'] === 'resolved' && $claim($parent)['payment_id'] === 'pay-runtime-2' && $emails === array(), 'the job ends the cycle and pays nothing again: ' . wp_json_encode($emails));
 
+    $noted = array_values(array_filter(wc_get_order_notes(array('order_id' => (int) $row['renewal_order_id'])), static function ($note) {
+        return strpos($note->content, 'pay-runtime-1') !== false;
+    }));
+    supcheckout_cert_assert(count($noted) === 1, 'the renewal order names the payment that belongs to another order');
+
+    // --- The answer to the charge was lost, and the notification is not final ---
+    foreach (array('CAPTURED' => array('CAPTURED', 'job'), 'NOT CAPTURED' => array('CAPTURED', 'person'), 'CANCELED' => array('CANCELED', 'person')) as $first => list($last, $by)) {
+        list($parent, $row) = $charged();
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- disposable certification database only
+        $GLOBALS['wpdb']->update(CycleClaim::table_name(), array('track_id' => null, 'next_verify_gmt' => null), array('cycle_key' => $row['cycle_key']));
+        $says($row, $first, 'pay-lost-' . $row['track_id']);
+        $status['isTerminalStatus'] = false;
+        $outcome = PaymentLifecycle::route_callback($gateway(), wc_get_order((int) $row['renewal_order_id']), $row['track_id'], $row['provider_order_id'], 'webhook');
+        $renewal = wc_get_order((int) $row['renewal_order_id']);
+        supcheckout_cert_assert($outcome['reason'] === 'renewal_not_final' && $renewal->get_status() === 'on-hold', 'it changes nothing: ' . $first . ' ' . wp_json_encode($outcome));
+        supcheckout_cert_assert(Keys::read_order_meta($renewal, 'UPayments_TrackID') === $row['track_id'], 'but its track is kept');
+        $says($row, $last, 'pay-lost-' . $row['track_id']);
+        if ($by === 'job') {
+            $check($row);
+        } else {
+            CycleClaim::mark_held($row['cycle_key'], $row['owner_token'], null, null, 'result_unknown');
+            $found = RenewalReview::check($parent, $row['cycle_key']);
+            supcheckout_cert_assert($found === ($last === 'CAPTURED' ? RenewalReview::PAID : RenewalReview::DECLINED), 'the merchant asks about it: ' . $found);
+        }
+        $ended = $claim($parent);
+        supcheckout_cert_assert($ended['state'] === 'resolved' && $ended['payment_id'] === ($last === 'CAPTURED' ? 'pay-lost-' . $row['track_id'] : null), 'the final answer ends the cycle: ' . wp_json_encode($ended));
+        supcheckout_cert_assert(wc_get_order((int) $row['renewal_order_id'])->is_paid() === ($last === 'CAPTURED'), 'and its order');
+    }
+
     // --- A lost check, with automatic charges and subscriptions switched off ---
     list($parent, $row) = $charged();
     $jobs = array('cycle_key' => $row['cycle_key']);
@@ -256,7 +285,7 @@ try {
     supcheckout_cert_assert($screen($parent) === '', 'and the box is gone');
     supcheckout_cert_assert(RenewalReview::close($parent, $row['cycle_key']) === RenewalReview::GONE, 'a second click changes nothing');
 
-    supcheckout_cert_assert(count($posts) === 6, 'six subscriptions, six charges: ' . count($posts));
+    supcheckout_cert_assert(count($posts) === 9, 'nine subscriptions, nine charges: ' . count($posts));
 } finally {
     global $wpdb;
     wp_set_current_user($user_before);

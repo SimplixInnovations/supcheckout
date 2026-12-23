@@ -137,14 +137,66 @@ final class RenewalReviewTest extends TestCase {
 
     public function test_a_charge_whose_answer_was_lost_is_held_by_a_check(): void {
         self::held('', array('state' => 'dispatching', 'hold_reason' => null, 'noted_gmt' => null, 'track_id' => null, 'dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 60)));
-        self::assertSame(RenewalReview::NOT_FINAL, self::check());
+        self::assertSame(RenewalReview::NOT_ASKED, self::check());
         self::assertSame('dispatching', \supcheckout_test_claim()['state'], 'its worker may still wait for the answer');
 
         \supcheckout_test_change_claim(array('dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 700)));
-        self::assertSame(RenewalReview::NOT_FINAL, self::check());
+        self::assertSame(RenewalReview::NOT_ASKED, self::check());
 
         self::assertSame('held', \supcheckout_test_claim()['state']);
         self::assertSame(array(), \supcheckout_test_status_requests());
+    }
+
+    public static function answers_that_are_not_final(): array {
+        $cases = array();
+        foreach (array('CAPTURED', 'FAILED') as $result) {
+            foreach (array('missing' => null, 'false' => false, 'text true' => 'true', 'one' => 1, 'text one' => '1', 'list' => array(true)) as $name => $flag) {
+                $cases[$result . ', ' . $name] = array($result, $flag, $flag === null ? array('isTerminalStatus' => null) : array());
+            }
+            $cases[$result . ', null'] = array($result, null, array());
+        }
+        return $cases;
+    }
+
+    /** The answer to the charge was lost and its notification was not final: the check still has the track. */
+    #[DataProvider('answers_that_are_not_final')]
+    public function test_a_check_asks_about_the_track_of_a_notification_that_was_not_final(string $result, $flag, array $change): void {
+        self::held('result_unknown', array('track_id' => null));
+        \supcheckout_test_status($result, $flag, $change + array('track_id' => 'track-1'));
+        self::assertSame('renewal_not_final', self::webhook()['reason']);
+        self::assertSame(RenewalReview::NOT_FINAL, self::check());
+        self::assertSame(array('held', 'on-hold'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
+
+        \supcheckout_test_status($result, true, array('track_id' => 'track-1'));
+
+        self::assertSame($result === 'CAPTURED' ? RenewalReview::PAID : RenewalReview::DECLINED, self::check());
+        self::assertSame(array('resolved', $result === 'CAPTURED' ? 'processing' : 'failed'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+    }
+
+    public static function reasons_not_to_ask(): array {
+        return array('no track' => array('track'), 'no gateway' => array('gateway'), 'no API key' => array('apiKey'), 'no secret key' => array('hmacSecret'), 'another host' => array('host'));
+    }
+
+    /** Nothing was sent, so nothing may be said about an answer. */
+    #[DataProvider('reasons_not_to_ask')]
+    public function test_a_check_that_sends_no_request_says_so(string $missing): void {
+        self::held('result_unknown', $missing === 'track' ? array('track_id' => null) : array());
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        if ($missing === 'gateway') {
+            $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new class() {
+                public function payment_gateways() { return null; }
+            };
+        } elseif ($missing === 'host') {
+            $GLOBALS['supcheckout_test_api_base'] = 'https://example.test/api/v1/';
+        } elseif ($missing !== 'track') {
+            \WC()->payment_gateways()->payment_gateways()['upayments']->$missing = '';
+        }
+
+        self::assertSame(RenewalReview::NOT_ASKED, self::check());
+
+        self::assertSame(array('held', 'on-hold', array()), array(\supcheckout_test_claim()['state'], self::renewal_status(), \supcheckout_test_status_requests()));
+        self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
     }
 
     /** UPayments was not asked, so nothing may be decided from it. */

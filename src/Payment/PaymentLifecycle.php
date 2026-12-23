@@ -1209,6 +1209,7 @@ final class PaymentLifecycle {
             }
             $refusal = RenewalOrder::capture_refusal($fresh_order, $rebound);
             if ($refusal !== null) {
+                self::note_refused_renewal($fresh_order, $rebound['transaction'], $refusal);
                 self::clear_reconciliation($fresh_order);
                 return self::outcome('unchanged', $refusal);
             }
@@ -1256,6 +1257,9 @@ final class PaymentLifecycle {
             // + exact fresh-order rebound. Pair the track with provider order identity
             // so a later Charge attempt on the same Woo order can be distinguished.
             if (RenewalOrder::is_renewal($fresh_order)) {
+                if ($classification !== ProviderResult::CAPTURED) {
+                    RenewalOrder::keep_track($fresh_order, $track_id);
+                }
                 // The posts storage writes row by row, and a track without its provider order
                 // ID is refused for good. A renewal has one attempt, so both rows are new and
                 // the ID comes first. (Rows of an earlier attempt keep their places.)
@@ -1767,6 +1771,7 @@ final class PaymentLifecycle {
             }
             $refusal = RenewalOrder::capture_refusal($fresh_order, $rebound);
             if ($refusal !== null) {
+                self::note_refused_renewal($fresh_order, $rebound['transaction'], $refusal);
                 return self::outcome('unchanged', $refusal);
             }
             $transaction = $rebound['transaction'];
@@ -2141,10 +2146,6 @@ final class PaymentLifecycle {
     }
 
     /**
-     * Record an authenticated capture that SUPCheckout must not apply, once per
-     * payment ID, and tell the merchant how to resolve it.
-     */
-    /**
      * @param mixed $verification StatusVerifier::verify() result.
      * @return string|null Payment ID of an authenticated CAPTURED result.
      */
@@ -2160,6 +2161,22 @@ final class PaymentLifecycle {
         return is_scalar($payment_id) && (string) $payment_id !== '' ? self::parse_generic_identifier((string) $payment_id, 255) : null;
     }
 
+    /**
+     * What is left of a capture that RenewalOrder::capture_refusal() refused: the track to ask
+     * about again, or the ID of the payment that belongs to another order.
+     */
+    private static function note_refused_renewal($order, array $transaction, $refusal) {
+        if ($refusal === 'renewal_other_payment') {
+            self::record_unapplied_capture($order, (string) $transaction['payment_id'], $refusal);
+            return;
+        }
+        RenewalOrder::keep_track($order, (string) $transaction['track_id']);
+    }
+
+    /**
+     * Record an authenticated capture that SUPCheckout must not apply, once per
+     * payment ID, and tell the merchant how to resolve it.
+     */
     private static function record_unapplied_capture($order, $payment_id, $reason) {
         $recorded = Keys::read_order_meta($order, self::UNAPPLIED_CAPTURES_META);
         $recorded = is_array($recorded) ? array_values(array_filter($recorded, 'is_string')) : array();
@@ -2172,6 +2189,9 @@ final class PaymentLifecycle {
             if ($reason === 'gateway_changed') {
                 /* translators: %s: UPayments payment ID. */
                 $message = __('UPayments captured a payment (payment ID %s) for this order after its payment method was changed. SUPCheckout did not mark the order paid. Check whether the customer also paid another way, and refund in the UPayments merchant dashboard if so.', 'supcheckout');
+            } elseif ($reason === 'renewal_other_payment') {
+                /* translators: %s: UPayments payment ID. */
+                $message = __('UPayments captured a payment (payment ID %s) for this renewal order, but another order already has this payment. SUPCheckout did not mark this renewal order paid. Compare both orders with the UPayments merchant dashboard.', 'supcheckout');
             } else {
                 /* translators: %s: UPayments payment ID of the extra capture. */
                 $message = __('UPayments captured an additional payment (payment ID %s) for this already-paid order. The customer may have been charged twice. Refund it in the UPayments merchant dashboard; SUPCheckout does not refund automatically.', 'supcheckout');

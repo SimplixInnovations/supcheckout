@@ -195,6 +195,31 @@ final class RenewalSettlementTest extends TestCase {
         self::assertSame(array('held', 'other_payment', 'on-hold'), array(self::state(), \supcheckout_test_claim()['hold_reason'], self::order_status()));
         self::assertCount(1, \supcheckout_test_notes(self::PARENT));
         self::assertStringContainsString('does not match this renewal', \supcheckout_test_notes(self::PARENT)[0]);
+        self::assertStringContainsString('track-1', \supcheckout_test_notes(self::PARENT)[0]);
+        self::assertNull(\WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'), 'the claim has the track to ask about');
+    }
+
+    /** Whichever track it came with, the renewal order names the payment, once. */
+    public function test_the_merchant_can_see_which_other_payment_it_was(): void {
+        self::charge();
+        \WC_Order::create(90, array(), array('transaction' => 'pay-1'));
+        \supcheckout_test_status('CAPTURED', true);
+        self::webhook();
+        self::webhook();
+        self::assertCount(1, \supcheckout_test_notes(self::RENEWAL));
+        self::assertStringContainsString('payment ID pay-1', \supcheckout_test_notes(self::RENEWAL)[0]);
+        self::assertStringContainsString('another order', \supcheckout_test_notes(self::RENEWAL)[0]);
+
+        \supcheckout_test_reset_settlement(self::PARENT);
+        self::charge();
+        \supcheckout_test_status('FAILED', false);
+        self::webhook();
+        \WC_Order::create(90, array(), array('transaction' => 'pay-2'));
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-2', 'payment_id' => 'pay-2'));
+        self::notify('track-2');
+        self::assertCount(1, \supcheckout_test_notes(self::RENEWAL));
+        self::assertStringContainsString('payment ID pay-2', \supcheckout_test_notes(self::RENEWAL)[0]);
+        self::assertSame(array('on-hold', 'track-1'), array(self::order_status(), \supcheckout_test_claim()['track_id']));
     }
 
     public function test_the_capture_only_path_refuses_the_payment_of_another_order_too(): void {
@@ -608,6 +633,7 @@ final class RenewalSettlementTest extends TestCase {
         $notes = \supcheckout_test_notes(self::PARENT);
         self::assertCount(1, $notes);
         self::assertStringContainsString('pay-1', $notes[0]);
+        self::assertStringContainsString('track-1', $notes[0]);
         self::assertStringContainsString('#501', $notes[0]);
         self::assertSame(array(), \WC_Order::$transitions);
     }
@@ -839,6 +865,122 @@ final class RenewalSettlementTest extends TestCase {
         $claim = \supcheckout_test_claim();
         self::assertSame(array('resolved', 'pay-1', 'track-1'), array($claim['state'], $claim['payment_id'], $claim['track_id']));
         self::assertSame(array('501 on-hold>processing'), \WC_Order::$transitions);
+    }
+
+    /** The answer to the charge was lost: only the notification knows the track. */
+    private static function lose_the_answer(): void {
+        \supcheckout_test_change_claim(array('track_id' => null, 'next_verify_gmt' => null, 'dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 60)));
+    }
+
+    public static function answers_that_are_not_final(): array {
+        $cases = array();
+        foreach (array('CAPTURED', 'NOT CAPTURED', 'CANCELED') as $result) {
+            foreach (self::not_strictly_final() as $name => list($flag, $change)) {
+                $cases[$result . ', ' . $name] = array($result, $flag, $change);
+            }
+        }
+        return $cases;
+    }
+
+    /** Nothing else knows it: neither the claim nor, later, UPayments' webhook. */
+    #[DataProvider('answers_that_are_not_final')]
+    public function test_the_track_of_an_answer_that_is_not_final_is_kept_and_asked_about_again(string $result, $flag, array $change): void {
+        self::charge();
+        self::lose_the_answer();
+        \supcheckout_test_status($result, $flag, $change + array('track_id' => 'track-1'));
+
+        self::assertSame('renewal_not_final', self::notify('track-1')['reason']);
+
+        self::assertSame(array('dispatching', 'on-hold', 'track-1'), array(self::state(), self::order_status(), \WC_Order::meta(self::RENEWAL, 'UPayments_TrackID')));
+        self::assertSame(array(null, array()), array(\WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1'), $GLOBALS['supcheckout_test_cron']), 'only the settlement asks again');
+
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        \supcheckout_test_settle();
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('resolved', 'pay-1', 'track-1', 'processing'), array($claim['state'], $claim['payment_id'], $claim['track_id'], self::order_status()));
+    }
+
+    /** No result yet, and a decline that is final: the settlement needs the track for both. */
+    public function test_the_track_of_every_other_bound_answer_is_kept_too(): void {
+        foreach (array('PENDING' => array(false, 'dispatching'), 'FAILED' => array(true, 'resolved')) as $result => list($is_final, $state)) {
+            \supcheckout_test_reset_settlement(self::PARENT);
+            self::charge();
+            self::lose_the_answer();
+            \supcheckout_test_status($result, $is_final, array('track_id' => 'track-1'));
+            self::notify('track-1');
+
+            \supcheckout_test_settle();
+
+            self::assertSame(array($state, 'track-1'), array(self::state(), \supcheckout_test_claim()['track_id']), $result);
+        }
+    }
+
+    /** A process that ends in between must leave one of the two. */
+    #[DataProvider('results_that_wait')]
+    public function test_the_track_is_saved_before_the_copy_of_the_notification_is_removed(string $result): void {
+        self::charge();
+        self::lose_the_answer();
+        \supcheckout_test_status($result, false, array('track_id' => 'track-1'));
+        \WC_Order::$before_save = static function ($order) {
+            if ($order->get_id() === self::RENEWAL && (string) $order->get_meta('_simplixpay_upayments_status_requested_v1') . $order->get_meta('_simplixpay_upayments_unverified_track_v1') !== 'track-1') {
+                throw new \Error('the process ends here');
+            }
+        };
+
+        self::notify('track-1');
+
+        self::assertSame(array('track-1', 'track-1'), array(\WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'), \WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1')));
+    }
+
+    public static function results_that_wait(): array {
+        return array('captured' => array('CAPTURED'), 'declined' => array('FAILED'));
+    }
+
+    #[DataProvider('results_that_wait')]
+    public function test_a_track_that_is_already_recorded_is_never_replaced(string $result): void {
+        self::charge();
+        self::lose_the_answer();
+        \WC_Order::$saved[self::RENEWAL]['meta']['UPayments_TrackID'] = array('track-0');
+        \supcheckout_test_status($result, false, array('track_id' => 'track-1'));
+
+        self::assertSame('renewal_not_final', self::webhook()['reason']);
+
+        self::assertSame('track-0', \WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'));
+    }
+
+    /** The answer to the charge named the track, so a notification cannot change it. */
+    public function test_the_track_of_the_charge_stays_the_one_that_is_asked_about(): void {
+        self::charge();
+        \supcheckout_test_status('CAPTURED', false, array('track_id' => 'track-2'));
+        self::assertSame('renewal_not_final', self::notify('track-2')['reason']);
+
+        \supcheckout_test_settle();
+
+        self::assertStringEndsWith('/track-1', \supcheckout_test_status_requests()[1]);
+        self::assertSame('track-1', \supcheckout_test_claim()['track_id']);
+    }
+
+    /** An answer about something else is no answer about this charge. */
+    #[DataProvider('other_payments')]
+    public function test_the_track_of_an_answer_that_does_not_match_is_not_kept(array $change): void {
+        self::charge();
+        self::lose_the_answer();
+        \supcheckout_test_status('CAPTURED', false, $change + array('track_id' => 'track-1'));
+
+        self::notify('track-1');
+
+        self::assertNull(\WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'));
+    }
+
+    public function test_an_ordinary_order_keeps_no_track_before_it_is_paid(): void {
+        self::charge();
+        \WC_Order::$saved[self::RENEWAL]['via'] = 'checkout';
+        \supcheckout_test_status('FAILED', false);
+
+        self::webhook();
+
+        self::assertNull(\WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'));
     }
 
     /** The request timed out and the cycle was held at once; the notification comes later. */

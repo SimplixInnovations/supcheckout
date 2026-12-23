@@ -25,6 +25,8 @@ final class RenewalReview {
     public const PAID = 'paid';
     public const DECLINED = 'declined';
     public const NOT_FINAL = 'not_final';
+    /** No request was sent: there is no track to ask about, or the settings are not complete. */
+    public const NOT_ASKED = 'not_asked';
     public const OTHER_PAYMENT = 'other_payment';
     public const NOT_SAVED = 'not_saved';
     /** Final, but neither paid nor declined: given back, for example. */
@@ -195,7 +197,7 @@ final class RenewalReview {
             $ended = CycleClaim::get((string) $claim['cycle_key']);
             return $ended !== null && !empty($ended['payment_id']) ? self::PAID : self::DECLINED;
         }
-        $results = array(RenewalSettlement::ASK_LATER => self::ASK_LATER, OpenCycles::OTHER_PAYMENT => self::OTHER_PAYMENT, OpenCycles::NOT_SAVED => self::NOT_SAVED, OpenCycles::RESULT_UNKNOWN => self::NO_PAYMENT_NOW);
+        $results = array(RenewalSettlement::ASK_LATER => self::ASK_LATER, RenewalSettlement::NOT_ASKED => self::NOT_ASKED, OpenCycles::OTHER_PAYMENT => self::OTHER_PAYMENT, OpenCycles::NOT_SAVED => self::NOT_SAVED, OpenCycles::RESULT_UNKNOWN => self::NO_PAYMENT_NOW);
         return isset($results[$found]) ? $results[$found] : self::NOT_FINAL;
     }
 

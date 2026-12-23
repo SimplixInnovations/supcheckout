@@ -257,7 +257,7 @@ final class SUPCheckout_Test_Engine_Gateway extends \Simplixi\SUPCheckout\Gatewa
         return array('result' => 'success', 'data' => array(array('token' => 'card-A')));
     }
     public function getCurrencyCode($currency) { return (string) $currency; }
-    public function getAPIUrl($path = '') { return 'https://apiv2api.upayments.com/api/v1/' . $path; }
+    public function getAPIUrl($path = '') { return ($GLOBALS['supcheckout_test_api_base'] ?? 'https://apiv2api.upayments.com/api/v1/') . $path; }
     public function getUserAgent() { return 'RenewalEngineTest/1'; }
 }
 
