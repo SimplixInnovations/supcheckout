@@ -400,8 +400,9 @@ try {
     // --- More orders wait than one run after a key correction can ask about ---
     $renewals = array($without_track(), $without_track());
     $waiting = array();
-    foreach (range(1, 12) as $number) {
-        $order = wc_create_order(array('status' => $number > 9 ? 'failed' : 'pending'));
+    /** An ordinary order whose notification was kept, and which UPayments confirms as paid. */
+    $kept = static function ($number, $order_status) use ($product, &$created, &$statuses) {
+        $order = wc_create_order(array('status' => $order_status));
         $order->add_product($product, 1);
         $order->set_payment_method(Keys::gateway_id());
         $order->set_currency('KWD');
@@ -415,9 +416,12 @@ try {
         $order->update_meta_data('_supcheckout_sweep_checked_at_v1', time() - 60);
         $order->save();
         $created[] = $order;
-        $waiting[] = $order->get_id();
         $statuses[$track] = array('result' => 'CAPTURED', 'track_id' => $track, 'merchant_requested_order_id' => 'kept-' . $order->get_id(), 'reference' => (string) $order->get_id(),
             'total_price' => $order->get_total(), 'currency_type' => 'KWD', 'payment_id' => 'pay-' . $track, 'payment_type' => 'knet', 'isTerminalStatus' => true);
+        return $order->get_id();
+    };
+    foreach (range(1, 12) as $number) {
+        $waiting[] = $kept($number, $number > 9 ? 'failed' : 'pending');
     }
     foreach ($renewals as list(, $row)) {
         $says($row, 'CAPTURED', 'pay-chain-' . $row['track_id']);
@@ -434,7 +438,7 @@ try {
     $runs = static function ($kind) {
         return count(as_get_scheduled_actions(array('hook' => ReconciliationSweep::HOOK, 'args' => array($kind), 'group' => 'supcheckout', 'status' => 'pending'), 'ids'));
     };
-    $paid = static function () use ($waiting) {
+    $paid = static function () use (&$waiting) {
         return array_values(array_filter($waiting, static function ($id) { return wc_get_order($id)->is_paid(); }));
     };
     $before = $asked;
@@ -455,6 +459,41 @@ try {
         do_action(RenewalSettlement::JOB, $row['cycle_key']);
         supcheckout_cert_assert($claim($parent)['state'] === 'resolved' && $claim($parent)['payment_id'] === 'pay-chain-' . $row['track_id'], 'the cycle of the renewal ends with its payment');
     }
+
+    // Another plugin stops two of thirteen orders from being saved: each is asked about once.
+    $api_key = 'test-key-' . wp_generate_password(8, false);
+    $gateway();
+    $waiting = array_map(static function ($number) use ($kept) { return $kept($number, 'pending'); }, range(1, 13));
+    $blocked = array($waiting[0], $waiting[4]);
+    $stop = static function ($order) use ($blocked) {
+        if (in_array((int) $order->get_id(), $blocked, true)) {
+            throw new Exception('another plugin');
+        }
+    };
+    add_action('woocommerce_before_order_object_save', $stop);
+    $before = $asked;
+    do_action(ReconciliationSweep::HOOK, 'credentials');
+    supcheckout_cert_assert($asked === $before + 10 && $runs('credentials_rest') === 1, 'the first run asks about ten, and the next one waits');
+    supcheckout_cert_assert(get_option('supcheckout_credentials_checked_since')['blocked'] === $blocked, 'the two are remembered: ' . wp_json_encode(get_option('supcheckout_credentials_checked_since')));
+    do_action(ReconciliationSweep::HOOK, 'credentials_rest');
+    supcheckout_cert_assert($asked === $before + 13 && $runs('credentials_rest') === 0, 'the next one asks only about the three others, and is the last: ' . ($asked - $before));
+    remove_action('woocommerce_before_order_object_save', $stop);
+    supcheckout_cert_assert($paid() === array_values(array_diff($waiting, $blocked)), 'all others are paid');
+    do_action(ReconciliationSweep::HOOK, 'credentials');
+    supcheckout_cert_assert($asked === $before + 15 && $paid() === $waiting && $runs('credentials_rest') === 0, 'another change asks about the two again');
+
+    // Another process begins a newer chain while this run waits for UPayments.
+    $waiting = array($kept(1, 'pending'), $kept(2, 'pending'));
+    $before = $asked;
+    $meanwhile = static function () {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- disposable certification database only
+        $wpdb->update($wpdb->options, array('option_value' => serialize(array('since' => time() + 90, 'blocked' => array()))), array('option_name' => 'supcheckout_credentials_checked_since'));
+    };
+    do_action(ReconciliationSweep::HOOK, 'credentials');
+    $meanwhile = null;
+    supcheckout_cert_assert($asked === $before + 1 && $runs('credentials_rest') === 1, 'the old run asks nothing more, and leaves the next run waiting: ' . ($asked - $before) . ' ' . $runs('credentials_rest'));
+
     ReconciliationSweep::unschedule();
     supcheckout_cert_assert(get_option('supcheckout_credentials_checked_since', false) === false, 'a deactivation leaves nothing of it');
 

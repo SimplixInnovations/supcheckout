@@ -22,6 +22,7 @@ final class CredentialFollowUpTest extends TestCase {
     private const TRACK = '_simplixpay_upayments_unverified_track_v1';
     private const REQUESTED = '_simplixpay_upayments_unverified_requested_v1';
     private const SWEPT = '_supcheckout_sweep_checked_at_v1';
+    private const CHAIN = 'supcheckout_credentials_checked_since';
     private const SETTINGS = 'woocommerce_upayments_settings';
 
     protected function setUp(): void {
@@ -173,7 +174,7 @@ final class CredentialFollowUpTest extends TestCase {
         self::assertSame(1, self::run_all());
 
         self::assertSame(array(1, 2, 50), self::asked());
-        self::assertContains(array('update', 'supcheckout_credentials_checked_since', self::START + 60, false), $GLOBALS['supcheckout_test_option_calls'], 'the time is not autoloaded');
+        self::assertContains(array('update', self::CHAIN, array('since' => self::START + 60, 'blocked' => array()), false), $GLOBALS['supcheckout_test_option_calls'], 'the time is not autoloaded');
     }
 
     /** The first run asks about other orders too; the ones after it ask only about unchecked notifications. */
@@ -332,7 +333,7 @@ final class CredentialFollowUpTest extends TestCase {
 
     /** @return array<string, array{0: int, 1: int, 2: int}> Orders that cannot be saved, runs, and payments of the 12 others. */
     public static function orders_that_cannot_be_saved(): array {
-        return array('some' => array(3, 3, 12), 'a whole batch' => array(10, 1, 0));
+        return array('some' => array(3, 2, 12), 'a whole batch' => array(10, 3, 12));
     }
 
     /** Another plugin stops their sweep time from being saved, so they are never "checked". */
@@ -350,6 +351,130 @@ final class CredentialFollowUpTest extends TestCase {
         self::assertSame($runs, self::run_all());
 
         self::assertCount($paid, array_filter(array_map(array(self::class, 'order_status'), range(31, 42)), static function ($status) { return $status === 'processing'; }));
+    }
+
+    /** The payment of such an order cannot be saved either, so every question repeats its emails. */
+    public function test_an_order_that_cannot_be_saved_is_asked_about_once_in_a_chain(): void {
+        $blocked = array(1, 2, 3, 4, 5, 6, 7, 8, 60);
+        self::kept(1, 8);
+        self::kept(11, 34);
+        self::renewals(60, 61);
+        \SUPCheckout_Test_Lost_Callback_Order::$refuse_save = $blocked;
+        self::save_the_keys();
+
+        self::next_run();
+        self::assertSame(array('since' => self::START + 60, 'blocked' => range(1, 8)), $GLOBALS['supcheckout_test_options'][self::CHAIN], 'only the orders that could not be saved are kept');
+        self::assertSame(3, self::run_all());
+
+        self::assertSame(array_merge(range(1, 8), range(11, 34), array(60, 61)), self::asked(), 'each order once');
+        self::assertSame(array_fill(0, 24, 'processing'), array_map(array(self::class, 'order_status'), range(11, 34)));
+        self::assertSame($blocked, $GLOBALS['supcheckout_test_options'][self::CHAIN]['blocked']);
+        foreach ($GLOBALS['supcheckout_test_option_calls'] as $call) {
+            self::assertTrue($call[1] !== self::CHAIN || $call[0] !== 'update' || $call[3] === false, 'the list is never autoloaded');
+        }
+
+        // The hourly run and another change of the keys take them as before.
+        $GLOBALS['supcheckout_test_now'] += 21600;
+        self::free_the_requests();
+        $GLOBALS['supcheckout_test_http_calls'] = array();
+        ReconciliationSweep::run();
+        self::assertSame(range(1, 8), self::asked());
+        $GLOBALS['supcheckout_test_http_calls'] = array();
+        self::save_the_keys('secret-3');
+        self::assertSame(1, self::run_all());
+        self::assertSame($blocked, self::asked());
+    }
+
+    /** A run ends in time when UPayments is slow, and the next one goes on. */
+    public function test_slow_answers_leave_the_rest_to_the_next_run(): void {
+        self::kept(1, 6);
+        $answer = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($answer) {
+            $GLOBALS['supcheckout_test_now'] += 60;
+            return $answer($url);
+        };
+        self::save_the_keys();
+
+        self::next_run();
+        self::assertSame(range(1, 4), self::asked());
+        self::assertSame(1, self::run_all());
+
+        self::assertSame(range(1, 6), self::asked());
+    }
+
+    /** The list of orders that cannot be saved is bounded, and the chain ends when it is full. */
+    public function test_a_chain_ends_when_a_hundred_orders_cannot_be_saved(): void {
+        self::kept(1, 125);
+        \SUPCheckout_Test_Lost_Callback_Order::$refuse_save = range(1, 120);
+        self::save_the_keys();
+
+        self::assertSame(10, self::run_all());
+
+        self::assertSame(range(1, 100), self::asked());
+        self::assertSame(range(1, 100), $GLOBALS['supcheckout_test_options'][self::CHAIN]['blocked']);
+    }
+
+    /** Without the list, an order that cannot be saved could come back: nothing is asked, and the chain ends. */
+    public function test_the_chain_ends_when_its_list_cannot_be_saved(): void {
+        self::kept(1, 24);
+        self::save_the_keys();
+        self::next_run();
+        $GLOBALS['supcheckout_test_get_option_filter'] = static function ($name, $value) {
+            return $name === self::CHAIN ? array('since' => self::START + 60, 'blocked' => array()) : $value;
+        };
+
+        self::assertSame(1, self::run_all());
+
+        self::assertSame(range(1, 10), self::asked());
+    }
+
+    /** The server stops at an order that cannot be saved: the next run goes on behind it. */
+    public function test_a_run_that_is_cut_off_at_such_an_order_is_continued_behind_it(): void {
+        self::kept(1, 14);
+        \SUPCheckout_Test_Lost_Callback_Order::$refuse_save = array(1);
+        $answer = $GLOBALS['supcheckout_test_http_response'];
+        $at_that_moment = null;
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($answer, &$at_that_moment) {
+            $at_that_moment = $at_that_moment ?? $GLOBALS['supcheckout_test_options'][self::CHAIN];
+            return $answer($url);
+        };
+        self::save_the_keys();
+        self::next_run();
+
+        self::assertSame(array('since' => self::START + 60, 'blocked' => array(1)), $at_that_moment, 'it is kept before the question');
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function ends_of_the_old_run(): array {
+        return array('nothing is left for it' => array(false), 'its keys are refused' => array(true));
+    }
+
+    /** RR-11: the keys changed again, and the run after that change works while the old one still waits for UPayments. */
+    #[DataProvider('ends_of_the_old_run')]
+    public function test_an_old_run_leaves_the_runs_of_a_newer_change_alone(bool $is_refused): void {
+        self::kept(1, 4);
+        $answer = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($answer, $is_refused) {
+            if (strpos($url, 'track-3') === false) {
+                return $answer($url);
+            }
+            $GLOBALS['supcheckout_test_http_response'] = $answer;
+            self::save_the_keys('secret-3');
+            self::kept(11, 25, array('created' => self::START + 90));
+            self::next_run();
+            self::assertSame(array('credentials' => array(), 'credentials_rest' => array(300)), self::waiting());
+            return $is_refused ? array('response' => array('code' => 401), 'body' => '{"status":false,"message":"INVALID_SIGNATURE"}') : $answer($url);
+        };
+        self::save_the_keys();
+        self::next_run();
+
+        self::assertSame(array('credentials' => array(), 'credentials_rest' => array(300)), self::waiting(), 'the next run of the new chain still waits');
+        $asked = count(self::asked());
+        self::assertSame(1, self::run_all());
+        self::assertSame(array_fill(0, 15, 'processing'), array_map(array(self::class, 'order_status'), range(11, 25)));
+        self::assertGreaterThan($asked, count(self::asked()));
+        self::assertSame(1, count(array_keys(self::asked(), 4, true)), 'the old run asks nothing more');
+        self::assertContains(array(self::CHAIN, 'options'), $GLOBALS['supcheckout_test_cache_deletes'], 'the newer chain is another process: its start is read past the cache');
     }
 
     /** The server stops in the middle of a run: the next one was already waiting. */

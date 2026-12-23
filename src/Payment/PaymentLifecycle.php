@@ -76,7 +76,7 @@ final class PaymentLifecycle {
     // once-per-order missing-callback note. NO_CALLBACK_NOTED_META is also set as soon
     // as a callback stores or resets a cursor: such an order never gets that note.
     // ChargeLookup::NOTE_PENDING there means the note waits for the order's lookups.
-    private const SWEEP_CHECKED_META = '_supcheckout_sweep_checked_at_v1';
+    public const SWEEP_CHECKED_META = '_supcheckout_sweep_checked_at_v1';
     private const SWEEP_PARKED_META = '_supcheckout_sweep_parked_v1';
     private const NO_CALLBACK_NOTED_META = ChargeLookup::NOTE_FLAG_META;
     // recover_lost_callback(): a request was sent; the order needed none; the local rate gate

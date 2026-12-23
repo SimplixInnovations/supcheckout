@@ -118,7 +118,7 @@ final class ReconciliationSweepTest extends TestCase {
 
     public function test_unschedule_removes_the_action_and_the_marker_so_a_reactivation_schedules_at_once(): void {
         $GLOBALS['supcheckout_sweep_test']['has_result'] = true;
-        $GLOBALS['supcheckout_test_options']['supcheckout_credentials_checked_since'] = time();
+        $GLOBALS['supcheckout_test_options']['supcheckout_credentials_checked_since'] = array('since' => time(), 'blocked' => array());
         ReconciliationSweep::ensure_scheduled();
         self::assertArrayHasKey(self::MARKER, $GLOBALS['supcheckout_test_options']);
 
