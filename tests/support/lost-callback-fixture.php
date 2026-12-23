@@ -21,6 +21,11 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     public static $writes_left = null;
     /** @var bool Whether WooCommerce keeps orders in its own tables. */
     public static $hpos = false;
+    /**
+     * @var bool Whether the rows that exist are written in the opposite order. WooCommerce
+     * promises no order for the rows of its own tables.
+     */
+    public static $reverse_rows = false;
     /** @var int How often an order was saved. */
     public static $saves = 0;
     /** @var int|null The save that throws, as a failing hook does; null for none. */
@@ -32,6 +37,8 @@ final class SUPCheckout_Test_Lost_Callback_Order {
 
     private $state;
     private $changed = array();
+    /** @var array<string,true> Keys deleted and then added: WooCommerce deletes the row and inserts another. */
+    private $added = array();
 
     public static function create($id, $requested, array $state = array()) {
         self::$saved[$id] = $state + array(
@@ -66,8 +73,17 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         $this->state['meta'][$key] = $value;
         $this->changed[$key] = true;
     }
+    public function add_meta_data($key, $value, $unique = false) {
+        if ($this->meta_exists($key)) {
+            throw new LogicException('This store keeps one row per key.');
+        }
+        unset($this->changed[$key]);
+        $this->update_meta_data($key, $value);
+        $this->added[$key] = true;
+    }
+    /** A later update_meta_data() of the key uses the deleted row again, as WooCommerce does. */
     public function delete_meta_data($key) {
-        unset($this->state['meta'][$key]);
+        unset($this->state['meta'][$key], $this->added[$key]);
         $this->changed[$key] = true;
     }
     /** Whether the next single write still reaches the database. */
@@ -100,28 +116,39 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         if (self::$hpos) {
             $this->save_fields($id);
         }
-        $changed = array_keys($this->changed);
-        $rows = array_keys(self::$saved[$id]['meta']);
-        foreach (array_merge(array_intersect($rows, $changed), array_diff($changed, $rows)) as $key) {
-            $is_kept = array_key_exists($key, $this->state['meta']);
-            $is_stored = array_key_exists($key, self::$saved[$id]['meta']);
-            if ($is_kept === $is_stored && (!$is_kept || self::$saved[$id]['meta'][$key] === $this->state['meta'][$key])) {
-                continue;
-            }
-            if (!self::write()) {
-                continue;
-            }
-            if ($is_kept) {
-                self::$saved[$id]['meta'][$key] = $this->state['meta'][$key];
-            } else {
-                unset(self::$saved[$id]['meta'][$key]);
-            }
-        }
-        $this->changed = array();
+        $this->write_meta($id);
         if (!self::$hpos) {
             $this->save_fields($id);
         }
         return $id;
+    }
+    /** Only the meta rows, as WooCommerce does. */
+    public function save_meta_data() {
+        self::$saves++;
+        $this->write_meta($this->state['id']);
+    }
+    private function write_meta($id) {
+        $meta = $this->state['meta'];
+        $rows = array_keys(array_intersect_key(self::$saved[$id]['meta'], $this->changed));
+        foreach (self::$reverse_rows ? array_reverse($rows) : $rows as $key) {
+            $is_kept = array_key_exists($key, $meta) && !isset($this->added[$key]);
+            if (($is_kept && self::$saved[$id]['meta'][$key] === $meta[$key]) || !self::write()) {
+                continue;
+            }
+            if ($is_kept) {
+                self::$saved[$id]['meta'][$key] = $meta[$key];
+            } else {
+                unset(self::$saved[$id]['meta'][$key]);
+            }
+        }
+        foreach (array_keys($this->changed) as $key) {
+            $is_new = !in_array($key, $rows, true) || isset($this->added[$key]);
+            if ($is_new && array_key_exists($key, $meta) && self::write()) {
+                self::$saved[$id]['meta'][$key] = $meta[$key];
+            }
+        }
+        $this->changed = array();
+        $this->added = array();
     }
     private function save_fields($id) {
         foreach (array(array('status', 'completed_with'), array('transaction_id')) as $row) {
@@ -221,6 +248,7 @@ function supcheckout_test_reset_lost_callback() {
     SUPCheckout_Test_Lost_Callback_Order::$saves_left = null;
     SUPCheckout_Test_Lost_Callback_Order::$writes_left = null;
     SUPCheckout_Test_Lost_Callback_Order::$hpos = false;
+    SUPCheckout_Test_Lost_Callback_Order::$reverse_rows = false;
     SUPCheckout_Test_Lost_Callback_Order::$saves = 0;
     SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = null;
     SUPCheckout_Test_Lost_Callback_Order::$refuse_save = array();

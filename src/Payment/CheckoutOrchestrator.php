@@ -1802,31 +1802,42 @@ class CheckoutOrchestrator {
                     return $this->checkout_failure();
                 }
 
-                if ($keeps_plans) {
-                    AttemptPlan::supersede($order, is_string($previous_order_id) && $previous_order_id !== '' ? array_merge($prior, array($previous_order_id)) : $prior, $has_plan);
-                    AttemptPlan::remember($order, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token);
+                $has_previous = is_string($previous_order_id) && $previous_order_id !== '';
+                if ($has_previous && !in_array($previous_order_id, $prior, true)) {
+                    $prior[] = $previous_order_id;
                 }
-                if ($has_plan) {
-                    Keys::delete_order_meta($order, '_upay_subscription_plan');
-                    Keys::add_order_meta($order, '_upay_subscription_plan', $subscription_plan);
-                    Keys::delete_order_meta($order, '_upay_subscription_interval');
-                    Keys::add_order_meta($order, '_upay_subscription_interval', $subscription_interval);
-                    Keys::delete_order_meta($order, '_upay_subscription_status');
-                    Keys::add_order_meta($order, '_upay_subscription_status', 'active');
-                    Keys::delete_order_meta($order, 'UPayments_AutoDeduction');
-                    Keys::add_order_meta($order, 'UPayments_AutoDeduction', 'no');
-                }
-
-                if (is_string($previous_order_id) && $previous_order_id !== '') {
-                    if (!in_array($previous_order_id, $prior, true)) {
-                        $prior[] = $previous_order_id;
+                if ($prior !== array()) {
+                    // A payment page of an earlier attempt can still be paid. WooCommerce writes
+                    // the order row by row and promises no order for the rows of one save, so
+                    // what such a payment needs has a save of its own. A server that stops
+                    // later cannot leave the order without it.
+                    if ($keeps_plans) {
+                        AttemptPlan::remember_earlier($order, $prior);
                     }
                     Keys::update_order_meta($order, '_simplixpay_upayments_prior_requested_v1',
                         array_slice($prior, -self::MAX_PRIOR_PROVIDER_ATTEMPTS)
                     );
+                    if ($has_previous) {
+                        // Under every name that the next save writes, in one row each.
+                        Keys::update_order_meta($order, 'UPayments_order_id', $previous_order_id);
+                    }
+                    $order->save_meta_data();
+                }
+
+                if ($keeps_plans) {
+                    AttemptPlan::remember($order, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token);
+                    AttemptPlan::clear($order);
+                }
+                // An update after a delete keeps the first row and removes any other one, and
+                // a name that is not written any more. An add would leave a moment without a row.
+                if ($has_plan) {
+                    Keys::update_order_meta($order, '_upay_subscription_plan', $subscription_plan);
+                    Keys::update_order_meta($order, '_upay_subscription_interval', $subscription_interval);
+                    Keys::update_order_meta($order, '_upay_subscription_status', 'active');
+                    Keys::update_order_meta($order, 'UPayments_AutoDeduction', 'no');
                 }
                 Keys::delete_order_meta($order, "UPayments_order_id");
-                Keys::add_order_meta($order, "UPayments_order_id", $unique_order_id);
+                Keys::update_order_meta($order, "UPayments_order_id", $unique_order_id);
                 // The exact charged amount, bound by StatusVerifier instead of a
                 // total that a later request may re-round to fewer decimals (A1-07).
                 $order->update_meta_data(

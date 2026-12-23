@@ -8,6 +8,7 @@
 
 require_once __DIR__ . '/bootstrap.php';
 
+use Simplixi\SUPCheckout\Payment\CheckoutOrchestrator;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -193,6 +194,79 @@ foreach ($cases as $name => $prepare) {
         }
     }
     supcheckout_cert_assert($kept_at !== null && $stops > $kept_at + 5, $name . ': recorded once after a stop at any of ' . ($stops - (int) $kept_at) . ' points');
+}
+
+// The customer starts another payment, and the server stops while the order stores it. The page
+// of the earlier attempt can still be paid, so the order must know that attempt and its plan.
+if (!WC()->session) {
+    WC()->session = new WC_Session_Handler();
+    WC()->session->init();
+}
+$plan_rows = array('_upay_subscription_plan', '_upay_subscription_interval', '_upay_subscription_status', 'UPayments_AutoDeduction');
+/** What the checkout stores once UPayments accepted a payment request. */
+$start_payment = static function ($order_id, $attempt, $plan) use ($gateway) {
+    if ($plan !== 'one_time') {
+        $order = wc_get_order($order_id);
+        Keys::update_order_meta($order, '_upay_subscription_plan', $plan);
+        Keys::update_order_meta($order, '_upay_subscription_interval', '1');
+        $order->save();
+    }
+    $gateway->autoDeduction = 'yes';
+    $none = static function () { return null; };
+    $record = new ReflectionMethod(CheckoutOrchestrator::class, 'record_new_attempt');
+    $record->setAccessible(true);
+    $result = $record->invoke(
+        new CheckoutOrchestrator($gateway, $none, $none, $none),
+        $order_id, $attempt, $plan, $plan === 'one_time' ? '' : '1', null, 'https://sandbox.upayments.com/pay', '10.000', 'KWD',
+        array('session' => 'session-' . $attempt, 'track' => null)
+    );
+    $gateway->autoDeduction = 'no';
+    return $result;
+};
+foreach (array(array('monthly', 'one_time'), array('one_time', 'monthly'), array('monthly', 'yearly')) as list($earlier_plan, $plan)) {
+    $name = "a $earlier_plan payment page, then a $plan checkout";
+    $was_stopped = true;
+    for ($write = 0; $was_stopped && $write < 200; $write++) {
+        $new_request();
+        $order_id = $new_order();
+        $start_payment($order_id, "earlier-$order_id", $earlier_plan);
+        $order = wc_get_order($order_id);
+        // More than one row, as another plugin or an import can leave it.
+        foreach (Keys::write_keys('UPayments_order_id') as $key) {
+            $order->add_meta_data($key, "older-$order_id");
+        }
+        $order->save();
+        if ($plan !== 'one_time') {
+            Keys::update_order_meta($order, '_upay_subscription_plan', $plan);
+            $order->save();
+        }
+        $new_request();
+        $writes_left = $write;
+        $start_payment($order_id, "stopped-$order_id", $plan);
+        $was_stopped = $writes_left === 0;
+        $new_request();
+        $order = wc_get_order($order_id);
+        if (!$was_stopped) {
+            supcheckout_cert_assert(Keys::read_order_meta($order, 'UPayments_order_id') === "stopped-$order_id", $name . ': the new attempt is the current one');
+            foreach (Keys::meta_names('UPayments_order_id') as $key) {
+                supcheckout_cert_assert(count($order->get_meta($key, false)) === (in_array($key, Keys::write_keys('UPayments_order_id'), true) ? 1 : 0), $name . ': one row of ' . $key);
+            }
+        }
+
+        $completed = array();
+        $answers["paid-$order_id"] = $transaction($order_id, "paid-$order_id", "earlier-$order_id", 'CAPTURED', true);
+        $notify($order_id, "paid-$order_id", "earlier-$order_id");
+        $new_request();
+        $order = wc_get_order($order_id);
+        $has_plan = array_map(static function ($key) use ($order) { return (string) Keys::read_order_meta($order, $key); }, $plan_rows);
+        if (!$order->is_paid() || $order->get_transaction_id() !== "payment-paid-$order_id" || count($completed) !== 1
+            || $has_plan !== ($earlier_plan === 'one_time' ? array('', '', '', '') : array($earlier_plan, '1', 'active', 'no'))
+        ) {
+            supcheckout_cert_assert(false, $name . ': stopped after write ' . $write . ', the order is ' . $order->get_status() . ', completed ' . count($completed) . ' times, plan ' . implode('/', $has_plan));
+        }
+        $order->delete(true);
+    }
+    supcheckout_cert_assert(!$was_stopped && $write > 10, $name . ': the earlier page can be paid after a stop at any of ' . $write . ' points');
 }
 
 // A queue without its check gets a new one, but not on an order that another plugin stops from

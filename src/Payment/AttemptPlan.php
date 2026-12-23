@@ -45,8 +45,8 @@ final class AttemptPlan {
 
     /**
      * Another attempt becomes the current one. An earlier attempt without a plan entry (made
-     * before this version) gets the plan the order has for it. If the new attempt has no plan,
-     * the plan then leaves the order.
+     * before this version) gets the plan the order has for it. The caller saves the order
+     * before it changes the plan on it.
      *
      * WooCommerce stores a newly chosen plan before the payment starts, so only the
      * subscription status shows that an earlier attempt had a plan. The card such an attempt
@@ -55,10 +55,9 @@ final class AttemptPlan {
      *
      * @param object       $order    Order, before the new attempt is written to it.
      * @param list<string> $earlier  Provider order identities of the earlier attempts.
-     * @param bool         $has_plan Whether the new attempt has a plan.
      * @return void
      */
-    public static function supersede($order, array $earlier, $has_plan) {
+    public static function remember_earlier($order, array $earlier) {
         $had_plan = Keys::read_order_meta($order, '_upay_subscription_status') !== '';
         $plan = $had_plan ? Keys::read_order_meta($order, '_upay_subscription_plan') : self::ONE_TIME;
         $entries = self::entries($order);
@@ -66,9 +65,6 @@ final class AttemptPlan {
             if (!isset($entries[$requested])) {
                 self::remember($order, $requested, $plan, Keys::read_order_meta($order, '_upay_subscription_interval'), '');
             }
-        }
-        if (!$has_plan) {
-            self::clear($order);
         }
     }
 
@@ -89,6 +85,8 @@ final class AttemptPlan {
      * A saved card chosen for another attempt was not chosen for this subscription, so it is
      * removed instead of becoming its renewal card.
      *
+     * A server that stopped while a later attempt was stored can have left a part of the plan.
+     *
      * @param object $order     Order under its lock.
      * @param mixed  $requested Provider order identity of the captured attempt.
      * @return void
@@ -104,6 +102,8 @@ final class AttemptPlan {
         }
         if (Keys::read_order_meta($order, '_upay_subscription_plan') !== $entry['plan']
             || (string) Keys::read_order_meta($order, '_upay_subscription_interval') !== $entry['interval']
+            || Keys::read_order_meta($order, '_upay_subscription_status') === ''
+            || Keys::read_order_meta($order, 'UPayments_AutoDeduction') === ''
         ) {
             self::clear($order);
             Keys::update_order_meta($order, '_upay_subscription_plan', $entry['plan']);
@@ -122,7 +122,8 @@ final class AttemptPlan {
         $order->delete_meta_data(self::META);
     }
 
-    private static function clear($order) {
+    /** @param object $order Order whose current attempt, or whose paid attempt, has no plan or another one. */
+    public static function clear($order) {
         foreach (array('_upay_subscription_plan', '_upay_subscription_interval', '_upay_subscription_status', 'UPayments_AutoDeduction') as $key) {
             Keys::delete_order_meta($order, $key);
         }

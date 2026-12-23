@@ -262,6 +262,7 @@ WooCommerce writes an order without a database transaction. The post storage wri
 - A kept track without its provider order identity is taken as one of the current attempt. The answer must still name that attempt.
 - On the capture-only path nothing on the order names the track, so a confirmed capture is put into the queue before it is recorded and taken out with it. A full queue is left as it is.
 - The hourly sweep schedules the check of a queue that has none (at most 50 orders of the last 48 hours, whatever their status or payment method). It does so only while UPayments can be asked. The lost check counts as a run of the cycle, stored and read back before the new one is scheduled, so the cycle cap also ends checks that are always cut off, and an order that cannot be saved gets no new check.
+- A new Charge attempt (`CheckoutOrchestrator::record_new_attempt()`) is stored in two saves when the order has an earlier one: first the list of earlier provider order identities with the plan of each (`AttemptPlan`), then the new identity, its amount and its plan. The current identity is updated in place, never deleted and inserted, so the order always names an attempt and always knows the earlier ones. The payment page is returned only after the second save; a stop before it leaves a Charge that nobody can pay. A capture completes a plan that a stop left in part.
 
 A stop before the notification is kept equals a notification that never arrived.
 
