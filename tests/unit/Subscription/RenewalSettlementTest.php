@@ -1077,10 +1077,11 @@ final class RenewalSettlementTest extends TestCase {
             public function payment_gateways() { return null; }
         };
         for ($check = 1; $check <= 5; $check++) {
+            self::assertSame('dispatching', self::state(), 'check ' . $check);
             \supcheckout_test_settle();
         }
 
-        self::assertSame('held', self::state());
+        self::assertSame(array('held', 'result_unknown'), array(self::state(), \supcheckout_test_claim()['hold_reason']));
     }
 
     /** UPayments documents no refusal that proves the charge was not made. */

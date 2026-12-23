@@ -136,7 +136,9 @@ final class RenewalReviewBoxTest extends TestCase {
         $_GET['supcheckout_renewal'] = 'paid';
         self::assertSame('', self::screen());
 
-        self::settled();
+        self::held();
+        self::assertStringContainsString('role="status"', self::screen(), 'the renewal is still on hold');
+        \supcheckout_test_change_claim(array('state' => 'resolved'));
         self::assertStringContainsString('The renewal is paid.', self::screen());
         self::assertStringNotContainsString('renewal order is paid', self::screen());
         $_GET['supcheckout_renewal'] = 'not_asked';

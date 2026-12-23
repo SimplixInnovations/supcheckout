@@ -143,7 +143,7 @@ final class RenewalReviewTest extends TestCase {
         \supcheckout_test_change_claim(array('dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 700)));
         self::assertSame(RenewalReview::NOT_ASKED, self::check());
 
-        self::assertSame('held', \supcheckout_test_claim()['state']);
+        self::assertSame(array('held', 'result_unknown'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['hold_reason']));
         self::assertSame(array(), \supcheckout_test_status_requests());
     }
 
@@ -415,13 +415,22 @@ final class RenewalReviewTest extends TestCase {
         self::assertNotNull(\Simplixi\SUPCheckout\Payment\OrderLock::acquire(self::RENEWAL), 'the lock is given back');
     }
 
-    /** Another plugin stops the renewal order from being saved. */
-    public function test_a_renewal_order_that_cannot_be_closed_is_reported(): void {
+    public static function orders_that_stay_open(): array {
+        return array('the save fails' => array(true), 'the status is put back' => array(false));
+    }
+
+    /** Another plugin stops the renewal order from being closed. */
+    #[DataProvider('orders_that_stay_open')]
+    public function test_a_renewal_order_that_cannot_be_closed_is_reported(bool $fails): void {
         self::held();
-        \WC_Order::$before_save = static function ($order) {
-            if ($order->get_id() === self::RENEWAL) {
+        \WC_Order::$before_save = static function ($order) use ($fails) {
+            if ($order->get_id() !== self::RENEWAL) {
+                return;
+            }
+            if ($fails) {
                 throw new \TypeError('third party');
             }
+            $order->set_status('on-hold');
         };
 
         self::assertSame(RenewalReview::PARTLY_CLOSED_UNCONFIRMED, self::close());
