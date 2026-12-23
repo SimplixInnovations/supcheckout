@@ -147,6 +147,14 @@ final class AskedTrackTest extends TestCase {
         self::assertSame(array(), $wrong);
     }
 
+    /** Another process has settled the track, so an amount that does not match is no news for the merchant. */
+    public function test_an_order_that_was_settled_meanwhile_gets_no_note_about_the_amount(): void {
+        foreach (array('new attempt, and the same payment recorded', 'refunded, and its check ended') as $event) {
+            $this->run_cell('notification', $event, 'another amount', 1);
+            self::assertStringNotContainsString('track-1)', implode(' | ', $this->saved()['notes']), $event);
+        }
+    }
+
     private function queued_tracks(): array {
         return array_column($this->saved()['meta'][self::QUEUE] ?? array(), 'track');
     }
@@ -320,6 +328,10 @@ final class AskedTrackTest extends TestCase {
             case 'refunded':
                 $saved['status'] = $event;
                 return;
+            case 'refunded, and its check ended':
+                $saved['status'] = 'refunded';
+                unset($saved['meta']['_simplixpay_upayments_unverified_track_v1'], $saved['meta']['_simplixpay_upayments_unverified_requested_v1']);
+                return;
             case 'deleted':
             case 'deleted, and its lock is busy':
                 unset($GLOBALS['supcheckout_test_status_orders'][self::ID]);
@@ -336,6 +348,9 @@ final class AskedTrackTest extends TestCase {
                 $this->notify('track-2', $current);
                 self::assertSame('payment-track-2', $saved['transaction_id']);
                 return;
+            case 'new attempt, and the same payment recorded':
+                $this->start_attempt('attempt-3', 'one_time');
+                // No break: the payment on the earlier page is recorded.
             case 'the same payment recorded':
                 $answer = $this->answers['track-1'] ?? null;
                 $this->captured('track-1', 'attempt-1');
