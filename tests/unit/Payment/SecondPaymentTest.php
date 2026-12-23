@@ -300,6 +300,39 @@ final class SecondPaymentTest extends TestCase {
         self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
     }
 
+    /** A server that stopped after the payment left the kept notification of the same payment. */
+    public function test_a_paid_track_is_not_asked_about_again(): void {
+        $this->fresh_store(false);
+        $this->captured('track-1', 'attempt-1');
+        $this->notify('track-1', 'attempt-1');
+        $meta = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'];
+        $meta[self::UNVERIFIED] = 'track-1';
+        $meta[self::UNVERIFIED_REQUESTED] = 'attempt-1';
+        unset($meta);
+        PaymentLifecycle::reconcile_order(self::ID);
+
+        self::assertArrayNotHasKey(self::UNVERIFIED, $this->saved()['meta']);
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+    }
+
+    /** The other payment was recorded while UPayments was asked about this one. */
+    public function test_an_answer_that_comes_after_another_payment_is_settled_or_checked_again(): void {
+        foreach (array('paid' => array('CAPTURED', true, 0), 'declined' => array('NOT CAPTURED', true, 0), 'not paid yet' => array(null, false, 1)) as $name => list($result, $is_final, $queued)) {
+            $this->fresh_store(false);
+            $this->answers['track-2'] = array('attempt-1', $result, $is_final);
+            $this->during_the_check_of('track-2', static function () {
+                // As a server leaves the order that stops right after it recorded the other payment.
+                $saved = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID];
+                $saved = array('status' => 'processing', 'transaction_id' => 'payment-track-1') + $saved;
+                $saved['meta'] = array('_upay_verified_capture' => '1', 'UPayments_TrackID' => 'track-1') + $saved['meta'];
+            });
+            $this->notify('track-2', 'attempt-1');
+
+            self::assertCount($name === 'paid' ? 1 : 0, $this->second_payment_notes(), $name);
+            self::assertCount($queued, $this->saved()['meta'][self::QUEUE] ?? array(), $name);
+        }
+    }
+
     /** UPayments has already said that the current attempt was not paid. */
     public function test_a_final_decline_is_not_checked_again(): void {
         $this->fresh_store(false);
