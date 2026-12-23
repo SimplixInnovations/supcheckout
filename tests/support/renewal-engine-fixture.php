@@ -120,7 +120,7 @@ class WC_Order {
     public function get_billing_first_name() { return $this->billing('first_name', 'Test'); }
     public function get_billing_last_name() { return $this->billing('last_name', 'Customer'); }
     public function get_billing_email() { return $this->billing('email', 'customer@example.test'); }
-    public function get_date_created() { return new DateTime('2026-01-01 00:00:00', new DateTimeZone('UTC')); }
+    public function get_date_created() { return new DateTime(isset($this->state['created']) ? '@' . $this->state['created'] : '2026-01-01 00:00:00', new DateTimeZone('UTC')); }
     public function get_date_paid() { return $this->state['paid'] === null && $this->state['via'] !== 'supcheckout_renewal' ? $this->get_date_created() : $this->state['paid']; }
     public function get_edit_order_url() { return 'https://store.test/edit/' . $this->state['id']; }
     public function get_date_completed() { return null; }

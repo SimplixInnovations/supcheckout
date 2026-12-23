@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Payment;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Subscription\RenewalOrder;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
@@ -323,6 +324,8 @@ final class ReconciliationSweep {
      * An order with a live scheduled check is skipped and keeps its slot.
      * After a change of the credentials, every order whose callback was never verified comes
      * first, however recently it was swept: that sweep may have had no working credentials.
+     * Automatic renewal orders come next. They wait on-hold and RenewalSettlement asks about
+     * them, but its checks may all have been used up without working credentials.
      *
      * @param bool $credentials_changed Whether the credentials have just changed.
      * @return list<int>
@@ -331,14 +334,17 @@ final class ReconciliationSweep {
         $now = time();
         $since = '>' . ($now - self::LOOKBACK_SECONDS);
         $ids = array();
-        $passes = $credentials_changed ? array(array('failed_unverified', array('pending', 'failed'), $now)) : array();
+        $passes = $credentials_changed ? array(
+            array('failed_unverified', array('pending', 'failed'), $now, null),
+            array('failed_unverified', array('on-hold'), $now, RenewalOrder::CREATED_VIA),
+        ) : array();
         foreach (PaymentLifecycle::SWEEP_GROUPS as $group => $status) {
-            $passes[] = array($group, array($status), $now - self::RECHECK_AFTER_SECONDS);
+            $passes[] = array($group, array($status), $now - self::RECHECK_AFTER_SECONDS, null);
         }
-        foreach ($passes as list($group, $statuses, $swept_before)) {
+        foreach ($passes as list($group, $statuses, $swept_before, $created_via)) {
             foreach (array(null, $swept_before) as $checked_before) {
                 $meta_query = PaymentLifecycle::sweep_candidate_meta_query($group, $checked_before);
-                foreach (self::query($statuses, $since, $meta_query, self::SCAN) as $order_id) {
+                foreach (self::query($statuses, $since, $meta_query, self::SCAN, $created_via) as $order_id) {
                     if (in_array($order_id, $ids, true) || PaymentLifecycle::has_live_scheduled_check($order_id)) {
                         continue;
                     }
@@ -357,10 +363,11 @@ final class ReconciliationSweep {
      * @param string       $date_created wc_get_orders() date_created expression.
      * @param array        $meta_query
      * @param int          $limit
+     * @param string|null  $created_via  Only orders created this way; null for every order.
      * @return list<int>
      */
-    private static function query(array $statuses, $date_created, array $meta_query, $limit) {
-        return self::positive_ids(wc_get_orders(array(
+    private static function query(array $statuses, $date_created, array $meta_query, $limit, $created_via = null) {
+        return self::positive_ids(wc_get_orders(($created_via === null ? array() : array('created_via' => $created_via)) + array(
             'limit' => (int) $limit,
             'return' => 'ids',
             'status' => $statuses,
