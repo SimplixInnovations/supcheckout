@@ -50,16 +50,20 @@ final class RenewalReviewBox {
         if ((string) Keys::read_order_meta($order, '_upay_subscription_plan') === '') {
             return;
         }
-        self::render_result();
         try {
             // While automatic charges are blocked, the table may not be there at all.
-            $open = AutoDeductResultVerifier::can_verify_success() || CycleClaim::schema_ready()
-                ? CycleHistory::of((int) $order->get_id())->open
-                : array();
+            if (!AutoDeductResultVerifier::can_verify_success() && !CycleClaim::schema_ready()) {
+                return;
+            }
+            $history = CycleHistory::of((int) $order->get_id());
         } catch (\RuntimeException $e) {
             return; // The engine sends no charge either while the table cannot be read.
         }
-        foreach ($open as $claim) {
+        // The result is in the address of the screen, so any link can carry one.
+        if ($history->open !== array() || $history->charged > 0) {
+            self::render_result();
+        }
+        foreach ($history->open as $claim) {
             if (in_array((string) $claim['state'], array(CycleClaim::STATE_HELD, CycleClaim::STATE_DISPATCHING), true) && RenewalSettlement::is_followed($claim)) {
                 self::render_claim($order, $claim);
             }
@@ -202,7 +206,7 @@ final class RenewalReviewBox {
     private static function result_text(string $result): string {
         switch ($result) {
             case RenewalReview::PAID:
-                return __('UPayments confirms this payment. The renewal order is paid.', 'supcheckout');
+                return __('UPayments confirms this payment. The renewal is paid.', 'supcheckout');
             case RenewalReview::DECLINED:
                 return __('UPayments confirms that this renewal was not paid. It is closed.', 'supcheckout');
             case RenewalReview::NOT_FINAL:

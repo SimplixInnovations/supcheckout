@@ -131,7 +131,28 @@ final class RenewalReviewBoxTest extends TestCase {
         self::assertSame('', self::screen());
     }
 
+    /** Anybody can put a result into a link to the order screen. */
+    public function test_no_result_is_shown_on_an_order_without_a_renewal(): void {
+        $_GET['supcheckout_renewal'] = 'paid';
+        self::assertSame('', self::screen());
+
+        self::settled();
+        self::assertStringContainsString('The renewal is paid.', self::screen());
+        self::assertStringNotContainsString('renewal order is paid', self::screen());
+        $_GET['supcheckout_renewal'] = 'not_asked';
+        self::assertStringContainsString('could not ask UPayments', self::screen());
+
+        unset($GLOBALS['wpdb']->tables[CycleClaim::table_name()]);
+        self::assertSame('', self::screen());
+    }
+
+    /** One claim, and it has ended: the screen shows nothing but the result. */
+    private static function settled(): void {
+        self::held('result_unknown', array('state' => 'resolved'));
+    }
+
     public function test_the_result_is_shown_after_the_click(): void {
+        self::settled();
         $_GET['supcheckout_renewal'] = 'closed';
         self::assertStringContainsString('role="status"', self::screen());
 
@@ -143,6 +164,7 @@ final class RenewalReviewBoxTest extends TestCase {
     }
 
     public function test_every_result_has_a_text(): void {
+        self::settled();
         foreach ((new \ReflectionClass(\Simplixi\SUPCheckout\Subscription\RenewalReview::class))->getConstants() as $result) {
             $_GET['supcheckout_renewal'] = $result;
             self::assertStringContainsString('role="status"', self::screen(), $result);
@@ -153,6 +175,7 @@ final class RenewalReviewBoxTest extends TestCase {
 
     /** The merchant must know that UPayments did not say so. */
     public function test_closing_without_a_clear_answer_says_so(): void {
+        self::settled();
         foreach (array('closed' => false, 'partly_closed' => false, 'closed_unconfirmed' => true, 'partly_closed_unconfirmed' => true) as $result => $is_said) {
             $_GET['supcheckout_renewal'] = $result;
             $screen = self::screen();

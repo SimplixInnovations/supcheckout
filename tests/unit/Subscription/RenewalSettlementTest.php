@@ -634,7 +634,7 @@ final class RenewalSettlementTest extends TestCase {
         self::assertCount(1, $notes);
         self::assertStringContainsString('pay-1', $notes[0]);
         self::assertStringContainsString('track-1', $notes[0]);
-        self::assertStringContainsString('#501', $notes[0]);
+        self::assertStringContainsString('could not record it completely on renewal order #501', $notes[0]);
         self::assertSame(array(), \WC_Order::$transitions);
     }
 

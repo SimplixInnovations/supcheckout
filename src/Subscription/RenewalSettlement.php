@@ -354,7 +354,7 @@ final class RenewalSettlement {
         }
         return self::end_paid($claim, $payment_id, $has_order ? '' : sprintf(
             /* translators: 1: amount, 2: currency code, 3: UPayments payment ID, 4: UPayments track ID, 5: order ID. */
-            __('UPayments took an automatic renewal payment of %1$s %2$s (payment ID %3$s, track ID %4$s), but its renewal order #%5$s was deleted or can no longer be paid. The period counts as paid and is not charged again. Create an order for it yourself, or refund the payment in the UPayments dashboard.', 'supcheckout'),
+            __('UPayments took an automatic renewal payment of %1$s %2$s (payment ID %3$s, track ID %4$s), but SUPCheckout could not record it completely on renewal order #%5$s. The period counts as paid and is not charged again. If that order still exists, check it and do not create a second one. If it was deleted, create an order for it yourself, or refund the payment in the UPayments dashboard.', 'supcheckout'),
             (string) $claim['expected_amount'],
             (string) $claim['expected_currency'],
             esc_html($payment_id),
