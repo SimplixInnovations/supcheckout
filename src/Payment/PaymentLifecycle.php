@@ -11,6 +11,7 @@ use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Subscription\RenewalOrder;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\LegacyCallbackListener;
+use Simplixi\SUPCheckout\Takeover\StoredObject;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 
 require_once dirname(__DIR__) . '/Security/PublicOrderStatus.php';
@@ -1882,17 +1883,42 @@ final class PaymentLifecycle {
      * Schedules the check of an order's queued tracks when none is scheduled: the server
      * stopped before it was, or while it ran (WP-Cron removes an event before it runs it).
      *
+     * The lost check counts as a run of the queue's cycle and must be stored first. So checks
+     * that are always cut off end at the cycle cap, and an order that another plugin stops from
+     * being saved gets none: its payment may send its emails although it is not recorded.
+     *
      * @param int $order_id WooCommerce order ID.
      * @return void
      */
     public static function resume_secondary_checks($order_id) {
+        // Busy: another process works on this order. The next hourly sweep comes back.
+        $lock_token = OrderLock::acquire($order_id);
+        if ($lock_token === null) {
+            return;
+        }
         try {
             $order = wc_get_order($order_id);
-            if (is_object($order) && method_exists($order, 'get_meta') && self::secondary_pending($order) !== array()) {
-                self::schedule_secondary($order, $order_id, (int) Keys::read_order_meta($order, self::SECONDARY_ATTEMPT_META));
+            if (!is_object($order) || !method_exists($order, 'get_meta') || self::secondary_pending($order) === array()
+                || self::next_scheduled(self::SECONDARY_RECONCILE_HOOK, array((int) $order_id)) !== false
+            ) {
+                return;
+            }
+            $runs = (int) Keys::read_order_meta($order, self::SECONDARY_ATTEMPT_META);
+            if ($runs >= self::MAX_SECONDARY_CYCLE_RUNS) {
+                self::finish_secondary_run($order, $order_id, self::secondary_pending($order), array(), $runs);
+                return;
+            }
+            Keys::update_order_meta($order, self::SECONDARY_ATTEMPT_META, $runs + 1);
+            $order->save();
+            StoredObject::forget($order);
+            $stored = wc_get_order($order_id);
+            if (is_object($stored) && (int) Keys::read_order_meta($stored, self::SECONDARY_ATTEMPT_META) === $runs + 1) {
+                self::schedule_secondary($stored, $order_id, $runs);
             }
         } catch (\Throwable $e) {
             self::log('resume_secondary_exception', 'warning');
+        } finally {
+            OrderLock::release($order_id, $lock_token);
         }
     }
 

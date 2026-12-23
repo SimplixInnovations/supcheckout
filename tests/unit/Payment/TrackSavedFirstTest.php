@@ -7,6 +7,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Payment\ChargeLookup;
+use Simplixi\SUPCheckout\Payment\OrderLock;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -356,12 +357,12 @@ final class TrackSavedFirstTest extends TestCase {
         $this->fresh_store($hpos);
         $order = \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID];
         for ($id = 1; $id < self::ID; $id++) {
-            \SUPCheckout_Test_Lost_Callback_Order::$saved[$id] = $order;
+            \SUPCheckout_Test_Lost_Callback_Order::$saved[$id] = array('id' => $id) + $order;
         }
         for ($id = 100; $id < 150; $id++) {
-            \SUPCheckout_Test_Lost_Callback_Order::$saved[$id] = $order;
+            \SUPCheckout_Test_Lost_Callback_Order::$saved[$id] = array('id' => $id) + $order;
         }
-        \SUPCheckout_Test_Lost_Callback_Order::$saved[200] = $order;
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[200] = array('id' => 200) + $order;
         \SUPCheckout_Test_Lost_Callback_Order::$saved[200]['meta'][self::QUEUE] = array(array('track' => 'track-1', 'requested' => 'attempt-1', 'runs' => 0, 'kind' => 'retry'));
 
         ReconciliationSweep::run();
@@ -380,6 +381,52 @@ final class TrackSavedFirstTest extends TestCase {
         };
         PaymentLifecycle::resume_secondary_checks(self::ID);
         self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** Its payment may have sent its emails although it was not saved: no new check every hour. */
+    public function test_a_queue_of_an_order_that_cannot_be_saved_gets_no_new_check(): void {
+        $this->fresh_store(false);
+        $this->queue_without_check();
+        \SUPCheckout_Test_Lost_Callback_Order::$refuse_save = array(self::ID);
+
+        ReconciliationSweep::run();
+
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
+    public function test_a_queue_that_another_process_works_on_waits_for_the_next_hour(): void {
+        $this->fresh_store(false);
+        $this->queue_without_check();
+        $lock = OrderLock::acquire(self::ID);
+        ReconciliationSweep::run();
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+
+        OrderLock::release(self::ID, $lock);
+        ReconciliationSweep::run();
+        self::assertCount(1, $GLOBALS['supcheckout_test_cron']);
+        self::assertNotNull(OrderLock::acquire(self::ID), 'and it leaves no lock');
+    }
+
+    /** Every check of the queue is cut off: it ends at the cap of the queue, with its note. */
+    public function test_checks_that_are_always_cut_off_end_with_a_note(): void {
+        $this->fresh_store(false);
+        $this->queue_without_check();
+        $checks = 0;
+        for ($hour = 0; $hour < 48; $hour++) {
+            $this->at(60 * $hour);
+            ReconciliationSweep::run();
+            $checks += count($GLOBALS['supcheckout_test_cron']);
+            // WP-Cron removes the event before it runs it, and the process ends there.
+            $GLOBALS['supcheckout_test_cron'] = array();
+        }
+
+        self::assertSame(8, $checks);
+        self::assertCount(1, preg_grep('/track-1/', $this->saved()['notes']));
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+    }
+
+    private function queue_without_check(): void {
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'][self::QUEUE] = array(array('track' => 'track-1', 'requested' => 'attempt-1', 'runs' => 0, 'kind' => 'retry'));
     }
 
     /** The retry of a queued track that lost its check brings the check back. */
