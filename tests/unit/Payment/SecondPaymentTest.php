@@ -361,6 +361,60 @@ final class SecondPaymentTest extends TestCase {
         self::assertSame(array(), $wrong, 'stopped after write => queued, known');
     }
 
+    /** UPayments had answered a track of the current attempt, not finally: it needs a place as well. */
+    #[DataProvider('recorded_from_a_full_queue')]
+    public function test_a_full_queue_makes_room_for_an_answered_track_without_the_recorded_one(bool $has_notification, bool $hpos): void {
+        $write = 0;
+        do {
+            $this->fresh_store($hpos);
+            $record = $this->full_queue(false);
+            $meta = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'];
+            // As if the payment had been answered so too before the customer started again.
+            $meta[self::QUEUE][0]['kind'] = 'pending';
+            $meta['_simplixpay_upayments_status_track_v1'] = 'track-3';
+            $meta['_simplixpay_upayments_status_requested_v1'] = 'attempt-2';
+            $meta['_simplixpay_upayments_provider_result_v1'] = 'NOT CAPTURED';
+            if (!$has_notification) {
+                unset($meta['_simplixpay_upayments_unverified_track_v1'], $meta['_simplixpay_upayments_unverified_requested_v1']);
+            }
+            unset($meta);
+            \SUPCheckout_Test_Lost_Callback_Order::$writes_left = $write;
+            $record();
+            $was_stopped = \SUPCheckout_Test_Lost_Callback_Order::$writes_left === 0;
+            \SUPCheckout_Test_Lost_Callback_Order::$writes_left = null;
+            self::assertTrue(in_array('track-1', $this->queued(), true) || $this->saved()['status'] === 'processing', 'stopped after write ' . $write);
+            $write++;
+        } while ($was_stopped);
+
+        self::assertSame(array('track-8', 'track-9', $has_notification ? 'track-2' : 'track-3'), $this->queued());
+        self::assertCount($has_notification ? 1 : 0, preg_grep('/dropped some queued/', $this->saved()['notes']));
+    }
+
+    /** The first save of the payment is under way, and the notification is kept on the order. */
+    #[DataProvider('storages')]
+    public function test_a_full_queue_drops_nothing_for_a_notification_that_arrives_meanwhile(bool $hpos): void {
+        $kept = 0;
+        for ($write = 1; $write < 30; $write++) {
+            $this->fresh_store($hpos);
+            $record = $this->full_queue(false);
+            $meta = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'];
+            unset($meta['_simplixpay_upayments_unverified_track_v1'], $meta['_simplixpay_upayments_unverified_requested_v1'], $meta);
+            $is_kept = false;
+            \SUPCheckout_Test_Lost_Callback_Order::$meanwhile = array($write, function () use (&$is_kept) {
+                $this->notify('track-2', 'attempt-2');
+                $is_kept = ($this->saved()['meta']['_simplixpay_upayments_unverified_track_v1'] ?? '') === 'track-2';
+            });
+            $record();
+            \SUPCheckout_Test_Lost_Callback_Order::$meanwhile = null;
+            if ($is_kept) {
+                $kept++;
+                self::assertSame(array('track-8', 'track-9', 'track-2'), $this->queued(), 'before write ' . $write);
+                self::assertSame(array(), preg_grep('/dropped some queued/', $this->saved()['notes']), 'before write ' . $write);
+            }
+        }
+        self::assertGreaterThan(2, $kept);
+    }
+
     /** The queue is full of other tracks: the oldest of them leaves, with the note, and never the payment. */
     #[DataProvider('storages')]
     public function test_a_payment_is_kept_beside_a_full_queue_while_it_is_recorded(bool $hpos): void {
