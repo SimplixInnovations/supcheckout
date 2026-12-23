@@ -197,7 +197,7 @@ tranches:
     core_provider_blocker: PRODUCTION_AUTH_CONTRACT_FOR_CHARGE_AND_TRACK_ID_STATUS=UNRESOLVED
     saved_card_token_persistence: FUTURE FEATURE GATE
     auto_deduct_capture_cycle_identity: FUTURE RECURRING GATE
-    webhook_signature_mechanics: FUTURE DEFENSE-IN-DEPTH
+    webhook_signature_mechanics: BUILT_AS_DEFENSE_IN_DEPTH_NOT_OBSERVED_WITH_PROVIDER
     sandbox_credential_family_migration: FUTURE TEST-INFRASTRUCTURE GATE
     r6_status: done_verified
     approach3_status: owner_accepted
@@ -314,8 +314,12 @@ tranches:
     dependency_change_merged_main: 0385332c77f45198801e9dff7e0699b80240d144
     release_age_days: 3
     kept_notification_branch: test/live-switch-path
-    current_package_files: 164
-    current_package_sha256: 22d0e912daf8f2d6efa817cf2eebe4c14767fed7e564031eb0c21680e0824f5f
+    kept_notification_merged_main: a0cb85e466788cec45e2c9b15389ec7685c08928
+    kept_notification_package_files: 164
+    kept_notification_package_sha256: 22d0e912daf8f2d6efa817cf2eebe4c14767fed7e564031eb0c21680e0824f5f
+    webhook_signature_branch: feat/webhook-signature
+    current_package_files: 166
+    current_package_sha256: f5c226a0c42ecdd8d1a8135b1125477ece0fe0507a686cfe765d87acb91150fd
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package
