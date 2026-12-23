@@ -492,14 +492,16 @@ foreach ($own_check as $name => list($own_attempt, $prepare)) {
 
 // The order does not fit the answer any more when it comes. The hourly check asked and does not
 // come back in time, so only the scheduled checks run afterwards (AskedTrackTest has every case).
+// The last three answers are final and say that money has moved: the merchant gets one note.
 foreach (array('opens another payment page', 'changes the payment method', 'changes the total') as $event) {
-    foreach (array('CAPTURED', 'no answer', 'pending') as $answer) {
+    foreach (array('CAPTURED', 'no answer', 'pending', 'Partially Captured', 'VOIDED', 'REFUND') as $answer) {
+        $has_moved = in_array($answer, array('Partially Captured', 'VOIDED', 'REFUND'), true);
         $new_request();
         $order_id = $new_order();
-        $own = $transaction($order_id, "own-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
+        $own = $transaction($order_id, "own-$order_id", "attempt-2-$order_id", $has_moved ? $answer : 'CAPTURED', true);
         $run = $own_check['the hourly check'][1]($order_id);
         if ($answer !== 'no answer') {
-            $answers["own-$order_id"] = $answer === 'CAPTURED' ? $own : array('result' => null, 'isTerminalStatus' => false) + $own;
+            $answers["own-$order_id"] = $answer !== 'pending' ? $own : array('result' => null, 'isTerminalStatus' => false) + $own;
         }
         $new_request();
         $completed = array();
@@ -534,6 +536,12 @@ foreach (array('opens another payment page', 'changes the payment method', 'chan
                 && substr_count($notes, "payment-own-$order_id") === 1,
             'changes the total' => !$order->is_paid() && substr_count($notes, "(track own-$order_id)") === 1,
         );
+        if ($has_moved) {
+            $is_noted = substr_count($notes, "(track own-$order_id)") === 1 && $completed === array() && $order->get_transaction_id() === ''
+                && ($event === 'changes the total' || strpos($notes, $answer === 'REFUND' ? 'as refunded' : "): $answer. ") !== false);
+            $is_same = $order->get_status() === ($event === 'changes the payment method' ? 'processing' : 'pending');
+            $expected[$event] = $is_noted && $is_same;
+        }
         $is_open = false;
         foreach (array('simplixpay_upayments_reconcile_order', 'simplixpay_upayments_reconcile_secondary') as $hook) {
             foreach (Keys::cron_hook_names($hook) as $name) {

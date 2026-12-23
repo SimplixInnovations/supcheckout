@@ -85,6 +85,17 @@ final class ProviderResult {
         return $result === 'REFUND' || $result === 'Partially Refunded';
     }
 
+    /**
+     * Whether a final result of this class says that no money has moved. The one list of them:
+     * an INDETERMINATE one (Partially Captured, voided, refunded, unknown) says that it has.
+     *
+     * @param mixed $classification classify() result.
+     * @return bool
+     */
+    public static function is_no_payment($classification) {
+        return in_array($classification, array(self::PENDING, self::FAILED, self::CANCELLED), true);
+    }
+
     private function __construct() {
     }
 }

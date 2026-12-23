@@ -39,7 +39,12 @@ final class AskedTrackTest extends TestCase {
         'final decline' => array('NOT CAPTURED', true),
         'another payment request' => array('CAPTURED', true),
         'another amount' => array('CAPTURED', true),
+        'partially captured' => array('Partially Captured', true),
+        'voided' => array('VOIDED', true),
+        'refunded at UPayments' => array('REFUND', true),
     );
+    /** Money moved, but the order cannot be paid with it: the merchant gets one note. */
+    private const MONEY_MOVED = array('partially captured', 'voided', 'refunded at UPayments');
     private const NO_PAYMENT = array('final decline', 'another payment request', 'another amount');
 
     private const AFTER_FOUR_CHECKS = 'hourly check after the four scheduled ones';
@@ -165,6 +170,35 @@ final class AskedTrackTest extends TestCase {
                 }, $meta[self::QUEUE] ?? array()), "$event, $answer");
                 self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $meta, "$event, $answer");
                 self::assertCount(1, $this->scheduled_after_answer, "$event, $answer");
+            }
+        }
+    }
+
+    /** UPayments has said that money moved, and the customer pays again before the order got its note about that. */
+    public function test_a_final_result_without_its_note_is_not_forgotten_by_a_new_attempt(): void {
+        foreach (array('Partially Captured' => 1, 'NOT CAPTURED' => 0) as $result => $notes) {
+            $ask = $this->prepare('notification');
+            $this->answers['track-1'] = array('attempt-1', $result, true);
+            $ask();
+            $this->start_attempt('attempt-3', 'one_time');
+            $this->notify('track-3', 'attempt-3');
+            for ($round = 1; $round <= 20; $round++) {
+                $this->at(10 * $round);
+                $this->run_due_events();
+            }
+            self::assertSame($notes, substr_count(implode(' | ', $this->saved()['notes']), "(track track-1): $result."), $result);
+            self::assertSame(array(), $this->queued_tracks(), $result);
+        }
+    }
+
+    /** A second notification of the same payment brings no second note. */
+    public function test_a_final_result_is_noted_once(): void {
+        foreach (self::MONEY_MOVED as $answer) {
+            foreach (array('nothing', 'new attempt') as $event) {
+                $this->run_cell('notification', $event, $answer, 1);
+                $this->at(400);
+                $this->notify('track-1', 'attempt-1');
+                self::assertNull($this->problem('notification', $event, $answer), "$event, $answer");
             }
         }
     }
@@ -487,7 +521,7 @@ final class AskedTrackTest extends TestCase {
             && \SUPCheckout_Test_Lost_Callback_Order::$saves >= \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save;
         \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = null;
 
-        if ($is_answered_later && !in_array($answer, self::NO_PAYMENT, true)) {
+        if ($is_answered_later && !in_array($answer, array_merge(self::NO_PAYMENT, self::MONEY_MOVED), true)) {
             $this->captured('track-1', 'attempt-1');
         }
         if ($answer === 'another amount') {
@@ -618,16 +652,19 @@ final class AskedTrackTest extends TestCase {
         preg_match_all('/payment ID (payment-track-[12])/', $notes, $found);
         // The amount or currency of the payment does not match: the note names the track.
         $mismatches = preg_match_all('/transaction for (?:this order|another payment attempt on this order) \(track track-1\)/', $notes);
+        // What moved the money: the note names the result, and the track unless it is the current one.
+        $results = preg_match_all('/\(track track-1\) as refunded|final result for this payment \((?:Partially Captured|VOIDED)\)|attempt on this order \(track track-1\): (?:Partially Captured|VOIDED)\./', $notes);
         $actual = array(
             'recorded' => $saved['completed_with'],
             'noted' => $found[1],
             'mismatch' => $mismatches,
+            'result' => $results,
             'emails' => $this->emails,
             'plan' => $saved['meta']['_upay_subscription_plan'] ?? '',
             'scheduled' => array_keys($GLOBALS['supcheckout_test_cron']),
             'queued' => $this->queued_tracks(),
         );
-        if ($event === 'another notification kept' && !in_array($answer, self::NO_PAYMENT, true)) {
+        if ($event === 'another notification kept' && !in_array($answer, array_merge(self::NO_PAYMENT, self::MONEY_MOVED), true)) {
             // Either of the two may be the recorded one; both are attempt-1, or the plan follows.
             $known = array_merge($actual['recorded'], $actual['noted']);
             sort($known);
@@ -654,6 +691,7 @@ final class AskedTrackTest extends TestCase {
             $actual['emails'] = max($actual['emails'], count($actual['recorded']));
             // A note is written before the save that remembers it: better twice than never.
             $actual['mismatch'] = min($actual['mismatch'], $expected['mismatch']);
+            $actual['result'] = min($actual['result'], $expected['result']);
         }
         if (self::is_at_the_limit($path, $event, $answer)) {
             $actual['told'] = preg_match_all('/keeps checking it automatically|not final, so SUPCheckout checks it again/', $notes) > 0;
@@ -663,13 +701,16 @@ final class AskedTrackTest extends TestCase {
     }
 
     private function expected(string $path, string $event, string $answer, array $actual): array {
-        $is_payment = !in_array($answer, self::NO_PAYMENT, true);
+        $has_moved = in_array($answer, self::MONEY_MOVED, true);
+        $is_payment = !$has_moved && !in_array($answer, self::NO_PAYMENT, true);
         $recorded = $is_payment ? array('payment-track-1') : array();
         $noted = array();
         $mismatch = $answer === 'another amount' ? 1 : 0;
+        $result = $has_moved ? 1 : 0;
         switch ($event) {
             case 'refunded':
                 $recorded = array();
+                $result = 0;
                 break;
             case 'payment method changed':
                 $noted = $recorded;
@@ -679,7 +720,18 @@ final class AskedTrackTest extends TestCase {
             case 'total changed, seen under the lock':
                 $recorded = array();
                 // The amount is compared before the result, so a declined payment is named as well.
-                $mismatch = $is_payment || ($event === 'total changed' && $answer === 'final decline') ? 1 : $mismatch;
+                $mismatch = $is_payment || $has_moved || ($event === 'total changed' && $answer === 'final decline') ? 1 : $mismatch;
+                $result = 0;
+                if ($has_moved && $event !== 'total changed' && self::is_queue($path)) {
+                    // The queue reads the order again only for a capture, so its note names the result.
+                    $mismatch = 0;
+                    $result = 1;
+                }
+                break;
+            case 'the same payment recorded':
+                // The order shows this payment, so the answer is no news.
+                $recorded = array('payment-track-1');
+                $result = 0;
                 break;
             case 'another payment recorded':
                 $noted = $recorded;
@@ -704,6 +756,7 @@ final class AskedTrackTest extends TestCase {
             'recorded' => $recorded,
             'noted' => $noted,
             'mismatch' => $mismatch,
+            'result' => $result,
             'emails' => count($recorded),
             'plan' => $plan,
             'scheduled' => array(),

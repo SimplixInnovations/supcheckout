@@ -118,6 +118,16 @@ final class RenewalNotificationTest extends TestCase {
         }
     }
 
+    /** The capture-only path writes its note about a final result that is no capture for ordinary orders only. */
+    public function test_a_final_result_that_is_no_capture_is_checked_again_for_a_renewal(): void {
+        self::charged(true);
+        \supcheckout_test_status('Partially Captured', true);
+
+        $outcome = PaymentLifecycle::process_secondary_capture(self::gateway(), \wc_get_order(self::RENEWAL), 'track-1', \supcheckout_test_claim()['provider_order_id']);
+
+        self::assertSame('secondary_pending', $outcome['reason']);
+    }
+
     /** @return array<string, array{0: bool, 1: string}> */
     public static function answers(): array {
         return array('final' => array(true, 'processing'), 'not final' => array(false, 'on-hold'));

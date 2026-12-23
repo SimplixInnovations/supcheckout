@@ -37,6 +37,15 @@ final class ProviderResultTest extends TestCase {
         }
     }
 
+    public function test_a_final_result_needs_no_note_only_when_no_money_moved(): void {
+        foreach (array('NOT CAPTURED', 'FAILED', 'CANCELED', 'PENDING') as $result) {
+            self::assertTrue(ProviderResult::is_no_payment(ProviderResult::classify($result)), $result);
+        }
+        foreach (array('CAPTURED', 'Partially Captured', 'VOIDED', 'REFUND', 'Partially Refunded', 'a new result', null) as $result) {
+            self::assertFalse(ProviderResult::is_no_payment(ProviderResult::classify($result)), (string) $result);
+        }
+    }
+
     public function test_unknown_or_malformed_results_remain_indeterminate(): void {
         self::assertSame(ProviderResult::INDETERMINATE, ProviderResult::classify('Processing'));
         self::assertSame(ProviderResult::INDETERMINATE, ProviderResult::classify('REFUND'));
