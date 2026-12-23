@@ -338,6 +338,7 @@ final class TrackSavedFirstTest extends TestCase {
                 $GLOBALS['supcheckout_test_cron'][$event] = self::START + 7;
                 ReconciliationSweep::run();
                 self::assertSame(self::START + 7, $GLOBALS['supcheckout_test_cron'][$event], 'a waiting check is left alone');
+                self::assertSame(1, $this->saved()['meta']['_simplixpay_upayments_secondary_attempt_v1'], 'and not counted as lost');
                 self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls'], 'and nothing is asked now');
             }
         }

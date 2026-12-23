@@ -194,3 +194,37 @@ foreach ($cases as $name => $prepare) {
     }
     supcheckout_cert_assert($kept_at !== null && $stops > $kept_at + 5, $name . ': recorded once after a stop at any of ' . ($stops - (int) $kept_at) . ' points');
 }
+
+// A queue without its check gets a new one, but not on an order that another plugin stops from
+// being saved: its payment could send its emails every hour. Read from the database, because
+// WooCommerce may still hold the order as it was changed.
+foreach (array(false, true) as $is_refused) {
+    $new_request();
+    $order_id = $new_order();
+    $notify($order_id, "queued-$order_id", "attempt-1-$order_id");
+    $hooks = Keys::cron_hook_names('simplixpay_upayments_reconcile_secondary');
+    foreach ($hooks as $hook) {
+        wp_clear_scheduled_hook($hook, array($order_id));
+    }
+    supcheckout_cert_assert($is_kept($order_id), 'the track of an earlier attempt is queued');
+    $new_request();
+    $refuse = static function ($order) use ($order_id) {
+        if ($order->get_id() === $order_id) {
+            throw new RuntimeException('Not saved.');
+        }
+    };
+    if ($is_refused) {
+        add_action('woocommerce_before_order_object_save', $refuse);
+    }
+    ReconciliationSweep::run();
+    remove_action('woocommerce_before_order_object_save', $refuse);
+    $checks = array_filter($hooks, static function ($hook) use ($order_id) {
+        return wp_next_scheduled($hook, array($order_id)) !== false;
+    });
+    supcheckout_cert_assert(count($checks) === ($is_refused ? 0 : 1), $is_refused ? 'an order that cannot be saved gets no new check' : 'a lost check of the queue is scheduled again');
+    foreach ($hooks as $hook) {
+        wp_clear_scheduled_hook($hook, array($order_id));
+    }
+    wc_get_order($order_id)->delete(true);
+}
+supcheckout_cert_note('Interrupted Payment Runtime Certification: PASS');
