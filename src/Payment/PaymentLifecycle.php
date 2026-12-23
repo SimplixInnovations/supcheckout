@@ -4,6 +4,8 @@ namespace Simplixi\SUPCheckout\Payment;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
+use Simplixi\SUPCheckout\Provider\WebhookSignature;
 use Simplixi\SUPCheckout\Security\PublicOrderStatus;
 use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
 use Simplixi\SUPCheckout\Takeover\Keys;
@@ -11,6 +13,8 @@ use Simplixi\SUPCheckout\Takeover\LegacyCallbackListener;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
 
 require_once dirname(__DIR__) . '/Security/PublicOrderStatus.php';
+require_once dirname(__DIR__) . '/Provider/WebhookSignature.php';
+require_once dirname(__DIR__) . '/Provider/WebhookDiagnostics.php';
 require_once dirname(__DIR__) . '/Takeover/LegacyCallbackListener.php';
 require_once dirname(__DIR__) . '/Subscription/RenewalCardBaseline.php';
 require_once dirname(__DIR__) . '/Subscription/RenewalCardCapture.php';
@@ -895,7 +899,14 @@ final class PaymentLifecycle {
         $order = wc_get_order($order_id);
         $gateway = self::gateway();
         $source = $is_browser ? 'browser' : 'webhook';
+        // Defense in depth on the notification route only: the signature never decides a payment
+        // or the answer. A valid one may use more status-check slots (StatusRateGate).
+        $signature = $is_browser || $compat_merge ? WebhookSignature::NOT_CHECKED : WebhookSignature::check_request($gateway, $order_id);
+        if ($signature === WebhookSignature::VALID) {
+            $source = StatusRateGate::SIGNED_WEBHOOK;
+        }
         $outcome = self::route_callback($gateway, $order, $track_id, $requested_order_id, $source);
+        WebhookDiagnostics::record($signature, $outcome);
         self::finish_callback($is_browser, self::outcome_captured($outcome), $gateway, $order, $outcome);
     }
 

@@ -17,18 +17,27 @@ final class SelfTestTest extends TestCase {
 
     protected function setUp(): void {
         \supcheckout_test_reset_wp_options();
+        self::takeover_state(TakeoverState::CUT_OVER);
+    }
+
+    /** The stored state decides which settings the gateway uses. The self-test runs on a switched store. */
+    private static function takeover_state(string $status): void {
+        \update_option(TakeoverState::OPTION, (string) json_encode(array('status' => $status)));
+        TakeoverState::flush_cache();
     }
 
     protected function tearDown(): void {
         \supcheckout_test_reset_wp_options();
+        TakeoverState::flush_cache();
     }
 
     /**
      * @param array<string, mixed> $settings Gateway settings.
      * @param array<string, mixed> $extra    Environment overrides.
+     * @param array<string, mixed> $options  Other options.
      */
-    private static function env(array $settings, array $extra = array()): Environment {
-        return PreflightFixtures::env($extra + array('option_values' => array(
+    private static function env(array $settings, array $extra = array(), array $options = array()): Environment {
+        return PreflightFixtures::env($extra + array('option_values' => $options + array(
             Keys::SETTINGS_OPTION => $settings + array('enabled' => 'yes', 'api_key' => 'k', 'hmac_signature_key' => 'hmac-k', 'test_mode' => 'no'),
         )));
     }
@@ -164,6 +173,8 @@ final class SelfTestTest extends TestCase {
 
     public function test_a_fresh_store_passes_without_claiming_a_switch(): void {
         // Review L5: a fresh install used SUPCheckout from the start.
+        \supcheckout_test_reset_wp_options();
+        TakeoverState::flush_cache();
         self::assertTrue(TakeoverState::record_classification(true));
 
         $check = self::check(self::run_self_test(self::env(array()), true, true, TakeoverState::FINALIZED), 'takeover_state');
@@ -171,6 +182,26 @@ final class SelfTestTest extends TestCase {
         self::assertSame(array('pass', null), array($check['result'], $check['code']));
         self::assertSame('This store has used SUPCheckout from the start.', $check['message']);
         self::assertDoesNotMatchRegularExpression('/switch/i', $check['message']);
+    }
+
+    /** The switch runs the self-test right after its cutover, in a process that knew the store as not switched. */
+    public function test_right_after_the_cutover_the_self_test_reads_the_new_settings(): void {
+        self::takeover_state(TakeoverState::VERIFIED);
+        self::assertFalse(TakeoverState::is_cut_over());
+        self::assertTrue(TakeoverState::transition(TakeoverState::CUT_OVER));
+
+        foreach (array(TakeoverState::CUT_OVER, TakeoverState::FINALIZED) as $status) {
+            if ($status === TakeoverState::FINALIZED) {
+                self::takeover_state($status);
+            }
+            $probed = array();
+            $report = self::run_self_test(self::env(array('api_key' => 'new'), array('availability' => static function (array $settings) use (&$probed) {
+                $probed[] = $settings['api_key'];
+                return PreflightFixtures::canonical_success();
+            }), array('woocommerce_upayments_settings' => array('api_key' => 'old', 'hmac_signature_key' => 'old', 'test_mode' => 'no'))), true, true, $status);
+            self::assertSame(array('new'), $probed);
+            self::assertTrue($report['ok']);
+        }
     }
 
     public function test_a_failing_takeover_state_fails_the_report(): void {

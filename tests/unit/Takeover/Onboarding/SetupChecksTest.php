@@ -2,28 +2,34 @@
 
 namespace Simplixi\SUPCheckout\Tests\Takeover\Onboarding;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Provider\SigningSecret;
+use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Takeover\Onboarding\Bounded;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Onboarding\SetupChecks;
+use Simplixi\SUPCheckout\Takeover\TakeoverState;
 use Simplixi\SUPCheckout\Tests\Takeover\PreflightFakeDb;
 use Simplixi\SUPCheckout\Tests\Takeover\PreflightFixtures;
 
 /** 0c Task 5: the new-merchant setup checks (spec section 5.5). */
 final class SetupChecksTest extends TestCase {
     private const SECRET = 'sk-test-SECRET-0c';
+    private const LEGACY_SETTINGS = 'woocommerce_upayments_settings';
 
     protected function setUp(): void {
         \supcheckout_test_reset_wp_options();
+        TakeoverState::flush_cache();
     }
 
     protected function tearDown(): void {
         \supcheckout_test_reset_wp_options();
+        TakeoverState::flush_cache();
     }
 
     /**
@@ -32,8 +38,9 @@ final class SetupChecksTest extends TestCase {
      * @param array<string, mixed> $settings Gateway settings.
      */
     private static function env(array $options = array(), array $extra = array(), array $settings = array()): Environment {
+        // No takeover state is stored in these tests: the gateway uses the name of the official plugin.
         return PreflightFixtures::env($extra + array('option_values' => $options + array(
-            Keys::SETTINGS_OPTION => $settings + array('enabled' => 'yes', 'api_key' => 'k', 'hmac_signature_key' => 'hmac-k', 'test_mode' => 'yes'),
+            self::LEGACY_SETTINGS => $settings + array('enabled' => 'yes', 'api_key' => 'k', 'hmac_signature_key' => 'hmac-k', 'test_mode' => 'yes'),
         )));
     }
 
@@ -75,12 +82,182 @@ final class SetupChecksTest extends TestCase {
     public function test_setup_checks_list_their_checks_in_order(): void {
         $report = self::run_checks(self::env());
 
-        self::assertSame(array('hmac_secret', 'credential', 'clock_skew', 'account_mode', 'currency', 'currency_decimals', 'callback_reachable', 'cache_exclusion', 'cache_layers', 'multilingual', 'test_payment'), array_column($report['checks'], 'id'));
+        self::assertSame(array('hmac_secret', 'credential', 'clock_skew', 'account_mode', 'currency', 'currency_decimals', 'callback_reachable', 'webhook_signature', 'cache_exclusion', 'cache_layers', 'multilingual', 'test_payment'), array_column($report['checks'], 'id'));
         self::assertTrue($report['ok']);
         self::assertSame(PreflightFixtures::NOW, $report['ran_at']);
         foreach ($report['checks'] as $check) {
             self::assertSame(array('id', 'result', 'code', 'message', 'data'), array_keys($check));
         }
+    }
+
+    /** @param array<string, mixed> $record @param array<string, mixed> $options @param array<string, mixed> $extra */
+    private static function signature_check(array $record, array $options = array(), array $extra = array(), array $settings = array()): array {
+        $record += array('valid_at' => 0, 'failed_at' => 0, 'failures' => 0, 'reason' => '', 'unknown_at' => 0);
+        $report = self::run_checks(self::env(array(WebhookDiagnostics::OPTION => $record) + $options, $extra, $settings));
+        return self::check($report, 'webhook_signature') + array('report_ok' => $report['ok']);
+    }
+
+    public function test_no_signed_notification_yet_is_information_and_never_a_failure(): void {
+        $check = self::signature_check(array());
+
+        self::assertSame(array('skipped', 'no_signed_notification', array(), true), array($check['result'], $check['code'], $check['data'], $check['report_ok']));
+    }
+
+    public function test_a_few_unconfirmed_signatures_and_old_ones_are_no_warning(): void {
+        $now = PreflightFixtures::NOW;
+        foreach (array(array('failed_at' => $now - 60, 'failures' => 2), array('failed_at' => $now - 8 * 86400, 'failures' => 3)) as $record) {
+            $check = self::signature_check($record + array('reason' => 'mismatch'));
+            self::assertSame(array('skipped', 'no_signed_notification'), array($check['result'], $check['code']));
+        }
+    }
+
+    public function test_the_last_valid_signed_notification_is_shown(): void {
+        $check = self::signature_check(array('valid_at' => 1766059200));
+
+        self::assertSame(array('pass', null, array('last_valid_at' => 1766059200)), array($check['result'], $check['code'], $check['data']));
+        self::assertStringContainsString('2025-12-18 12:00 UTC', $check['message']);
+    }
+
+    /** UPayments accepted our signed status check for these notifications, so the key is right: never send the merchant there. */
+    public function test_unconfirmed_signatures_are_a_warning_that_leaves_the_key_alone(): void {
+        $check = self::signature_check(array('failed_at' => PreflightFixtures::NOW - 60, 'failures' => 3, 'reason' => 'mismatch'));
+
+        self::assertSame(array('warn', 'webhook_signature_unconfirmed', array('last_valid_at' => null, 'reason' => 'mismatch'), true), array($check['result'], $check['code'], $check['data'], $check['report_ok']));
+        self::assertStringContainsString('could not be confirmed', $check['message']);
+        self::assertStringContainsString('Secret Key (HMAC) SUPCheckout uses works', $check['message']);
+        // The API key can be refused at the same time, so this speaks only for itself.
+        self::assertStringContainsString('This warning alone needs no change for payments to work.', $check['message']);
+        self::assertDoesNotMatchRegularExpression('/check (the|your) secret key|clock|enter|not affect/i', $check['message']);
+    }
+
+    /** The public sandbox Secret Key is built in: a store that uses it has saved none. */
+    public function test_the_warning_does_not_say_that_a_key_is_saved_when_the_public_sandbox_key_is_used(): void {
+        $check = self::signature_check(array('failed_at' => PreflightFixtures::NOW - 60, 'failures' => 3, 'reason' => 'mismatch'), array(), array(), array(
+            'hmac_signature_key' => '', 'api_key' => SigningSecret::PUBLIC_SANDBOX_API_KEYS[0], 'test_mode' => 'yes',
+        ));
+
+        self::assertSame('webhook_signature_unconfirmed', $check['code']);
+        self::assertStringNotContainsStringIgnoringCase('saved', $check['message']);
+    }
+
+    private const UNKNOWN_FORMAT = 'A notification arrived with a signature in a format SUPCheckout does not know yet. This does not affect payments.';
+
+    public function test_a_format_supcheckout_does_not_know_is_neutral_information(): void {
+        $check = self::signature_check(array('unknown_at' => PreflightFixtures::NOW - 60));
+
+        self::assertSame(array('skipped', 'signature_format_unknown', array(), true), array($check['result'], $check['code'], $check['data'], $check['report_ok']));
+        self::assertSame(self::UNKNOWN_FORMAT, $check['message']);
+    }
+
+    /** Anyone with an unpaid order can send one odd signature. */
+    public function test_an_unknown_format_is_shown_next_to_the_last_valid_notification(): void {
+        $check = self::signature_check(array('valid_at' => 1766059200, 'unknown_at' => PreflightFixtures::NOW - 60));
+
+        self::assertSame(array('pass', null, array('last_valid_at' => 1766059200, 'unknown_format' => true)), array($check['result'], $check['code'], $check['data']));
+        self::assertSame('The last UPayments notification with a valid signature arrived on 2025-12-18 12:00 UTC. ' . self::UNKNOWN_FORMAT, $check['message']);
+    }
+
+    /** @return array<string, array{0: string|null, 1: bool}> The stored status, and whether the store uses the supcheckout names. */
+    public static function takeover_states(): array {
+        return array(
+            'legacy store, never switched' => array(null, false),
+            'idle' => array('idle', false),
+            'preflight done' => array('preflight_ok', false),
+            'during a copy' => array('copying', false),
+            'copied, not switched' => array('verified', false),
+            'cut over' => array('cut_over', true),
+            'rolled back' => array('rolled_back', false),
+            'finalized' => array('finalized', true),
+            'fresh install' => array('fresh', true),
+            'unreadable record' => array('garbage', false),
+        );
+    }
+
+    private static function takeover_state(?string $status): void {
+        if ($status === 'fresh') {
+            self::assertTrue(TakeoverState::record_classification(true));
+        } elseif ($status !== null) {
+            \update_option(TakeoverState::OPTION, (string) json_encode(array('status' => $status)));
+        }
+        TakeoverState::flush_cache();
+    }
+
+    /** The checks judge the settings the gateway itself uses, never a leftover under the other name. */
+    #[DataProvider('takeover_states')]
+    public function test_the_checks_read_the_settings_the_gateway_uses(?string $status, bool $switched): void {
+        self::takeover_state($status);
+        $used = $switched ? Keys::SETTINGS_OPTION : self::LEGACY_SETTINGS;
+        self::assertSame($used, 'woocommerce_' . Keys::gateway_id() . '_settings', 'the name WooCommerce builds for the gateway');
+        $unused = array_values(array_diff(Keys::all_settings_option_names(), array($used)));
+        $probed = array();
+        $extra = array('availability' => static function (array $settings) use (&$probed) {
+            $probed[] = $settings['api_key'];
+            return PreflightFixtures::canonical_success();
+        });
+        $working = array('api_key' => 'used', 'hmac_signature_key' => 'used-secret', 'test_mode' => 'no');
+        $leftover = array('api_key' => 'leftover', 'hmac_signature_key' => 'leftover-secret', 'test_mode' => 'no');
+        $run = static function (array $options) use ($extra) {
+            return self::run_checks(PreflightFixtures::env($extra + array('option_values' => $options)));
+        };
+
+        $report = $run(array($used => $working) + array_fill_keys($unused, $leftover));
+        self::assertSame(array('used'), $probed);
+        self::assertSame(array('pass', 'pass', 'no_signed_notification'), array(self::check($report, 'hmac_secret')['result'], self::check($report, 'credential')['result'], self::check($report, 'webhook_signature')['code']));
+
+        foreach (array(array(), array($used => array())) as $nothing_saved) {
+            $report = $run($nothing_saved + array_fill_keys($unused, $leftover));
+            self::assertSame(array('used'), $probed, 'a leftover is never sent');
+            self::assertSame(array('fail', 'hmac_secret_missing'), array(self::check($report, 'hmac_secret')['result'], self::check($report, 'hmac_secret')['code']));
+        }
+    }
+
+    /** The multi-merchant warning of the currency check reads the same settings. */
+    #[DataProvider('takeover_states')]
+    public function test_the_currency_check_reads_the_settings_the_gateway_uses(?string $status, bool $switched): void {
+        self::takeover_state($status);
+        $names = array(self::LEGACY_SETTINGS, Keys::SETTINGS_OPTION);
+        $fixed = array('enable_multimerchant' => 'yes', 'knet_charge_type' => 'fixed', 'knet_charge' => '1');
+        foreach ($names as $name) {
+            $check = self::check(self::run_checks(PreflightFixtures::env(array('option_values' => self::wcml_seed() + array($name => $fixed)))), 'currency');
+            self::assertSame($name === $names[(int) $switched] ? 'multimerchant_fixed_charge_multicurrency' : null, $check['code'], $name);
+        }
+    }
+
+    /** While UPayments refuses our own requests, payments are affected: no text here may say otherwise. */
+    public function test_a_refused_or_unsigned_request_of_our_own_comes_first(): void {
+        $now = PreflightFixtures::NOW;
+        $refused = array('availability' => static function () {
+            return array('result' => 'failure', 'http_status' => 401, 'provider_unavailable' => false, 'signature_rejected' => true);
+        });
+        $cooldown = array('availability' => static function () {
+            return array('result' => 'cooldown');
+        });
+        $records = array(array(), array('valid_at' => $now - 90), array('unknown_at' => $now - 90), array('failed_at' => $now - 90, 'failures' => 3, 'reason' => 'mismatch'));
+        foreach ($records as $record) {
+            foreach (array(
+                'this run' => self::signature_check($record, array(), $refused),
+                'no key' => self::signature_check($record, array(), array(), array('hmac_signature_key' => '', 'test_mode' => 'no')),
+                'no key and no API key' => self::signature_check($record, array(), array(), array('hmac_signature_key' => '', 'api_key' => '')),
+                'the last status check' => self::signature_check($record, array(SigningDiagnostics::REJECTED_OPTION => array('at' => $now - 30, 'clock_skew' => 0)), $cooldown),
+            ) as $case => $check) {
+                self::assertSame(array('skipped', 'own_requests_first', array()), array($check['result'], $check['code'], $check['data']), $case);
+                self::assertStringNotContainsString('not affect', $check['message']);
+                self::assertStringContainsString('Secret Key (HMAC) check', $check['message']);
+            }
+        }
+    }
+
+    public function test_a_refusal_that_is_over_does_not_hide_the_result(): void {
+        $now = PreflightFixtures::NOW;
+        $cooldown = array('availability' => static function () {
+            return array('result' => 'cooldown');
+        });
+        $record = array('failed_at' => $now - 30, 'failures' => 3, 'reason' => 'mismatch');
+        $refusal = static function (int $at) {
+            return array(SigningDiagnostics::REJECTED_OPTION => array('at' => $at, 'clock_skew' => 0));
+        };
+        self::assertSame('warn', self::signature_check($record, $refusal($now - 90), $cooldown)['result'], 'UPayments accepted a later request');
+        self::assertSame('warn', self::signature_check($record, $refusal($now - 10))['result'], 'UPayments accepted the request of this run');
     }
 
     /** UPayments request signing: the Secret Key (HMAC) every request is signed with. */

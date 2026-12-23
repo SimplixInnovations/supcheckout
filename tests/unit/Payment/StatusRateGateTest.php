@@ -39,6 +39,33 @@ final class StatusRateGateTest extends TestCase {
         self::assertSame(6, $this->drain($gateway, 'reconcile'));
     }
 
+    public function test_a_flood_of_unsigned_callbacks_leaves_a_slot_for_a_signed_one(): void {
+        $gateway = $this->gateway('credential-a', false);
+
+        self::assertSame(24, $this->drain($gateway, 'webhook'), 'unsigned callbacks have the slots they always had');
+        self::assertTrue(StatusRateGate::acquire($gateway, StatusRateGate::SIGNED_WEBHOOK));
+    }
+
+    public function test_signed_callbacks_always_leave_slots_for_rechecks(): void {
+        $gateway = $this->gateway('credential-a', false);
+
+        self::assertSame(27, $this->drain($gateway, StatusRateGate::SIGNED_WEBHOOK));
+        self::assertSame(0, $this->drain($gateway, 'webhook'));
+        self::assertSame(3, $this->drain($gateway, 'reconcile'));
+    }
+
+    public function test_the_total_never_passes_thirty_whatever_the_order_of_sources(): void {
+        $sources = array('webhook', StatusRateGate::SIGNED_WEBHOOK, 'reconcile');
+        foreach (array(array(0, 1, 2), array(0, 2, 1), array(1, 0, 2), array(1, 2, 0), array(2, 0, 1), array(2, 1, 0)) as $n => $order) {
+            $gateway = $this->gateway('credential-' . $n, false);
+            $total = 0;
+            foreach ($order as $index) {
+                $total += $this->drain($gateway, $sources[$index]);
+            }
+            self::assertSame(30, $total, implode(',', $order));
+        }
+    }
+
     public function test_exactly_thirty_atomic_slots_are_available_per_minute(): void {
         $gateway = $this->gateway('credential-a', false);
 

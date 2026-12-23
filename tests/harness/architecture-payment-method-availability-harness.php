@@ -132,6 +132,7 @@ if (!defined('ABSPATH')) {
 require_once dirname(__DIR__, 2) . '/src/Takeover/TakeoverState.php';
 require_once dirname(__DIR__, 2) . '/src/Takeover/Keys.php';
 require_once dirname(__DIR__, 2) . '/src/Provider/SigningSecret.php';
+require_once dirname(__DIR__, 2) . '/src/Provider/SigningDiagnostics.php';
 require_once dirname(__DIR__, 2) . '/src/Provider/PaymentMethodAvailability.php';
 
 $pass = 0;

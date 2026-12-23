@@ -70,6 +70,8 @@ parameters:
         - src/Provider/RequestSigner.php
         - src/Provider/SigningDiagnostics.php
         - src/Provider/SigningSecret.php
+        - src/Provider/WebhookDiagnostics.php
+        - src/Provider/WebhookSignature.php
         - src/Privacy/PersonalData.php
         - src/Privacy/PersonalDataStore.php
         - src/Privacy/WordPressPersonalDataStore.php

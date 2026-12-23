@@ -1102,12 +1102,14 @@ arch2_assert(
             // UPayments request signing: the missing-secret / rejected-signature store notice,
             // cleared by any gateway settings option write (SigningDiagnostics::register()).
             . 'SigningDiagnostics::register();'
+            // A changed Secret Key (HMAC) ends the setup-check warning about notification signatures.
+            . 'WebhookDiagnostics::register();'
             // WordPress.org readiness (Privacy): the personal data exporter and eraser.
             . 'PersonalData::register();'
             // A3-08 (U8): the deactivation cleanup, named by ::class so it loads only on deactivation.
             . 'register_deactivation_hook(self::$main_file,array(Deactivation::class,deactivate));'
             . 'self::load_runtime(self::$main_file);',
-    'Plugin::boot is the idempotent composition root that first classifies a fresh install, then registers the bundled-translation fallback, then the gateway bindings and, in main-file order, every former main-file hook, then the takeover copy runner, the onboarding driver, the admin REST routes and CLI, then the official-reactivation guard, then the request-signing notice, then the personal data exporter and eraser, then the deactivation cleanup, then loads the former main-file runtime'
+    'Plugin::boot is the idempotent composition root that first classifies a fresh install, then registers the bundled-translation fallback, then the gateway bindings and, in main-file order, every former main-file hook, then the takeover copy runner, the onboarding driver, the admin REST routes and CLI, then the official-reactivation guard, then the request-signing notice, then the notification-signature record, then the personal data exporter and eraser, then the deactivation cleanup, then loads the former main-file runtime'
 );
 // The former main-file runtime block (constants, ordered loads, release constants) is pinned
 // exactly: before Task 5 the main-file byte ratchet guarded it, so a dropped or reordered

@@ -332,18 +332,19 @@ UPayments documentation reviewed for this gate is contradictory:
 - dedicated Get Payment Status page: **30 requests/minute**;
 - FAQ: status/refund endpoints **800 requests/minute**.
 
-The plugin deliberately uses the stricter **30 requests/minute** credential/mode-scoped atomic rate gate until UPayments resolves the contradiction. Callbacks can use at most 24 of the 30 slots, and re-checks and sweeps at most 18, so 6 always stay for re-checks and 12 for callbacks.
+The plugin deliberately uses the stricter **30 requests/minute** credential/mode-scoped atomic rate gate until UPayments resolves the contradiction. Unsigned callbacks can use at most 24 of the 30 slots, a notification with a valid UPayments signature at most 27, and re-checks and sweeps at most 18. So 3 always stay for re-checks and 12 for callbacks.
 
-## Webhook signature/HMAC unresolved boundary
+## Webhook signature/HMAC
 
-UPayments states that server-to-server webhooks are signed / HMAC support is being rolled out, but the public documentation reviewed on 2026-08-25 did not provide a complete stable verification contract covering header name, canonical payload, algorithm/key derivation and rotation.
+The documentation reviewed on 2026-08-25 had no complete verification contract, so this milestone shipped no signature check. UPayments has published one since (read 2026-12-23), and `Provider\WebhookSignature` checks it as defense in depth. `SECURITY-THREAT-MODEL.md`, "Provider webhook signature/HMAC", owns the details. For the payment lifecycle:
 
-Therefore:
+- callback payload fields remain non-authoritative, signed or not, and every financial transition still requires authenticated status lookup and strict binding;
+- a missing, wrong or expired signature changes neither the processing nor the HTTP answer;
+- a valid signature only lets the status check use three more slots of the rate gate (above);
+- while the API key or the Secret Key (HMAC) is missing or refused, a signed notification is kept, held and checked again exactly like an unsigned one ("Missing or refused credentials"), and no such refusal counts as a failed signature of the notification;
+- only the POST notification routes are checked: not the browser return, the re-checks or the legacy adapters.
 
-- no signature verifier was fabricated;
-- callback payload fields remain non-authoritative;
-- every financial transition still requires authenticated status lookup and strict binding;
-- exact webhook HMAC verification remains **PROVIDER-DOC-UNRESOLVED** and becomes explicit input to Security Threat-Model Closure.
+Not observed yet: a signed notification from UPayments on a real store.
 
 ## Refund boundary
 

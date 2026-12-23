@@ -257,6 +257,14 @@
     },
     {
         "kind": "action",
+        "hook": "update_option_woocommerce_supcheckout_settings",
+        "priority": 10,
+        "accepted_args": 3,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
         "hook": "update_option_woocommerce_upayments_settings",
         "priority": 10,
         "accepted_args": 0,
@@ -273,9 +281,25 @@
     },
     {
         "kind": "action",
+        "hook": "update_option_woocommerce_upayments_settings",
+        "priority": 10,
+        "accepted_args": 3,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
         "hook": "update_option_woocommerce_your_gateway_id_settings",
         "priority": 10,
         "accepted_args": 0,
+        "registered_in": "load",
+        "contexts": "admin cli frontend no_woocommerce"
+    },
+    {
+        "kind": "action",
+        "hook": "update_option_woocommerce_your_gateway_id_settings",
+        "priority": 10,
+        "accepted_args": 3,
         "registered_in": "load",
         "contexts": "admin cli frontend no_woocommerce"
     },
@@ -945,6 +969,14 @@
         "hook": "<dynamic:'update_option_'.$option>",
         "priority": 10,
         "accepted_args": 0,
+        "contexts": "static"
+    },
+    {
+        "kind": "hook_reference",
+        "type": "action",
+        "hook": "<dynamic:'update_option_'.$option>",
+        "priority": 10,
+        "accepted_args": 3,
         "contexts": "static"
     },
     {

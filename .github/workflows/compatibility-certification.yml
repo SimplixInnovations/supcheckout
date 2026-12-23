@@ -254,6 +254,11 @@ jobs:
       - name: R5 callback lifecycle runtime (real Woo)
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/CallbackLifecycleRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
+      - name: Verify the UPayments notification signature on the active order storage
+        env:
+          SUPCHECKOUT_HPOS_MODE: ${{ matrix.storage }}
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/WebhookSignatureRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
+
       - name: Verify the rollback when an order cannot be saved
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/RollbackSafetyRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 

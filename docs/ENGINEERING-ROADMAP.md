@@ -186,7 +186,7 @@ These are not repository-CI claims:
 - representative-store performance/load thresholds;
 - penetration testing / PCI / legal-compliance attestations;
 - live non-idempotent subscription auto-deduction;
-- provider webhook signature verification until a stable published verification contract exists.
+- a signed notification from UPayments on a real store: the signature check follows the published contract and is certified with locally signed requests only (defense in depth, never payment truth).
 
 Automatic Woo refunds and arbitrary marketplace multi-split remain intentionally unsupported unless separately designed and certified.
 

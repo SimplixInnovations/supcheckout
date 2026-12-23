@@ -305,6 +305,9 @@ final class PaymentMethodAvailability {
         ) {
             return 'failure';
         }
+        if (self::is_signature_refusal($cached)) {
+            return 'failure';
+        }
 
         $cached_keys = array_keys($cached);
         sort($cached_keys);
@@ -340,6 +343,38 @@ final class PaymentMethodAvailability {
     /** @return array */
     private static function failure_sentinel() {
         return array('schema' => self::CACHE_SCHEMA, 'state' => 'failure');
+    }
+
+    /**
+     * The remembered failure of a request whose signature UPayments refused. The reason is
+     * for probe() only: without it the preflight would blame the API key.
+     *
+     * @return array
+     */
+    private static function signature_refusal() {
+        return self::failure_sentinel() + array('reason' => SigningDiagnostics::REASON_SIGNATURE_REJECTED);
+    }
+
+    /**
+     * @param array $cached Cached value.
+     * @return bool
+     */
+    private static function is_signature_refusal(array $cached) {
+        ksort($cached);
+        $refusal = self::signature_refusal();
+        ksort($refusal);
+        return $cached === $refusal;
+    }
+
+    /**
+     * Whether the gateway transport classified the answer as a 401 INVALID_SIGNATURE: a
+     * wrong Secret Key (HMAC) or server clock.
+     *
+     * @param mixed $transport Hardened transport outcome.
+     * @return bool
+     */
+    private static function is_signature_rejected($transport) {
+        return is_array($transport) && isset($transport['signature_rejected']) && $transport['signature_rejected'] === true;
     }
 
     /**
@@ -427,7 +462,7 @@ final class PaymentMethodAvailability {
         // The inherited contract releases the advisory lock before HTTP.
         $this->release_lock();
         $transport = call_user_func($this->transport);
-        $failure = self::failure_sentinel();
+        $failure = self::is_signature_rejected($transport) ? self::signature_refusal() : self::failure_sentinel();
 
         $payment_methods = self::normalize_provider_response($transport);
         if ($payment_methods === null) {
@@ -494,7 +529,8 @@ final class PaymentMethodAvailability {
      *
      * - empty credential: null, no provider call;
      * - a fresh canonical success in the cache: that success, no provider call;
-     * - a fresh failure sentinel: array('result' => 'failure'), no provider call;
+     * - a fresh failure sentinel: array('result' => 'failure'), no provider call, with
+     *   'signature_rejected' => true when the remembered request was refused for its signature;
      * - no fresh cache while the 65-second gate is closed: array('result' => 'cooldown').
      *   UPayments documents one availability request per minute and this call cannot
      *   record one, so it never calls inside the window;
@@ -520,7 +556,7 @@ final class PaymentMethodAvailability {
                 return $cached;
             }
             if ($status === 'failure') {
-                return array('result' => 'failure');
+                return array('result' => 'failure') + (self::is_signature_refusal($cached) ? array('signature_rejected' => true) : array());
             }
         }
 
@@ -538,9 +574,7 @@ final class PaymentMethodAvailability {
             'result' => 'failure',
             'http_status' => is_array($transport) && isset($transport['http_status']) ? (int) $transport['http_status'] : 0,
             'provider_unavailable' => self::is_provider_unavailable($transport),
-            // A 401 INVALID_SIGNATURE (wrong Secret Key (HMAC) or server clock), as the
-            // gateway transport classified it.
-            'signature_rejected' => is_array($transport) && isset($transport['signature_rejected']) && $transport['signature_rejected'] === true,
+            'signature_rejected' => self::is_signature_rejected($transport),
         );
     }
 

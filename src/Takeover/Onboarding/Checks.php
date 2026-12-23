@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Takeover\Onboarding;
 use Simplixi\SUPCheckout\Admin\GatewaySettings;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Provider\SigningSecret;
+use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Takeover\Environment;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\Preflight;
@@ -71,11 +72,16 @@ final class Checks {
     }
 
     /**
+     * The settings the gateway itself uses in the current takeover state: the first name of
+     * Keys::settings_option_names(), which is the option WooCommerce builds from
+     * Keys::gateway_id(). A leftover under any other name is not read: the gateway does not
+     * use it either.
+     *
      * @param Environment $env Environment.
      * @return array<string, mixed> The saved gateway settings; the key is only ever passed on to the probe.
      */
     public static function settings(Environment $env) {
-        $settings = $env->option(Keys::SETTINGS_OPTION, array());
+        $settings = $env->option(Keys::settings_option_names()[0], array());
         return is_array($settings) ? $settings : array();
     }
 
@@ -214,6 +220,74 @@ final class Checks {
             return self::check('cache_exclusion', self::WARN, Preflight::CACHE_EXCLUSION_MISSING, $missing['message'], $missing['data']);
         }
         return self::check('cache_exclusion', self::PASS, null, __('No cache answered the payment callback test request.', 'supcheckout'));
+    }
+
+    /**
+     * Signed UPayments notifications (WebhookDiagnostics). Information, never a failure:
+     * payments are confirmed by the authenticated status check, signed or not. A counted
+     * notification had its status check accepted, so its text never sends the merchant to the
+     * Secret Key. While our own requests are not accepted, payments are affected, and only the
+     * Secret Key (HMAC) check and its notice speak. The API key can be refused at the same
+     * time (the credential check), so every text speaks only for the signature.
+     *
+     * @param Environment                                                                         $env      Environment.
+     * @param list<array{severity:string, code:string, message:string, data:array<string,mixed>}> $findings Credential findings of this run.
+     * @return array{id:string, result:string, code:string|null, message:string, data:array<string,mixed>}
+     */
+    public static function webhook_signature(Environment $env, array $findings) {
+        $status = WebhookDiagnostics::status($env->option(WebhookDiagnostics::OPTION, null), $env->now());
+        if (self::own_requests_blocked($env, $findings, $status['last_at'])) {
+            return self::check('webhook_signature', self::SKIPPED, 'own_requests_first',
+                __('Notification signatures can be judged only while UPayments accepts the requests SUPCheckout sends. See the Secret Key (HMAC) check and any notice about a rejected signature.', 'supcheckout'));
+        }
+        if ($status['unconfirmed']) {
+            return self::check('webhook_signature', self::WARN, 'webhook_signature_unconfirmed',
+                __('The signature of recent payment notifications could not be confirmed. The Secret Key (HMAC) SUPCheckout uses works: UPayments accepted it when SUPCheckout checked these payments. This warning alone needs no change for payments to work. A proxy or firewall that changes the address or content of a request can be the cause.', 'supcheckout'),
+                array('last_valid_at' => $status['valid_at'] > 0 ? $status['valid_at'] : null, 'reason' => $status['reason']));
+        }
+        $unknown_format = $status['unknown_format']
+            ? __('A notification arrived with a signature in a format SUPCheckout does not know yet. This does not affect payments.', 'supcheckout')
+            : '';
+        if ($status['valid_at'] === 0 && $unknown_format !== '') {
+            return self::check('webhook_signature', self::SKIPPED, 'signature_format_unknown', $unknown_format);
+        }
+        if ($status['valid_at'] === 0) {
+            return self::check('webhook_signature', self::SKIPPED, 'no_signed_notification',
+                __('No UPayments notification with a confirmed signature has been seen yet. This is only information; there is nothing to do.', 'supcheckout'));
+        }
+        /* translators: %s: date and time in UTC, for example 2026-12-23 14:05. */
+        $message = sprintf(__('The last UPayments notification with a valid signature arrived on %s UTC.', 'supcheckout'), gmdate('Y-m-d H:i', $status['valid_at']));
+        $data = array('last_valid_at' => $status['valid_at']);
+        if ($unknown_format !== '') {
+            // Anyone can send an odd signature: it never replaces the last valid time.
+            $message .= ' ' . $unknown_format;
+            $data['unknown_format'] = true;
+        }
+        return self::check('webhook_signature', self::PASS, null, $message, $data);
+    }
+
+    /**
+     * Whether SUPCheckout's own requests are unsigned or refused. The probe of this run decides;
+     * when it reached no verdict, a refusal later than the last recorded notification does.
+     *
+     * @param Environment                                                                         $env      Environment.
+     * @param list<array{severity:string, code:string, message:string, data:array<string,mixed>}> $findings Credential findings of this run.
+     * @param int                                                                                 $last_at  Time of the last recorded notification, or 0.
+     * @return bool
+     */
+    private static function own_requests_blocked(Environment $env, array $findings, $last_at) {
+        if (self::finding($findings, Preflight::HMAC_SECRET_MISSING) !== null) {
+            return true;
+        }
+        $unverified = self::finding($findings, Preflight::CREDENTIAL_UNVERIFIED);
+        if ($unverified === null) {
+            return false;
+        }
+        if (isset($unverified['data']['reason']) && $unverified['data']['reason'] === SigningDiagnostics::REASON_SIGNATURE_REJECTED) {
+            return true;
+        }
+        $refusal = $env->option(SigningDiagnostics::REJECTED_OPTION, null);
+        return is_array($refusal) && isset($refusal['at']) && is_int($refusal['at']) && $refusal['at'] > $last_at;
     }
 
     /**
