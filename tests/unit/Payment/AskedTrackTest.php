@@ -167,6 +167,10 @@ final class AskedTrackTest extends TestCase {
             self::assertSame(1, substr_count(implode(' | ', $saved['notes']), 'payment ID payment-track-1'), $answer);
             self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $saved['meta'], $answer);
         }
+        // This one is no payment of the order, so nothing is left to check.
+        $this->run_cell('notification', 'another payment recorded, not cleaned up', 'another payment request', 1);
+        self::assertSame(array(), $this->scheduled_after_answer);
+        self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $this->saved()['meta']);
     }
 
     /** Another process has settled the track, so an amount that does not match is no news for the merchant. */
@@ -353,7 +357,10 @@ final class AskedTrackTest extends TestCase {
                 return;
             case 'another payment recorded, not cleaned up':
                 $saved = array('status' => 'processing', 'transaction_id' => 'payment-track-2') + $saved;
-                $saved['meta'] = array('_upay_verified_capture' => '1', 'UPayments_TrackID' => 'track-2') + $saved['meta'];
+                $saved['meta'] = array(
+                    '_upay_verified_capture' => '1', 'UPayments_TrackID' => 'track-2',
+                    '_simplixpay_upayments_status_track_v1' => 'track-2', '_simplixpay_upayments_status_requested_v1' => 'attempt-1',
+                ) + $saved['meta'];
                 return;
             case 'refunded, and payment method changed':
                 $saved['status'] = 'refunded';
