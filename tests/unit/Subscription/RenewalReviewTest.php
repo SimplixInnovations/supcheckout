@@ -174,6 +174,19 @@ final class RenewalReviewTest extends TestCase {
         self::assertCount(1, \supcheckout_test_auto_deduct_posts());
     }
 
+    /** The notification was final, and another plugin stopped the payment from being saved. */
+    public function test_a_check_records_a_payment_that_the_notification_could_not_save(): void {
+        self::held('result_unknown', array('track_id' => null));
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        \WC_Order::$refuse_payment = true;
+        self::assertSame('payment_complete_failed', self::webhook()['reason']);
+        \WC_Order::$refuse_payment = false;
+
+        self::assertSame(RenewalReview::PAID, self::check());
+
+        self::assertSame(array('resolved', 'processing'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
+    }
+
     public static function reasons_not_to_ask(): array {
         return array('no track' => array('track'), 'no gateway' => array('gateway'), 'no API key' => array('apiKey'), 'no secret key' => array('hmacSecret'), 'another host' => array('host'));
     }

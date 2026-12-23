@@ -1257,9 +1257,7 @@ final class PaymentLifecycle {
             // + exact fresh-order rebound. Pair the track with provider order identity
             // so a later Charge attempt on the same Woo order can be distinguished.
             if (RenewalOrder::is_renewal($fresh_order)) {
-                if ($classification !== ProviderResult::CAPTURED) {
-                    RenewalOrder::keep_track($fresh_order, $track_id);
-                }
+                RenewalOrder::keep_track($fresh_order, $track_id);
                 // The posts storage writes row by row, and a track without its provider order
                 // ID is refused for good. A renewal has one attempt, so both rows are new and
                 // the ID comes first. (Rows of an earlier attempt keep their places.)

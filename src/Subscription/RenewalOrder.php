@@ -224,12 +224,12 @@ final class RenewalOrder {
      * of its own, because the caller removes the copy that the notification left. A track that
      * is already recorded stays.
      *
-     * @param mixed  $order    Order, read under its lock.
-     * @param string $track_id Track.
+     * @param \WC_Order $order    Renewal order, read under its lock.
+     * @param string    $track_id Track.
      * @return void
      */
     public static function keep_track($order, $track_id) {
-        if (self::is_renewal($order) && (string) Keys::read_order_meta($order, 'UPayments_TrackID') === '') {
+        if ((string) Keys::read_order_meta($order, 'UPayments_TrackID') === '') {
             Keys::update_order_meta($order, 'UPayments_TrackID', $track_id);
             $order->save();
         }
