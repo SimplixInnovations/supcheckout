@@ -108,4 +108,6 @@ If provider confirms signed webhooks with a stable contract:
 NEW_RUNTIME_TRANCHE_REQUIRED=WEBHOOK_SECURITY
 ```
 
+This outcome applies since 2026-12-23: UPayments documents the signature of its notifications, and `Provider\WebhookSignature` checks it as defense in depth (`SECURITY-THREAT-MODEL.md`).
+
 Payment authority remains StatusVerifier unless a separately approved change says otherwise.

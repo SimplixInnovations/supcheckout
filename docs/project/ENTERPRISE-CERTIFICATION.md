@@ -225,7 +225,7 @@ The following are deliberately **not** converted into broad repository claims:
 | Accessibility | Keyboard/focus/screen-reader/contrast/error-state audit |
 | Performance/stability | Representative store/load evidence with explicit thresholds |
 | Penetration testing / PCI / legal compliance | External organizational evidence |
-| Provider webhook signature | Deferred until a stable published signature contract exists |
+| Provider webhook signature | Deferred at that time. UPayments has published the contract since; the check is defense in depth (`SECURITY-THREAT-MODEL.md`). A signed notification from UPayments on a real store stays external evidence |
 | Live subscription auto-deduction | External/non-idempotent mutation evidence |
 
 Automatic Woo refunds remain **unsupported** pending durable idempotency/reconciliation design. Arbitrary marketplace multi-split remains **unsupported**; only one additional merchant is certified.

@@ -139,7 +139,7 @@ Four valid review findings were corrected before merge: rate-gate/wp_salt seam, 
 
 ### Deliberately unresolved provider/feature boundaries
 
-- webhook HMAC/signature verification remains provider-document unresolved because the public docs reviewed did not publish a complete stable verification contract;
+- webhook HMAC/signature verification remains provider-document unresolved because the public docs reviewed did not publish a complete stable verification contract (later superseded: the contract was read on 2026-12-23 and is checked as defense in depth, see `SECURITY-THREAT-MODEL.md`);
 - automatic WooCommerce refunds remain unsupported pending durable refund idempotency/reconciliation design;
 - arbitrary multi-entry marketplace splitting remains uncertified; current behavior supports one additional merchant allocation only;
 - subscription auto-deduction remains on its separately characterized path.
@@ -172,7 +172,7 @@ Closed findings:
 
 One valid P2 automated review finding on Checkout Blocks chevrons was corrected and permanently characterized before merge.
 
-Explicit non-closures: webhook HMAC/signature remains provider-document unresolved; automatic refunds remain unsupported pending durable idempotency/reconciliation; subscription auto-deduction is not broad recurring-billing certification; no penetration-test/PCI/platform/feature/performance/production certification is claimed.
+Explicit non-closures: webhook HMAC/signature remains provider-document unresolved (later superseded, see above); automatic refunds remain unsupported pending durable idempotency/reconciliation; subscription auto-deduction is not broad recurring-billing certification; no penetration-test/PCI/platform/feature/performance/production certification is claimed.
 
 ## Deliberately unresolved package/identity work
 
