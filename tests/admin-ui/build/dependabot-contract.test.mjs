@@ -73,3 +73,21 @@ test( '@types/node majors above the Node 24 runtime are ignored', () => {
 		)
 	);
 } );
+
+test( 'composer: wordpress-stubs newer than the pinned plugin floor are ignored', () => {
+	const pinned = JSON.parse( read( 'composer.json' ) )[ 'require-dev' ][
+		'php-stubs/wordpress-stubs'
+	];
+	const [ major, minor, patch ] = pinned.split( '.' ).map( Number );
+	// The pin is the plugin floor, so even the next 6.9.x patch is refused.
+	expect( read( 'supcheckout.php' ) ).toMatch(
+		new RegExp( `Requires at least:\\s+${ major }\\.${ minor }\\b` )
+	);
+	expect( ecosystems().get( 'composer' ) ).toMatch(
+		new RegExp(
+			`\\n {6}- dependency-name: php-stubs/wordpress-stubs\\n {8}versions: \\[">= ${ major }\\.${ minor }\\.${
+				patch + 1
+			}"\\]\\n`
+		)
+	);
+} );

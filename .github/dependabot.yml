@@ -33,8 +33,11 @@ updates:
       # WooCommerce 10.8) so PHPStan flags any symbol the floor lacks; the
       # static-analysis and foundation harnesses assert that pin. Move them
       # together with the floor (revisit at the next WP/WC floor raise).
+      # wordpress-stubs follows WordPress patch releases (6.9.12, ...), and
+      # the floor is 6.9.4: a newer 6.9.x stub could hide a symbol that 6.9.4
+      # lacks, so every release above the pin is ignored.
       - dependency-name: php-stubs/wordpress-stubs
-        versions: [">= 7.0"]
+        versions: [">= 6.9.5"]
       - dependency-name: php-stubs/woocommerce-stubs
         versions: [">= 10.9"]
     groups:
