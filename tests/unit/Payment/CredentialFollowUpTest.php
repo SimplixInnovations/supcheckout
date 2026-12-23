@@ -394,6 +394,7 @@ final class CredentialFollowUpTest extends TestCase {
         ReconciliationSweep::run('credentials_rest');
 
         self::assertSame(array(), self::asked());
+        self::assertSame(array(), $GLOBALS['supcheckout_test_order_queries'], 'and looks for no order');
         self::assertSame(array('credentials' => array(), 'credentials_rest' => array()), self::waiting());
     }
 
