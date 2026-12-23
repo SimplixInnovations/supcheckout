@@ -42,9 +42,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: the second half of verified renewals, on top of the signature check, built twice, byte-identical. */
+    /** The current development package: the dependency batch, on top of the second half of verified renewals, built twice, byte-identical. */
     private const CURRENT_PACKAGE_FILES = 169;
-    private const CURRENT_PACKAGE_SHA256 = 'f7d29a76a3229842ec9d04baa8e2306b8df965623a63096525fee344d1f5eb7a';
+    private const CURRENT_PACKAGE_SHA256 = '82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5';
+    /** The renewal-settlement package (#263); history once the dependency batch changed distributable bytes. */
+    private const SETTLEMENT_PACKAGE_FILES = 169;
+    private const SETTLEMENT_PACKAGE_SHA256 = 'f7d29a76a3229842ec9d04baa8e2306b8df965623a63096525fee344d1f5eb7a';
+    /** PR #263 squash-merged the second half of verified renewals to main. */
+    private const SETTLEMENT_MERGED_MAIN = 'b9b6f665114602593d988a963427c9e26f6f0860';
+    private const SETTLEMENT_MERGED_MAIN_SHORT = 'b9b6f66';
     /** The notification-signature package (#262); history once the renewal settlement changed distributable bytes. */
     private const SIGNATURE_PACKAGE_FILES = 166;
     private const SIGNATURE_PACKAGE_SHA256 = 'f5c226a0c42ecdd8d1a8135b1125477ece0fe0507a686cfe765d87acb91150fd';
@@ -117,7 +123,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last change of the current package that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the second half of verified subscription renewals (the authenticated status check that settles a charge and the merchant tool, behind the closed automatic-renewal gate) and, for ordinary orders, the follow-up runs after a key correction';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the dependency batch of 2026-12-23 (only reference lines of the language files)';
+    /** The last change of the renewal-settlement package that changed distributable bytes. */
+    private const SETTLEMENT_PACKAGE_LAST_BYTE_CHANGE = 'the second half of verified subscription renewals (the authenticated status check that settles a charge and the merchant tool, behind the closed automatic-renewal gate) and, for ordinary orders, the follow-up runs after a key correction';
     /** The last change of the notification-signature package that changed distributable bytes. */
     private const SIGNATURE_PACKAGE_LAST_BYTE_CHANGE = 'the signature check of UPayments notifications (extra protection that never decides a payment or rejects a notification, and the setup check that shows it)';
     /** The last change of the kept-notification package that changed distributable bytes. */
@@ -796,7 +804,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         }
         self::assertStringNotContainsString('| GHSA-gfr2-rv44-r23c |', $release, 'markdown-it was adopted in #208');
         self::assertStringNotContainsString('| GHSA-vfj7-8cjw-p6xm |', $release, 'the braces allow-list entry was removed');        foreach (array(
-            'Playwright 1.65.2',
+            'Playwright 1.66.1',
             'WP 6.9.12 / WC 10.8.2',
             'WP 7.2 / WC 11.4.1',
             'React 18.3.1',
@@ -1187,9 +1195,14 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** The second half of verified subscription renewals: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** The dependency batch of 2026-12-23: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringContainsString(
+            'Historical renewal-settlement package (#263, superseded by the dependency-batch package; merged to `main` as `' . self::SETTLEMENT_MERGED_MAIN_SHORT . '`): **' . self::SETTLEMENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::SETTLEMENT_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change of the renewal-settlement package that changed distributable bytes:** ' . self::SETTLEMENT_PACKAGE_LAST_BYTE_CHANGE, $release);
         self::assertStringContainsString(
             'Historical notification-signature package (#262, superseded by the renewal-settlement package; merged to `main` as `' . self::SIGNATURE_MERGED_MAIN_SHORT . '`): **' . self::SIGNATURE_PACKAGE_FILES . ' files**, SHA-256 `' . self::SIGNATURE_PACKAGE_SHA256 . '`',
             $release
@@ -1268,7 +1281,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringNotContainsString('WordPress 7.1 / WooCommerce 11.1.0 / PHP 8.3', $release);
         self::assertStringContainsString('2027-03-04', $release);
         self::assertStringNotContainsString('expiring 2026-11-15', $release);
-        self::assertStringContainsString('`@wordpress/scripts` 37.3.0', $release);
+        self::assertStringContainsString('`@wordpress/scripts` 38.0.1', $release);
         // The aged cross-spawn 7.1.2 and minimatch 11.0.10 fixes removed their entries, npm audit no longer reports GHSA-c6wh-w8c3-cv3g; css-what is allow-listed.
         $allowlist = json_decode(self::read_repository_file('tools/admin-ui/audit/audit-allowlist.json'), true);
         self::assertIsArray($allowlist);
@@ -1290,6 +1303,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    renewal_settlement_merged_main: ' . self::SETTLEMENT_MERGED_MAIN, $contract);
+        self::assertStringContainsString('    renewal_settlement_package_files: ' . self::SETTLEMENT_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    renewal_settlement_package_sha256: ' . self::SETTLEMENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    webhook_signature_merged_main: ' . self::SIGNATURE_MERGED_MAIN, $contract);
         self::assertStringContainsString('    webhook_signature_package_files: ' . self::SIGNATURE_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    webhook_signature_package_sha256: ' . self::SIGNATURE_PACKAGE_SHA256, $contract);

@@ -2021,7 +2021,7 @@ msgid "Ctrl"
 msgstr ""
 
 #: assets/admin/build/app.js:1
-#: assets/admin/build/chunks/command-palette.e5033f77.js:1
+#: assets/admin/build/chunks/command-palette.dea74c1a.js:1
 msgid "Search commands"
 msgstr ""
 
@@ -2058,22 +2058,22 @@ msgstr ""
 msgid "The SUPCheckout dashboard arrives in a later update. Until then, manage UPayments in the WooCommerce payment settings."
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.e5033f77.js:1
+#: assets/admin/build/chunks/command-palette.dea74c1a.js:1
 msgid "Commands"
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.e5033f77.js:1
+#: assets/admin/build/chunks/command-palette.dea74c1a.js:1
 msgid "Type a command or search…"
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.e5033f77.js:1
+#: assets/admin/build/chunks/command-palette.dea74c1a.js:1
 msgid "No commands yet"
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.e5033f77.js:1
+#: assets/admin/build/chunks/command-palette.dea74c1a.js:1
 msgid "No matching commands"
 msgstr ""
 
-#: assets/admin/build/chunks/command-palette.e5033f77.js:1
+#: assets/admin/build/chunks/command-palette.dea74c1a.js:1
 msgid "Use the arrow keys to choose a command, then press Enter."
 msgstr ""

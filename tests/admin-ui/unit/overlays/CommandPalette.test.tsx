@@ -451,13 +451,24 @@ test( 'Enter performs the active command once, after the palette has closed', as
 				?.hasAttribute( 'data-open' ) ?? false
 		);
 	} );
-	renderPalette( commands( perform ) );
-	const { input } = await openWithShortcut();
-	await userEvent.type( input, 'pay' );
-	await userEvent.keyboard( '{Enter>3}{/Enter}' );
-	await waitFor( () => expect( perform ).toHaveBeenCalledTimes( 1 ) );
-	expect( screen.queryByRole( 'dialog' ) ).toBeNull();
-	expect( openWhenPerformed ).toEqual( [ false ] );
+	// jsdom has no getAnimations(). Without it Base UI (1.10.0) reports the
+	// close as complete inside the closing commit, a path no browser takes,
+	// so give jsdom the browser's (with no running animation).
+	const prototype = Element.prototype as {
+		getAnimations?: () => Animation[];
+	};
+	prototype.getAnimations = () => [];
+	try {
+		renderPalette( commands( perform ) );
+		const { input } = await openWithShortcut();
+		await userEvent.type( input, 'pay' );
+		await userEvent.keyboard( '{Enter>3}{/Enter}' );
+		await waitFor( () => expect( perform ).toHaveBeenCalledTimes( 1 ) );
+		expect( screen.queryByRole( 'dialog' ) ).toBeNull();
+		expect( openWhenPerformed ).toEqual( [ false ] );
+	} finally {
+		delete prototype.getAnimations;
+	}
 } );
 
 test( 'clicking a command performs it once and closes', async () => {
