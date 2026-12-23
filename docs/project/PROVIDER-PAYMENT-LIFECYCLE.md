@@ -261,10 +261,19 @@ WooCommerce writes an order without a database transaction. The post storage wri
 - The provider order identity of the trusted cursor is added before its track, because a track without it is refused.
 - A kept track without its provider order identity is taken as one of the current attempt. The answer must still name that attempt.
 - On the capture-only path nothing on the order names the track, so a confirmed capture is put into the queue before it is recorded and taken out with it. A full queue is left as it is.
-- The hourly sweep schedules the check of a queue that has none (at most 50 orders of the last 48 hours, whatever their status or payment method). It does so only while UPayments can be asked. The lost check counts as a run of the cycle, stored and read back before the new one is scheduled, so the cycle cap also ends checks that are always cut off, and an order that cannot be saved gets no new check.
+- The hourly sweep schedules the check of a queue that has none (at most 50 orders of the last 48 hours, whatever their status or payment method). It does so only while UPayments can be asked. The lost check counts as a run of the cycle, stored and read back before the new one is scheduled, so the cycle cap also ends checks that are always cut off, and an order that cannot be saved gets no new check. When a plugin refuses only the save with the paid status, WooCommerce has sent its emails although the payment is not recorded; the capture-only path then takes the track out of the queue on a fresh copy of the order, so the payment is not run again.
 - A new Charge attempt (`CheckoutOrchestrator::record_new_attempt()`) is stored in two saves when the order has an earlier one: first the list of earlier provider order identities with the plan of each (`AttemptPlan`), then the new identity, its amount and its plan. The current identity is updated in place, never deleted and inserted, so the order always names an attempt and always knows the earlier ones. The payment page is returned only after the second save; a stop before it leaves a Charge that nobody can pay. A capture completes a plan that a stop left in part.
 
 A stop before the notification is kept equals a notification that never arrived.
+
+### A track that leaves the order without an answer
+
+An order names one current track. A track that is replaced or cleared before UPayments gave a final answer can be a second real payment, so it moves to the capture-only queue first, saved before anything that replaces it. A capture found there is noted once as an additional payment (`record_unapplied_capture()`), or completes an order that is still unpaid.
+
+- `queue_other_notification()` does this for the unverified cursor, wherever it is cleared, reset or replaced (`clear_reconciliation()`, `reset_attempt_cursor_state()`, `recheck_trusted_cursor()`, `remember_unverified_cursor()`), and before a payment is recorded. Callers name the track they have just settled; only that one, and the paid track, are dropped. The clearing functions read the stored order again, because another process can have kept a notification while the payment was being recorded.
+- `queue_current_attempt()` also moves the trusted track of the current attempt when a capture of an earlier attempt takes its place, unless UPayments has given it a final result that is not a capture.
+- The queue keeps its bounds (three tracks, four runs per track, eight per cycle). A track that is evicted leaves the generic note.
+- Left out on purpose: a refunded order, because no capture is recorded on it; a session lookup or an authenticated answer that does not bind, because it settles exactly that track; and `reconcile_order()` for a trusted track without its provider order identity, which current code never writes.
 
 ### Missing or refused credentials
 

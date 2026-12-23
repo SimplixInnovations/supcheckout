@@ -239,6 +239,22 @@ final class InterruptedCheckoutTest extends TestCase {
         self::assertSame('', \wc_get_order(self::ID)->get_meta(self::PRIOR));
     }
 
+    /** Also when a stopped checkout has already put the current attempt into the list. */
+    public function test_the_list_of_earlier_attempts_is_short_and_names_each_once(): void {
+        $this->new_order('old', false, false);
+        foreach (range(1, 8) as $number) {
+            $this->start_payment('attempt-' . $number, null);
+        }
+        self::assertSame(array('attempt-3', 'attempt-4', 'attempt-5', 'attempt-6', 'attempt-7'), \wc_get_order(self::ID)->get_meta(self::PRIOR));
+
+        \SUPCheckout_Test_Lost_Callback_Order::$writes_left = 1;
+        $this->start_payment('stopped', null);
+        $this->a_minute_later();
+        self::assertContains('attempt-8', \wc_get_order(self::ID)->get_meta(self::PRIOR));
+        $this->start_payment('attempt-9', null);
+        self::assertSame(array('attempt-4', 'attempt-5', 'attempt-6', 'attempt-7', 'attempt-8'), \wc_get_order(self::ID)->get_meta(self::PRIOR));
+    }
+
     /** After Finalize a value can still be under its old name only. It leaves once the new name has it. */
     public function test_an_order_id_that_only_has_its_old_name_is_never_missing(): void {
         $write = 0;

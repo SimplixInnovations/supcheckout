@@ -32,6 +32,8 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     public static $throw_at_save = null;
     /** @var list<int> Orders another plugin stops from being saved. */
     public static $refuse_save = array();
+    /** @var bool Whether another plugin stops every save that would change the status of an order. */
+    public static $refuse_status = false;
     /** @var bool Whether add_order_note() throws, as a failing comment hook does. */
     public static $notes_throw = false;
 
@@ -107,7 +109,7 @@ final class SUPCheckout_Test_Lost_Callback_Order {
             throw new RuntimeException('a hook failed');
         }
         $id = $this->state['id'];
-        if (in_array($id, self::$refuse_save, true)) {
+        if (in_array($id, self::$refuse_save, true) || (self::$refuse_status && $this->state['status'] !== self::$saved[$id]['status'])) {
             return $id;
         }
         if (self::$saves_left !== null && --self::$saves_left < 0) {
@@ -252,6 +254,7 @@ function supcheckout_test_reset_lost_callback() {
     SUPCheckout_Test_Lost_Callback_Order::$saves = 0;
     SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = null;
     SUPCheckout_Test_Lost_Callback_Order::$refuse_save = array();
+    SUPCheckout_Test_Lost_Callback_Order::$refuse_status = false;
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Lost_Callback_Store();
     $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new SUPCheckout_Test_Lost_Callback_WC();
     $GLOBALS['supcheckout_test_cron'] = array();
@@ -275,7 +278,9 @@ if (!function_exists('wp_schedule_single_event')) {
 }
 if (!function_exists('wp_unschedule_event')) {
     function wp_unschedule_event($timestamp, $hook, $args = array()) {
-        unset($GLOBALS['supcheckout_test_cron'][$hook . json_encode($args)]);
+        if (SUPCheckout_Test_Lost_Callback_Order::write()) {
+            unset($GLOBALS['supcheckout_test_cron'][$hook . json_encode($args)]);
+        }
         return true;
     }
 }

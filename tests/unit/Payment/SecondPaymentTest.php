@@ -1,0 +1,331 @@
+<?php
+
+namespace Simplixi\SUPCheckout\Tests\Payment;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
+
+require_once dirname(__DIR__, 2) . '/support/one-order-store.php';
+
+/**
+ * A customer paid twice. The notification of one payment is kept because UPayments could not be
+ * asked about it, and then the other payment is recorded. The kept one must still be checked:
+ * the order stays paid once and the merchant is told once about the second payment.
+ */
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
+final class SecondPaymentTest extends TestCase {
+    use OneOrderStore;
+
+    private const SECONDARY_EVENT = 'simplixpay_upayments_reconcile_secondary[' . self::ID . ']';
+
+    /** @var bool|null Whether the second notification was stored; null when it came before the test. */
+    private $was_kept = null;
+
+    /** Name => what happened before, and how the payment that is recorded first is recorded. */
+    private function first_payment(string $name): callable {
+        $notify = function (string $source, string $track = 'track-1', string $requested = 'attempt-1') {
+            return function () use ($source, $track, $requested) { $this->notify($track, $requested, $source); };
+        };
+        switch ($name) {
+            case 'notification of an earlier attempt':
+                $this->charge_again('attempt-2');
+                $this->notify('track-2', 'attempt-2');
+                $this->captured('track-1', 'attempt-1');
+                return $notify('webhook');
+            case 'return of the customer to an earlier attempt':
+                $this->charge_again('attempt-2');
+                $this->notify('track-2', 'attempt-2');
+                $this->captured('track-1', 'attempt-1');
+                return $notify('browser');
+            case 'queued check of an earlier attempt':
+                $this->charge_again('attempt-2');
+                $this->notify('track-1', 'attempt-1');
+                $this->notify('track-2', 'attempt-2');
+                $this->captured('track-1', 'attempt-1');
+                $this->at(2);
+                return static function () { PaymentLifecycle::reconcile_secondary(self::ID); };
+            case 'session lookup of an earlier attempt':
+                $this->know_the_session();
+                $this->charge_again('attempt-2');
+                $this->notify('track-2', 'attempt-2');
+                $this->captured('track-1', 'attempt-1');
+                $this->at(60);
+                return static function () { PaymentLifecycle::recover_lost_callback(self::ID); };
+            case 'second try on the same payment page':
+                $this->notify('track-2', 'attempt-1');
+                $this->captured('track-1', 'attempt-1');
+                return $notify('webhook');
+            case 'the kept notification has no order ID':
+                $this->charge_again('attempt-2');
+                $this->notify('track-2', 'attempt-2');
+                unset(\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'][self::UNVERIFIED_REQUESTED]);
+                $this->captured('track-1', 'attempt-1');
+                return $notify('webhook');
+            case 'kept without a Secret Key':
+                $this->charge_again('attempt-2');
+                \WC()->gateway->hmacSecret = '';
+                $this->notify('track-2', 'attempt-2');
+                self::assertSame('attempt-2', $this->saved()['meta']['_supcheckout_notice_unanswered_v1'], 'the order is held');
+                \WC()->gateway->hmacSecret = 'test-hmac-secret';
+                $this->captured('track-1', 'attempt-1');
+                return $notify('webhook');
+            case 'the current attempt was not paid yet':
+                $this->charge_again('attempt-2');
+                $this->answers['track-2'] = array('attempt-2', null, false);
+                $this->notify('track-2', 'attempt-2');
+                self::assertSame('track-2', $this->saved()['meta'][self::TRUSTED]);
+                $this->captured('track-1', 'attempt-1');
+                return $notify('webhook');
+            case 'the current attempt had a decline that is not final':
+                $this->charge_again('attempt-2');
+                $this->answers['track-2'] = array('attempt-2', 'NOT CAPTURED', false);
+                $this->notify('track-2', 'attempt-2');
+                $this->captured('track-1', 'attempt-1');
+                return $notify('webhook');
+            case 'a notification while an earlier attempt is recorded':
+                $this->charge_again('attempt-2');
+                $this->captured('track-1', 'attempt-1');
+                $this->while_it_is_recorded($notify('webhook', 'track-2', 'attempt-2'));
+                return $notify('webhook');
+            case 'a notification while the same page is recorded':
+                $this->captured('track-1', 'attempt-1');
+                $this->while_it_is_recorded($notify('webhook', 'track-2'));
+                return $notify('webhook');
+            case 'another notification is kept during the check':
+                $this->captured('track-1', 'attempt-1');
+                $this->during_the_check_of('track-1', $notify('webhook', 'track-2'));
+                return $notify('webhook');
+        }
+        throw new \LogicException($name);
+    }
+
+    public static function first_payments(): array {
+        $cases = array();
+        foreach (array(
+            'notification of an earlier attempt', 'return of the customer to an earlier attempt',
+            'queued check of an earlier attempt', 'session lookup of an earlier attempt',
+            'second try on the same payment page', 'the kept notification has no order ID', 'kept without a Secret Key',
+            'the current attempt was not paid yet', 'the current attempt had a decline that is not final',
+            'another notification is kept during the check',
+            'a notification while an earlier attempt is recorded', 'a notification while the same page is recorded',
+        ) as $name) {
+            $cases[$name . ', posts'] = array($name, false);
+            $cases[$name . ', HPOS'] = array($name, true);
+        }
+        return $cases;
+    }
+
+    /** Runs $then once, while UPayments is being asked about $track. */
+    private function during_the_check_of(string $track, callable $then): void {
+        $then = $this->and_see_whether_it_is_kept($then);
+        $answer = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($answer, $track, &$then) {
+            if ($then !== null && substr($url, -strlen('/' . $track)) === '/' . $track) {
+                list($run, $then) = array($then, null);
+                $run();
+            }
+            return $answer($url);
+        };
+    }
+
+    /** Another process works while WooCommerce sends the emails of the first payment. */
+    private function while_it_is_recorded(callable $then): void {
+        $then = $this->and_see_whether_it_is_kept($then);
+        $count = \SUPCheckout_Test_Lost_Callback_Order::$on_complete;
+        \SUPCheckout_Test_Lost_Callback_Order::$on_complete = static function ($order) use ($count, $then) {
+            if ($count !== null) {
+                $count($order);
+            }
+            $then();
+        };
+    }
+
+    private function and_see_whether_it_is_kept(callable $notify): callable {
+        $this->was_kept = false;
+        return function () use ($notify) {
+            $notify();
+            $this->was_kept = strpos(json_encode($this->saved()['meta']), 'track-2') !== false;
+        };
+    }
+
+    private function requested_of(string $name): string {
+        return strpos($name, 'same') !== false || strpos($name, 'during the check') !== false ? 'attempt-1' : 'attempt-2';
+    }
+
+    private function second_payment_notes(): array {
+        return array_values(preg_grep('/additional payment/', $this->saved()['notes']));
+    }
+
+    #[DataProvider('first_payments')]
+    public function test_the_second_payment_is_noted_once(string $name, bool $hpos): void {
+        $this->fresh_store($hpos);
+        $emails = 0;
+        \SUPCheckout_Test_Lost_Callback_Order::$on_complete = static function () use (&$emails) { $emails++; };
+        $record = $this->first_payment($name);
+        $record();
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with'], implode(' | ', $this->saved()['notes']));
+
+        $this->captured('track-2', $this->requested_of($name));
+        $this->nine_hours_pass();
+
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with'], 'one payment is recorded');
+        self::assertSame('payment-track-1', $this->saved()['transaction_id']);
+        self::assertSame('track-1', $this->saved()['meta'][self::TRUSTED]);
+        self::assertSame(1, $emails);
+        $notes = $this->second_payment_notes();
+        self::assertCount(1, $notes);
+        self::assertStringContainsString('payment ID payment-track-2', $notes[0]);
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** The ordinary case: the other payment page was never paid. */
+    #[DataProvider('first_payments')]
+    public function test_a_second_page_that_was_not_paid_leaves_no_word(string $name, bool $hpos): void {
+        $this->fresh_store($hpos);
+        $record = $this->first_payment($name);
+        $record();
+        $notes = $this->saved()['notes'];
+
+        $this->answers['track-2'] = array($this->requested_of($name), 'NOT CAPTURED', true);
+        $this->nine_hours_pass();
+
+        self::assertSame($notes, $this->saved()['notes']);
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+    }
+
+    /**
+     * UPayments sends a notification once. A server that stops before it has kept it leaves only
+     * the other payment, as if the notification had never arrived.
+     */
+    private static function both_known_from(string $name): int {
+        switch ($name) {
+            case 'queued check of an earlier attempt':
+            case 'session lookup of an earlier attempt':
+                return 0;
+            case 'second try on the same payment page':
+                return 3;
+            default:
+                return 2;
+        }
+    }
+
+    /** Whatever the server had written when it stopped, both payments are found by themselves. */
+    #[DataProvider('first_payments')]
+    public function test_both_payments_are_found_wherever_the_server_stops(string $name, bool $hpos): void {
+        $wrong = array();
+        $write = 0;
+        do {
+            $this->fresh_store($hpos);
+            $record = $this->first_payment($name);
+            \SUPCheckout_Test_Lost_Callback_Order::$writes_left = $write;
+            $record();
+            $was_stopped = \SUPCheckout_Test_Lost_Callback_Order::$writes_left === 0;
+            \SUPCheckout_Test_Lost_Callback_Order::$writes_left = null;
+            $this->captured('track-2', $this->requested_of($name));
+            $this->nine_hours_pass();
+            // A stop between the paid status and the payment ID leaves the ID to the second payment.
+            preg_match_all('/payment ID (payment-track-[12])/', implode(' ', $this->second_payment_notes()), $found);
+            $known = array_filter(array_merge(array($this->saved()['transaction_id']), $found[1]));
+            sort($known);
+            $is_known = $this->was_kept === null ? $write >= self::both_known_from($name) : $this->was_kept;
+            $expected = $is_known ? array('payment-track-1', 'payment-track-2') : array_unique($known);
+            if ($known !== $expected || count($this->saved()['completed_with']) > 1) {
+                $wrong[$write] = array($this->saved()['completed_with'], $known);
+            }
+            $write++;
+        } while ($was_stopped);
+
+        self::assertGreaterThan(5, $write);
+        self::assertSame(array(), $wrong, 'stopped after write => recorded, noted');
+    }
+
+    /** The queue holds three tracks: the merchant is told about the one that leaves it. */
+    public function test_a_full_queue_tells_the_merchant_about_the_dropped_check(): void {
+        $this->fresh_store(false);
+        $this->charge_again('attempt-2');
+        foreach (array('track-7', 'track-8', 'track-9') as $track) {
+            $this->notify($track, 'attempt-1');
+        }
+        $this->at(1);
+        $this->notify('track-2', 'attempt-2');
+        $this->captured('track-1', 'attempt-1');
+        $this->notify('track-1', 'attempt-1');
+
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+        self::assertSame(array('track-8', 'track-9', 'track-2'), array_column($this->saved()['meta'][self::QUEUE], 'track'));
+        self::assertCount(1, preg_grep('/dropped some queued/', $this->saved()['notes']));
+    }
+
+    public function test_the_track_that_is_recorded_is_not_queued(): void {
+        $this->fresh_store(false);
+        $this->notify('track-1', 'attempt-1');
+        $this->captured('track-1', 'attempt-1');
+        $this->at(2);
+        $this->run_due_events();
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** UPayments has already said that the current attempt was not paid. */
+    public function test_a_final_decline_is_not_checked_again(): void {
+        $this->fresh_store(false);
+        $this->charge_again('attempt-2');
+        $this->answers['track-2'] = array('attempt-2', 'NOT CAPTURED', true);
+        $this->notify('track-2', 'attempt-2');
+        $this->captured('track-1', 'attempt-1');
+        $this->notify('track-1', 'attempt-1');
+
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** SUPCheckout records nothing on a refunded order, so there is nothing to ask for it. */
+    public function test_a_refunded_order_queues_nothing(): void {
+        $this->fresh_store(false);
+        $this->notify('track-2', 'attempt-1');
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['status'] = 'refunded';
+        $this->at(2);
+        $this->run_due_events();
+
+        self::assertArrayNotHasKey(self::UNVERIFIED, $this->saved()['meta']);
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+    }
+
+    /** The order went to another gateway while it had a confirmed and an unconfirmed track. */
+    public function test_an_order_that_changed_its_gateway_keeps_both_tracks(): void {
+        $this->fresh_store(false);
+        $this->answers['track-1'] = array('attempt-1', null, false);
+        $this->notify('track-1', 'attempt-1');
+        $saved = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID];
+        $saved['meta'][self::UNVERIFIED] = 'track-2';
+        $saved['meta'][self::UNVERIFIED_REQUESTED] = 'attempt-1';
+        $saved['payment_method'] = 'cod';
+        unset($saved);
+        $this->at(2);
+        $this->run_due_events();
+
+        self::assertSame(array('track-1', 'track-2'), array_column($this->saved()['meta'][self::QUEUE], 'track'));
+        self::assertArrayHasKey(self::SECONDARY_EVENT, $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** Another plugin's hook fails while the kept track is put aside: the payment is recorded all the same. */
+    public function test_a_failing_hook_does_not_stop_the_payment(): void {
+        foreach (array(2, 3) as $save) {
+            $this->fresh_store(false);
+            $this->charge_again('attempt-2');
+            $this->notify('track-2', 'attempt-2');
+            $this->captured('track-1', 'attempt-1');
+            \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = \SUPCheckout_Test_Lost_Callback_Order::$saves + $save;
+            $this->notify('track-1', 'attempt-1');
+            self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+        }
+    }
+}

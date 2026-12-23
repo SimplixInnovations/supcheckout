@@ -700,7 +700,7 @@ final class PaymentLifecycle {
         if ($state === 'fall_back' || $state === 'unanswered') {
             // The session may name another track, so this one keeps no cursor or re-check.
             if (!self::trusted_cursor_present($order) && self::unverified_cursor_matches($order, $track_id)) {
-                self::clear_reconciliation($order);
+                self::clear_reconciliation($order, $track_id);
             }
             if ($claim['note_owed'] && !self::callback_note_written($order) && self::no_callback_known($order)) {
                 $order->update_meta_data(self::NO_CALLBACK_NOTED_META, ChargeLookup::NOTE_PENDING);
@@ -946,11 +946,8 @@ final class PaymentLifecycle {
         // a second real payment, so it is checked on the capture-only path and
         // never touches the paid order's cursors.
         if (self::is_verified_capture($order)) {
-            foreach (array('UPayments_TrackID', self::TRUSTED_TRACK_META) as $paid_track_key) {
-                $paid_track = Keys::read_order_meta($order, $paid_track_key);
-                if (is_string($paid_track) && $paid_track !== '' && hash_equals($paid_track, (string) $track_id)) {
-                    return self::outcome('captured', 'already_verified');
-                }
+            if (self::is_paid_track($order, (string) $track_id)) {
+                return self::outcome('captured', 'already_verified');
             }
             return self::process_secondary_capture($gateway, $order, $track_id, $requested_order_id, $source);
         }
@@ -1042,11 +1039,8 @@ final class PaymentLifecycle {
                 || $unverified_requested === null
                 || !hash_equals($current_requested, $unverified_requested)
             ) {
-                if ($track_id !== null && $unverified_requested !== null) {
-                    // The customer started a new attempt; the earlier one may still capture.
-                    self::enqueue_secondary($order, $track_id, $unverified_requested);
-                }
                 if ($track_id !== null || $unverified_requested !== null) {
+                    // The customer started a new attempt; the earlier one may still capture.
                     self::reset_attempt_cursor_state($order);
                 }
                 self::log('reconcile_missing_cursor', 'warning');
@@ -1066,12 +1060,6 @@ final class PaymentLifecycle {
         $trusted = self::parse_track_id(Keys::read_order_meta($order, self::TRUSTED_TRACK_META));
         if ($trusted !== null) {
             self::enqueue_replaced_attempt($order, $trusted, Keys::read_order_meta($order, self::TRUSTED_REQUESTED_META));
-        } else {
-            self::enqueue_secondary(
-                $order,
-                Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META),
-                Keys::read_order_meta($order, self::UNVERIFIED_REQUESTED_META)
-            );
         }
         self::reset_attempt_cursor_state($order);
         self::log('reconcile_gateway_changed');
@@ -1138,7 +1126,7 @@ final class PaymentLifecycle {
                 if (method_exists($order, 'update_meta_data')) {
                     self::settle_callback_note($order);
                 }
-                self::clear_reconciliation($order);
+                self::clear_reconciliation($order, $track_id);
             }
 
             UnpaidOrderHold::record($order, $reason);
@@ -1183,10 +1171,10 @@ final class PaymentLifecycle {
                 return self::outcome('unchanged', 'fresh_order_preflight_failed');
             }
             if (self::is_verified_capture($fresh_order)) {
-                self::clear_reconciliation($fresh_order);
                 // Paid by another track between verification and the lock. A different
                 // verified capture is a second charge: record it for manual refund.
                 $duplicate_payment_id = self::verified_capture_payment_id($verification);
+                self::clear_reconciliation($fresh_order, $duplicate_payment_id !== null || !empty($verification['terminal']) ? $track_id : null);
                 if ($duplicate_payment_id !== null
                     && !hash_equals((string) $fresh_order->get_transaction_id(), $duplicate_payment_id)
                 ) {
@@ -1217,7 +1205,7 @@ final class PaymentLifecycle {
             $refusal = RenewalOrder::capture_refusal($fresh_order, $rebound);
             if ($refusal !== null) {
                 self::note_refused_renewal($fresh_order, $rebound['transaction'], $refusal);
-                self::clear_reconciliation($fresh_order);
+                self::clear_reconciliation($fresh_order, $track_id);
                 return self::outcome('unchanged', $refusal);
             }
 
@@ -1239,13 +1227,17 @@ final class PaymentLifecycle {
                     // earlier attempt may still capture, so its track is queued first
                     // (this worker already holds the order lock enqueue_secondary() asks for).
                     self::enqueue_replaced_attempt($fresh_order, $existing_track, $existing_requested);
-                    self::reset_attempt_cursor_state($fresh_order);
+                    self::reset_attempt_cursor_state($fresh_order, $track_id);
                     $existing_track = '';
                 } elseif ($existing_track !== $track_id) {
                     self::log('trusted_cursor_conflict', 'warning');
                     return self::outcome('unchanged', 'trusted_cursor_conflict');
                 }
             }
+
+            // Another notification of this attempt was kept meanwhile. Before the payment is
+            // recorded, because a server that stops then leaves a paid order nobody checks.
+            self::queue_other_notification($fresh_order, $track_id);
 
             $transaction = $rebound['transaction'];
             $classification = (string) $rebound['classification'];
@@ -1295,7 +1287,7 @@ final class PaymentLifecycle {
                 $fresh_order->delete_meta_data(self::SWEEP_PARKED_META);
                 $captured = self::apply_captured($gateway, $fresh_order, $transaction);
                 if ($captured) {
-                    self::clear_reconciliation($fresh_order);
+                    self::clear_reconciliation($fresh_order, $track_id);
                     self::log('captured');
                     return self::outcome('captured', 'captured');
                 }
@@ -1438,21 +1430,20 @@ final class PaymentLifecycle {
             // A new successful Charge attempt rewrote UPayments_order_id. The old
             // trusted cursor was authoritative only for that prior unpaid attempt.
             self::enqueue_replaced_attempt($order, $trusted, $trusted_requested);
-            self::reset_attempt_cursor_state($order);
+            self::reset_attempt_cursor_state($order, $track_id);
         } else {
             $unverified_requested = Keys::read_order_meta($order, self::UNVERIFIED_REQUESTED_META);
             if (is_string($unverified_requested) && $unverified_requested !== ''
                 && !hash_equals($unverified_requested, $current_requested)
             ) {
-                // Its lookup never succeeded, so it may be a capture nobody has seen.
-                self::enqueue_secondary($order, Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META), $unverified_requested);
-                self::reset_attempt_cursor_state($order);
+                self::reset_attempt_cursor_state($order, $track_id);
             }
         }
 
         // Unverified callback routing evidence is replaceable by a later locally
-        // preflighted callback for the same current provider order identity. It can
-        // never overwrite a trusted cursor for that same attempt.
+        // preflighted callback for the same current provider order identity, and then checked
+        // from the queue. It can never overwrite a trusted cursor for that same attempt.
+        self::queue_other_notification($order, $track_id);
         Keys::update_order_meta($order, self::UNVERIFIED_TRACK_META, $track_id);
         Keys::update_order_meta($order, self::UNVERIFIED_REQUESTED_META, $current_requested);
         // A callback has arrived for this order: the sweep's "no callback received"
@@ -1789,6 +1780,9 @@ final class PaymentLifecycle {
             $is_payable = !$gateway_switched && !self::is_verified_capture($fresh_order)
                 && ($existing_payment_id === '' || hash_equals($existing_payment_id, $payment_id));
             $was_queued = $is_payable && self::queue_proven_track($fresh_order, $track_id, $requested_order_id);
+            if ($is_payable && self::queue_current_attempt($fresh_order, $track_id)) {
+                $fresh_order = wc_get_order($order_id);
+            }
             // Saved together with the capture that is recorded below.
             ChargeLookup::resolve($fresh_order, $requested_order_id);
 
@@ -1819,9 +1813,17 @@ final class PaymentLifecycle {
             Keys::update_order_meta($fresh_order, self::TRUSTED_REQUESTED_META, $requested_order_id);
             Keys::update_order_meta($fresh_order, self::PROVIDER_RESULT_META, 'CAPTURED');
             if ($was_queued) {
-                self::unqueue_track($fresh_order, $track_id, $requested_order_id);
+                // A notification that arrived while the payment was recorded joins the queue first.
+                $stored = self::stored_order($fresh_order);
+                if (self::queue_other_notification($stored, $track_id)) {
+                    $stored = self::stored_order($fresh_order);
+                }
+                self::unqueue_track($fresh_order, self::secondary_pending($stored), $track_id, $requested_order_id);
             }
-            self::clear_reconciliation($fresh_order);
+            self::clear_reconciliation($fresh_order, $track_id);
+            if ($was_queued) {
+                self::unqueue_unsaved_payment($fresh_order, $track_id, $requested_order_id);
+            }
             self::log('secondary_captured');
             return self::outcome('captured', 'secondary_captured');
         } catch (\Throwable $e) {
@@ -1857,16 +1859,29 @@ final class PaymentLifecycle {
         return true;
     }
 
-    /** The caller saves the order. */
-    private static function unqueue_track($order, $track_id, $requested_order_id) {
+    /** Stores the queue $pending without this track. The caller saves the order. */
+    private static function unqueue_track($order, array $pending, $track_id, $requested_order_id) {
         $own = array(array('track' => $track_id, 'requested' => $requested_order_id));
-        $left = array_values(array_filter(self::secondary_pending($order), static function ($entry) use ($own) {
+        $left = array_values(array_filter($pending, static function ($entry) use ($own) {
             return !self::secondary_entry_in($entry, $own);
         }));
         if ($left === array()) {
             Keys::delete_order_meta($order, self::SECONDARY_PENDING_META);
         } else {
             Keys::update_order_meta($order, self::SECONDARY_PENDING_META, $left);
+        }
+    }
+
+    /**
+     * Another plugin let every save through except the one with the paid status. WooCommerce
+     * has sent its emails all the same, so the payment is not run a second time.
+     */
+    private static function unqueue_unsaved_payment($order, $track_id, $requested_order_id) {
+        $stored = self::stored_order($order);
+        $pending = self::secondary_pending($stored);
+        if (self::secondary_entry_in(array('track' => $track_id, 'requested' => $requested_order_id), $pending)) {
+            self::unqueue_track($stored, $pending, $track_id, $requested_order_id);
+            $stored->save();
         }
     }
 
@@ -1885,7 +1900,8 @@ final class PaymentLifecycle {
      *
      * The lost check counts as a run of the queue's cycle and must be stored first. So checks
      * that are always cut off end at the cycle cap, and an order that another plugin stops from
-     * being saved gets none: its payment may send its emails although it is not recorded.
+     * being saved gets none: its payment may send its emails although it is not recorded. When
+     * only the paid status is refused, unqueue_unsaved_payment() has emptied the queue.
      *
      * @param int $order_id WooCommerce order ID.
      * @return void
@@ -1995,6 +2011,68 @@ final class PaymentLifecycle {
             return;
         }
         self::enqueue_secondary($order, $track_id, $requested_order_id, $captured ? 'retry' : 'pending');
+    }
+
+    /**
+     * A payment of an earlier attempt is about to be recorded and takes over the cursors. The
+     * customer may have paid the current attempt too, so its tracks go to the queue first.
+     * Runs under the order lock.
+     *
+     * @return bool Whether the queue changed. It was saved on another copy of the order.
+     */
+    private static function queue_current_attempt($order, $paid_track) {
+        try {
+            $trusted = self::parse_track_id(Keys::read_order_meta($order, self::TRUSTED_TRACK_META));
+            $has_trusted = $trusted !== null && !hash_equals($paid_track, $trusted);
+            if ($has_trusted) {
+                self::enqueue_replaced_attempt($order, $trusted, Keys::read_order_meta($order, self::TRUSTED_REQUESTED_META));
+            }
+            return self::queue_other_notification($order, $paid_track) || $has_trusted;
+        } catch (\Throwable $e) {
+            // Another plugin's hook failed. The payment is recorded all the same.
+            self::log('current_attempt_not_queued', 'warning');
+            return true;
+        }
+    }
+
+    /**
+     * Moves the track of a kept notification to the capture-only queue, before something else
+     * takes its place or its cursor is deleted. UPayments gave no answer about it, so it can
+     * be a second real payment, which the merchant must hear about. Nothing is recorded on a
+     * refunded order, so nothing is queued for it.
+     *
+     * @param object      $order         Order.
+     * @param string|null $settled_track The track that is being settled, which needs no check.
+     * @return bool Whether there was such a track.
+     */
+    private static function queue_other_notification($order, $settled_track) {
+        $track_id = self::parse_track_id(Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META));
+        if ($track_id === null || $track_id === $settled_track || self::is_refunded($order)
+            || (self::is_verified_capture($order) && self::is_paid_track($order, $track_id))
+        ) {
+            return false;
+        }
+        $requested = self::parse_generic_identifier(Keys::read_order_meta($order, self::UNVERIFIED_REQUESTED_META), 255);
+        // A server that stopped between the two rows: only one of the current attempt is kept.
+        self::enqueue_secondary($order, $track_id, $requested === null ? Keys::read_order_meta($order, 'UPayments_order_id') : $requested);
+        return true;
+    }
+
+    /** The order as it is stored now: another process may have kept a notification meanwhile. */
+    private static function stored_order($order) {
+        StoredObject::forget($order);
+        $stored = wc_get_order((int) $order->get_id());
+        return is_object($stored) ? $stored : $order;
+    }
+
+    private static function is_paid_track($order, $track_id) {
+        foreach (array('UPayments_TrackID', self::TRUSTED_TRACK_META) as $key) {
+            $paid_track = Keys::read_order_meta($order, $key);
+            if (is_string($paid_track) && $paid_track !== '' && hash_equals($paid_track, $track_id)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function enqueue_secondary($order, $track_id, $requested_order_id, $kind = 'retry') {
@@ -2476,7 +2554,7 @@ final class PaymentLifecycle {
             // The saved card was charged without the customer, so nobody waits for an answer.
             // RenewalSettlement asks again; the order stays as it is until the result is final.
             $order->save();
-            self::clear_reconciliation($order);
+            self::clear_reconciliation($order, $track_id);
             return self::outcome('unchanged', 'renewal_not_final');
         }
         $shown = $classification === ProviderResult::CANCELLED ? 'cancelled' : 'failed';
@@ -2500,7 +2578,7 @@ final class PaymentLifecycle {
             self::park_from_sweep($order, $track_id);
         }
         if ($is_final || (method_exists($order, 'is_paid') && $order->is_paid())) {
-            self::clear_reconciliation($order);
+            self::clear_reconciliation($order, $track_id);
         } else {
             self::recheck_trusted_cursor($order, self::NEGATIVE_RECHECK_REASON, $track_id);
         }
@@ -2516,7 +2594,7 @@ final class PaymentLifecycle {
      */
     private static function settle_refund($order, $track_id, $already_noted) {
         self::park_from_sweep($order, $track_id);
-        self::clear_reconciliation($order);
+        self::clear_reconciliation($order, $track_id);
         if (!$already_noted && method_exists($order, 'add_order_note')) {
             $order->add_order_note(
                 sprintf(
@@ -2569,6 +2647,7 @@ final class PaymentLifecycle {
      * of its own when nothing new is scheduled.
      */
     private static function recheck_trusted_cursor($order, $reason, $track_id) {
+        self::queue_other_notification(self::stored_order($order), $track_id);
         $has_unverified = false;
         foreach (array(self::UNVERIFIED_TRACK_META, self::UNVERIFIED_REQUESTED_META) as $key) {
             $has_unverified = $has_unverified || Keys::read_order_meta($order, $key) !== '';
@@ -2713,10 +2792,18 @@ final class PaymentLifecycle {
             && $created->getTimestamp() > $due - ReconciliationSweep::LOOKBACK_SECONDS;
     }
 
-    private static function clear_reconciliation($order) {
+    /**
+     * Ends the checks of the current attempt.
+     *
+     * @param mixed       $order         Order.
+     * @param string|null $settled_track The track that needs no further check. Any other kept one is queued.
+     * @return void
+     */
+    private static function clear_reconciliation($order, $settled_track = null) {
         if (!is_object($order) || !method_exists($order, 'get_id')) {
             return;
         }
+        self::queue_other_notification(self::stored_order($order), $settled_track);
         self::unschedule_reconciliation($order);
         if (method_exists($order, 'delete_meta_data')) {
             Keys::delete_order_meta($order, self::UNVERIFIED_TRACK_META);
@@ -2732,10 +2819,19 @@ final class PaymentLifecycle {
         }
     }
 
-    private static function reset_attempt_cursor_state($order) {
+    /**
+     * Forgets the cursors of an attempt the customer has replaced. The caller has queued the
+     * trusted track, if it had one.
+     *
+     * @param mixed       $order         Order.
+     * @param string|null $settled_track The track that needs no check of its own.
+     * @return void
+     */
+    private static function reset_attempt_cursor_state($order, $settled_track = null) {
         if (!is_object($order) || !method_exists($order, 'get_id') || !method_exists($order, 'delete_meta_data')) {
             return;
         }
+        self::queue_other_notification(self::stored_order($order), $settled_track);
         self::unschedule_reconciliation($order);
         Keys::delete_order_meta($order, self::TRUSTED_TRACK_META);
         Keys::delete_order_meta($order, self::TRUSTED_REQUESTED_META);

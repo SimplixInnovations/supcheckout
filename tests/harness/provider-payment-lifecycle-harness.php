@@ -385,6 +385,7 @@ namespace {
 
     require_once __DIR__ . '/../../src/Takeover/TakeoverState.php';
     require_once __DIR__ . '/../../src/Takeover/Keys.php';
+    require_once __DIR__ . '/../../src/Takeover/StoredObject.php';
     require_once __DIR__ . '/../../src/Payment/ProviderResult.php';
     require_once __DIR__ . '/../../src/Payment/StatusRateGate.php';
     require_once __DIR__ . '/../../src/Payment/OrderLock.php';

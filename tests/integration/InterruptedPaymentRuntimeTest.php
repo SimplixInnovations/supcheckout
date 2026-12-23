@@ -124,6 +124,10 @@ $is_kept = static function ($order_id) {
     return false;
 };
 
+$is_kept_in_queue = static function ($order_id) {
+    return !in_array(Keys::read_order_meta(wc_get_order($order_id), '_simplixpay_upayments_secondary_pending_v1'), array('', array()), true);
+};
+
 // Each case prepares an order and returns what the server stops in, and the paid track.
 $cases = array(
     'the notification of a payment' => static function ($id) use (&$answers, $transaction, $notify) {
@@ -268,6 +272,76 @@ foreach (array(array('monthly', 'one_time'), array('one_time', 'monthly'), array
     }
     supcheckout_cert_assert(!$was_stopped && $write > 10, $name . ': the earlier page can be paid after a stop at any of ' . $write . ' points');
 }
+
+// The customer paid two pages. The notification of the current attempt is kept, because UPayments
+// could not be asked about it, and then the payment of the earlier attempt is recorded. Wherever
+// the server stops in that, both payments must be known in the end: one recorded, one noted.
+$was_stopped = true;
+for ($write = 0; $was_stopped && $write < 200; $write++) {
+    $new_request();
+    $order_id = $new_order();
+    $notify($order_id, "current-$order_id", "attempt-2-$order_id");
+    $answers["earlier-$order_id"] = $transaction($order_id, "earlier-$order_id", "attempt-1-$order_id", 'CAPTURED', true);
+    $new_request();
+    $completed = array();
+    $writes_left = $write;
+    $notify($order_id, "earlier-$order_id", "attempt-1-$order_id");
+    $was_stopped = $writes_left === 0;
+    $new_request();
+    $answers["current-$order_id"] = $transaction($order_id, "current-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
+    for ($i = 0; $i < 2; $i++) {
+        $run_events($order_id);
+        $new_request();
+        ReconciliationSweep::run();
+        $new_request();
+        $run_events($order_id);
+        $new_request();
+    }
+    $order = wc_get_order($order_id);
+    $notes = implode(' ', wp_list_pluck(wc_get_order_notes(array('order_id' => $order_id)), 'content'));
+    preg_match_all('/additional payment \(payment ID (\S+)\)/', $notes, $noted);
+    // A stop before the earlier payment is kept leaves only the one of the current attempt.
+    $known = array_filter(array_merge(array($order->get_transaction_id()), $noted[1]));
+    sort($known);
+    $both = array("payment-current-$order_id", "payment-earlier-$order_id");
+    $is_right = $known === $both || ($write < 2 && $known === array($both[0]));
+    if (!$is_right || !$order->is_paid() || count($completed) > 1 || $is_kept_in_queue($order_id)
+        || (!$was_stopped && ($order->get_transaction_id() !== $both[1] || count($completed) !== 1))
+    ) {
+        supcheckout_cert_assert(false, 'two payments: stopped after write ' . $write . ', the order is ' . $order->get_status() . ', completed ' . count($completed) . ' times, known ' . implode('/', $known));
+    }
+    $order->delete(true);
+}
+supcheckout_cert_assert(!$was_stopped && $write > 10, 'two payments: one recorded and the other noted once after a stop at any of ' . $write . ' points');
+
+// Another plugin refuses only the save with the paid status. WooCommerce has sent its emails by
+// then, so nothing runs the payment a second time.
+$new_request();
+$order_id = $new_order();
+$answers["refused-$order_id"] = $transaction($order_id, "refused-$order_id", "attempt-1-$order_id", 'CAPTURED', true);
+$transitions = 0;
+$count_transition = static function () use (&$transitions) { $transitions++; };
+$refuse_paid = static function ($order) use ($order_id) {
+    if ($order->get_id() === $order_id && array_key_exists('status', $order->get_changes())) {
+        throw new RuntimeException('Not saved.');
+    }
+};
+add_action('woocommerce_order_status_changed', $count_transition);
+add_action('woocommerce_before_order_object_save', $refuse_paid);
+$notify($order_id, "refused-$order_id", "attempt-1-$order_id");
+$transitions_before = $transitions;
+for ($i = 0; $i < 2; $i++) {
+    $new_request();
+    ReconciliationSweep::run();
+    $new_request();
+    $run_events($order_id);
+}
+remove_action('woocommerce_before_order_object_save', $refuse_paid);
+remove_action('woocommerce_order_status_changed', $count_transition);
+$new_request();
+supcheckout_cert_assert(!wc_get_order($order_id)->is_paid() && !$is_kept_in_queue($order_id), 'a payment whose status was refused leaves the queue');
+supcheckout_cert_assert($transitions === $transitions_before, 'a payment whose status was refused is not run again (' . $transitions_before . ' status emails)');
+wc_get_order($order_id)->delete(true);
 
 // A queue without its check gets a new one, but not on an order that another plugin stops from
 // being saved: its payment could send its emails every hour. Read from the database, because
