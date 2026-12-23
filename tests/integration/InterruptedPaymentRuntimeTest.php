@@ -553,6 +553,37 @@ foreach (array('opens another payment page', 'changes the payment method', 'chan
     }
 }
 
+// UPayments flags a KNET result as final while it can still become CAPTURED: the queue asks again.
+foreach (array('stays', 'changes') as $method) {
+    foreach (array(null, 'Processing', 'AUTHORIZED') as $result) {
+        $new_request();
+        $order_id = $new_order();
+        $start_payment($order_id, "earlier-$order_id", 'monthly');
+        $start_payment($order_id, "attempt-3-$order_id", 'one_time');
+        $captured = $transaction($order_id, "own-$order_id", "earlier-$order_id", 'CAPTURED', true);
+        $answers["own-$order_id"] = array('result' => $result) + $captured;
+        $completed = array();
+        $notify($order_id, "own-$order_id", "earlier-$order_id");
+        if ($method === 'changes') {
+            $new_request();
+            $order = wc_get_order($order_id);
+            $order->set_payment_method('cod');
+            $order->update_status('processing');
+        }
+        $answers["own-$order_id"] = $captured;
+        $new_request();
+        $run_events($order_id);
+        $new_request();
+        $order = wc_get_order($order_id);
+        $notes = implode(' ', wp_list_pluck(wc_get_order_notes(array('order_id' => $order_id)), 'content'));
+        $is_right = $method === 'stays'
+            ? $order->is_paid() && $order->get_transaction_id() === "payment-own-$order_id" && count($completed) === 1
+            : $order->get_payment_method() === 'cod' && $order->get_transaction_id() === '' && substr_count($notes, "payment-own-$order_id") === 1;
+        supcheckout_cert_assert($is_right && strpos($notes, 'final result') === false && !$is_kept_in_queue($order_id), 'a payment of an earlier page that UPayments answers with ' . wp_json_encode($result) . ' and the final flag is found by the next check, and the payment method ' . $method . '; notes: ' . $notes);
+        $order->delete(true);
+    }
+}
+
 // The customer pays again: the checkout asks for a new payment page while another process works.
 foreach (array('records the earlier payment', 'keeps an earlier notification', 'cancels the order', 'refunds the order') as $event) {
     $new_request();

@@ -2875,7 +2875,8 @@ namespace {
 
     // NT-4b: the customer pays again while the declined attempt is still being re-checked.
     // The new attempt's callback replaces the cursor; the old track moves to the
-    // capture-only window unless its result was final.
+    // capture-only window unless it was finally declined. PENDING can still be captured,
+    // whatever the flag says.
     foreach (array('FAILED', 'PENDING') as $nt_result) {
         foreach (array(false, true) as $nt_flag) {
             list($gateway, $order) = reset_fixture(++$nt_id);
@@ -2883,7 +2884,7 @@ namespace {
             $rotate($order, 'merchant-order-' . $nt_id . '-b');
             $nt_webhook($gateway, $order, $nt_tx($order, 'CAPTURED', true, 'track-second', 'pay-second'));
             same(array($order->get_transaction_id(), $c_queue_pairs($order)),
-                array('pay-second', $nt_flag ? '' : array(array('track' => 'track-first', 'requested' => 'merchant-order-' . $nt_id))),
+                array('pay-second', $nt_flag && $nt_result === 'FAILED' ? '' : array(array('track' => 'track-first', 'requested' => 'merchant-order-' . $nt_id))),
                 "NT-4b the first attempt's {$nt_result} track after a second attempt, final " . var_export($nt_flag, true));
         }
     }
