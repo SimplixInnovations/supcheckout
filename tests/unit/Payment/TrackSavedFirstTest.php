@@ -386,11 +386,30 @@ final class TrackSavedFirstTest extends TestCase {
         }
         \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'][self::QUEUE] = $queue;
         $this->captured('track-1', 'attempt-1');
+        $saves = \SUPCheckout_Test_Lost_Callback_Order::$saves;
         $this->notify('track-1', 'attempt-1');
 
+        self::assertSame(4, \SUPCheckout_Test_Lost_Callback_Order::$saves - $saves, 'one less: the queue is not saved');
         self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
         self::assertSame($queue, $this->saved()['meta'][self::QUEUE]);
         self::assertSame(array(), $this->saved()['notes']);
+    }
+
+    /** The check of the queue ends its own entry, together with the count of its runs. */
+    public function test_a_track_that_was_queued_before_is_left_to_its_own_check(): void {
+        $this->fresh_store(false);
+        $this->charge_again('attempt-2');
+        $this->notify('track-1', 'attempt-1');
+        $queue = $this->saved()['meta'][self::QUEUE];
+        $this->captured('track-1', 'attempt-1');
+        $this->notify('track-1', 'attempt-1');
+        self::assertSame($queue, $this->saved()['meta'][self::QUEUE]);
+
+        $this->at(60);
+        $this->run_due_events();
+
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
     }
 
     /** Another plugin's code fails while the track is put aside: the payment is still recorded. */
