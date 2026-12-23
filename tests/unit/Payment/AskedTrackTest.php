@@ -47,6 +47,9 @@ final class AskedTrackTest extends TestCase {
     /** @var int */
     private $emails = 0;
 
+    /** @var int */
+    private $calls_until_answer = 0;
+
     public static function paths(): array {
         $names = array(
             'notification', 'return of the customer', '60-second check', '60-second check of an answered track',
@@ -118,6 +121,26 @@ final class AskedTrackTest extends TestCase {
                 $requests = count($GLOBALS['supcheckout_test_http_calls']);
                 if ($GLOBALS['supcheckout_test_cron'] !== array() || $this->queued_tracks() !== array() || $requests > 18) {
                     $wrong[] = "$event, $answer: $requests requests";
+                }
+            }
+        }
+        self::assertSame(array(), $wrong);
+    }
+
+    /** UPayments has given its last word, so it is not asked again, also when the order has changed. */
+    #[DataProvider('paths')]
+    public function test_a_settled_track_is_not_asked_about_again(string $path): void {
+        $wrong = array();
+        foreach (array('nothing', 'new attempt', 'payment method changed') as $event) {
+            foreach (self::NO_PAYMENT as $answer) {
+                if ($path === 'session lookup' && $answer === 'final decline' && $event !== 'nothing') {
+                    // The lookup only learns that the order has changed, so the queue asks once more.
+                    continue;
+                }
+                $this->run_cell($path, $event, $answer, 1);
+                $later = array_slice($GLOBALS['supcheckout_test_http_calls'], $this->calls_until_answer);
+                if (preg_grep('#/track-1$#', array_column($later, 'url')) !== array()) {
+                    $wrong[] = "$event, $answer";
                 }
             }
         }
@@ -236,6 +259,7 @@ final class AskedTrackTest extends TestCase {
                 return $upayments($url);
             }
             $is_asked = true;
+            $this->calls_until_answer = count($GLOBALS['supcheckout_test_http_calls']);
             $response = $upayments($url);
             if ($answer === 'another amount') {
                 $response['body'] = str_replace('10.000', '9.000', $response['body']);
