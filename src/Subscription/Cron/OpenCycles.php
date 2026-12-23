@@ -25,6 +25,10 @@ final class OpenCycles {
     public const PARENT_CHANGED = 'parent_changed';
     public const RENEWAL_ORDER = 'renewal_order';
     public const CLAIM_INCOMPLETE = 'claim_incomplete';
+    /** After the charge: UPayments answered about another payment. */
+    public const OTHER_PAYMENT = 'other_payment';
+    /** After the charge: UPayments took the money and the store could not record it. */
+    public const NOT_SAVED = 'not_saved';
 
     /** Holds made before any request. Every other reason, and none, counts as maybe sent. */
     private const NEVER_SENT = array(
@@ -149,7 +153,7 @@ final class OpenCycles {
      * @param array<string, mixed> $row Claim row.
      * @return bool True only when this cycle certainly sent no request.
      */
-    private static function was_never_sent(array $row): bool {
+    public static function was_never_sent(array $row): bool {
         return (string) $row['state'] === CycleClaim::STATE_HELD
             && empty($row['dispatched_gmt'])
             && empty($row['track_id'])
@@ -233,8 +237,12 @@ final class OpenCycles {
      * @param array<string, mixed> $row   Held claim.
      * @return string
      */
-    private static function note($order, array $row): string {
-        $reason = self::was_never_sent($row) ? (string) $row['hold_reason'] : self::RESULT_UNKNOWN;
+    public static function note($order, array $row): string {
+        $reason = (string) $row['hold_reason'];
+        $is_sent = !self::was_never_sent($row);
+        if ($is_sent && !in_array($reason, array(self::OTHER_PAYMENT, self::NOT_SAVED), true)) {
+            $reason = self::RESULT_UNKNOWN;
+        }
         if ($reason === self::COPIES_DIFFER && BillingStateDivergence::is_recorded($order)) {
             return __('This automatic renewal is on hold and no charge was sent. The billing dates or the status saved by SUPCheckout and by the official UPayments plugin were different during a switch or a rollback, so the customer may already have paid. Check the UPayments dashboard. SUPCheckout does not continue by itself.', 'supcheckout');
         }
@@ -251,11 +259,15 @@ final class OpenCycles {
         $sentences = array();
         if ($reason === self::RESULT_UNKNOWN) {
             $sentences[] = __('The result of an automatic renewal charge is not known, and SUPCheckout does not send it again. Before you collect this renewal, check the UPayments dashboard for the payment, so the customer is not charged twice.', 'supcheckout');
+        } elseif ($reason === self::OTHER_PAYMENT) {
+            $sentences[] = __('What UPayments says about an automatic renewal charge does not match this renewal, so SUPCheckout did not record a payment and does not send the charge again. Before you collect this renewal, check the UPayments dashboard for the payment, so the customer is not charged twice.', 'supcheckout');
+        } elseif ($reason === self::NOT_SAVED) {
+            $sentences[] = __('UPayments confirms that an automatic renewal was paid, but SUPCheckout could not save the payment. Do not collect this renewal again. Another plugin may have stopped the renewal order or this order from being saved.', 'supcheckout');
         } else {
             $sentences[] = __('This automatic renewal is on hold and no charge was sent. Collect it manually or send the customer a payment link.', 'supcheckout');
             $sentences[] = self::explanation($reason);
         }
-        if (!empty($row['renewal_order_id']) && ($reason === self::RESULT_UNKNOWN || wc_get_order((int) $row['renewal_order_id']) instanceof \WC_Order)) {
+        if (!empty($row['renewal_order_id']) && ($is_sent || wc_get_order((int) $row['renewal_order_id']) instanceof \WC_Order)) {
             /* translators: %s: order ID. */
             $sentences[] = sprintf(__('Renewal order: #%s.', 'supcheckout'), (string) $row['renewal_order_id']);
         }

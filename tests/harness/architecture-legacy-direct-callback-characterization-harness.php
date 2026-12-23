@@ -113,6 +113,7 @@ class WC_Order {
 
     public function get_id() { return $this->id; }
     public function get_currency() { return $this->currency; }
+    public function get_created_via() { return 'checkout'; }
     public function get_total() { return $this->total; }
     public function get_payment_method() { return $this->payment_method; }
     public function get_status() { return $this->status; }

@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Subscription\AutoDeductResultVerifier;
 use Simplixi\SUPCheckout\Subscription\Cron\CycleClaim;
 use Simplixi\SUPCheckout\Subscription\Cron\Scheduler;
+use Simplixi\SUPCheckout\Subscription\RenewalOrder;
+use Simplixi\SUPCheckout\Subscription\RenewalSettlement;
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
 use Simplixi\SUPCheckout\Subscription\Scheduling\LifecycleScheduler;
@@ -109,6 +111,29 @@ final class AutoDeductDispatchGateTest extends TestCase {
         self::assertSame(array(), array_filter($GLOBALS['supcheckout_test_wpdb_queries'], static function ($statement) {
             return strpos($statement, 'query ') === 0 && strpos($statement, 'billing_attempts') !== false;
         }), 'no claim is written');
+    }
+
+    /** Only a charge that was sent before is looked for, with one search per tick, and no report changes. */
+    public function test_the_store_is_only_searched_for_charges_that_were_sent_before(): void {
+        $hooks_before = count($GLOBALS['supcheckout_test_hook_calls']);
+        RenewalSettlement::register();
+        RenewalOrder::register();
+        $hooks = array_column(array_slice($GLOBALS['supcheckout_test_hook_calls'], $hooks_before), 1);
+        self::assertContains(RenewalSettlement::JOB, $hooks);
+        self::assertNotContains('woocommerce_reports_get_order_report_query', $hooks);
+
+        self::parent(self::PARENT_ID, self::legacy_meta());
+        $GLOBALS['supcheckout_test_wpdb_queries'] = array();
+        Scheduler::process();
+
+        $searches = array_values(array_filter($GLOBALS['supcheckout_test_wpdb_queries'], static function ($statement) {
+            return strpos($statement, 'next_verify_gmt') !== false;
+        }));
+        self::assertCount(1, $searches);
+        self::assertStringContainsString('(%d = 1 OR provider_order_id IS NOT NULL)', $searches[0]);
+        self::assertStringContainsString('"dispatching",', $searches[0]);
+        self::assertStringEndsWith(',0,25]}', $searches[0], 'not the charges of an earlier version');
+        self::assertSame(array(), $GLOBALS['supcheckout_as_calls']['scheduled']);
     }
 
     /** The switch is a literal: no filter, option, constant or setting can open it. */
@@ -507,6 +532,9 @@ final class AutoDeductDispatchGateTest extends TestCase {
                 $statement = $this->record('get_col', $prepared);
                 if (strpos($statement['query'], 'SELECT DISTINCT') === 0) {
                     return \supcheckout_test_enrollment_ids($statement);
+                }
+                if (strpos($statement['query'], 'SELECT cycle_key') === 0) {
+                    return array(); // Nothing was ever sent.
                 }
                 return CycleClaim::required_columns();
             }

@@ -342,7 +342,7 @@ The Store API (Blocks checkout) is WooCommerce's REST surface. SUPCheckout adds 
 ### AJAX and admin-post
 
 - No `wp_ajax_*` or `wp_ajax_nopriv_*` handler is registered.
-- No `admin_post_*` handler is registered.
+- No `admin_post_*` handler is registered, with one exception: `admin_post_supcheckout_renewal_review` (`RenewalReviewBox::handle`), the two buttons for a renewal that waits for the merchant. It needs a logged-in user with `manage_woocommerce` and `edit_shop_order` for that order, and a nonce for that one billing cycle. It asks UPayments for a payment status or closes the cycle; it never sends a charge, never marks a renewal as paid on the user's word, and redirects only to the order screen. There is no `admin_post_nopriv_*` handler. While automatic charges are blocked, its buttons are printed only for a cycle that this engine charged or held.
 
 ### Other request handlers (front end and wp-admin)
 

@@ -20,6 +20,10 @@ function supcheckout_test_reset_migration_admin() {
 }
 
 function current_user_can($capability, $object_id = null) {
+    // A test that sets the list of capabilities asks for exact ones.
+    if (isset($GLOBALS['supcheckout_test_caps'])) {
+        return in_array($capability, $GLOBALS['supcheckout_test_caps'], true);
+    }
     if (!empty($GLOBALS['supcheckout_test_subscription_presentation_active'])) {
         $GLOBALS['supcheckout_test_subscription_presentation']['capability_calls'][] = array($capability, $object_id);
         return $GLOBALS['supcheckout_test_subscription_presentation']['capability_allowed'] === true;
@@ -51,6 +55,12 @@ function add_submenu_page($parent_slug, $page_title, $menu_title, $capability, $
 }
 
 function check_admin_referer($action, $field) {
+    if (isset($GLOBALS['supcheckout_test_caps'])) {
+        if (!isset($_REQUEST[$field]) || $_REQUEST[$field] !== 'nonce:' . $action) {
+            throw new RuntimeException('nonce_invalid');
+        }
+        return 1;
+    }
     $GLOBALS['supcheckout_test_migration_admin']['nonce_checks'][] = array($action, $field);
     if ($GLOBALS['supcheckout_test_migration_admin']['nonce_valid'] !== true) {
         throw new RuntimeException('nonce_invalid');

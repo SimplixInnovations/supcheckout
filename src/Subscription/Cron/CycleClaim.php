@@ -33,8 +33,9 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  *   held          — Post-dispatch outcome is ambiguous or unsafe for
  *                   automatic retry. Never auto-released, except a hold that
  *                   certainly sent nothing (release_unsent_hold()).
- *   resolved      — Local renewal persisted and parent last_billed_at
- *                   advanced. Never auto-released.
+ *   resolved      — The cycle has ended: with a payment_id it was paid, and
+ *                   without one it was not and is not charged again. Never
+ *                   auto-released.
  *
  * Only `claimed` may be stale-reclaimed after a conservative threshold.
  * `dispatching`, `held`, and `resolved` never auto-expire.
@@ -826,6 +827,72 @@ class CycleClaim
     }
 
     /**
+     * Uses up one status check before UPayments is asked, so a process that ends in between
+     * can never ask without end, and two jobs never ask for the same check.
+     *
+     * @param int    $runs            Checks used up so far, as read.
+     * @param string $next_verify_gmt When to ask again if this check settles nothing.
+     */
+    public static function begin_check(string $cycle_key, string $owner_token, int $runs, string $next_verify_gmt): bool
+    {
+        return self::count_checks($cycle_key, $owner_token, $runs, $runs + 1, $next_verify_gmt);
+    }
+
+    /**
+     * Gives back a check from begin_check() for which UPayments was not asked.
+     *
+     * @param int    $runs            Checks used up, with this one.
+     * @param string $next_verify_gmt When to try it again.
+     */
+    public static function postpone_check(string $cycle_key, string $owner_token, int $runs, string $next_verify_gmt): bool
+    {
+        return self::count_checks($cycle_key, $owner_token, $runs, $runs - 1, $next_verify_gmt);
+    }
+
+    private static function count_checks(string $cycle_key, string $owner_token, int $from, int $to, string $next_verify_gmt): bool
+    {
+        return self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($from, $to, $next_verify_gmt, $cycle_key, $owner_token): int {
+            global $wpdb;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a compare-and-set in the plugin-owned billing-attempt journal.
+            return (int) $wpdb->query($wpdb->prepare(
+                "UPDATE %i
+                    SET verify_runs = %d,
+                        next_verify_gmt = %s,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s
+                      AND verify_runs = %d",
+                $table, $to, $next_verify_gmt, current_time('mysql', true), $cycle_key, $owner_token, self::STATE_DISPATCHING, $from
+            ));
+        });
+    }
+
+    /**
+     * Charges that should have been settled or held by now: their job was lost, or the worker
+     * ended before it could save the answer.
+     *
+     * @param string $before_gmt  MySQL datetime, GMT.
+     * @param int    $limit       Most rows to return.
+     * @param bool   $include_old Also charges of a version that did not record their order.
+     * @return list<string> Cycle keys, the oldest first.
+     */
+    public static function overdue_charges(string $before_gmt, int $limit, bool $include_old = true): array
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a bounded search of the plugin-owned billing-attempt journal for live state.
+        $keys = $wpdb->get_col($wpdb->prepare(
+            'SELECT cycle_key FROM %i WHERE state = %s AND COALESCE(next_verify_gmt, updated_gmt) < %s AND (%d = 1 OR provider_order_id IS NOT NULL) ORDER BY updated_gmt ASC LIMIT %d',
+            self::table_name(),
+            self::STATE_DISPATCHING,
+            $before_gmt,
+            $include_old ? 1 : 0,
+            $limit
+        ));
+        return array_values(array_map('strval', $keys));
+    }
+
+    /**
      * CAS transition: claimed → dispatching. Requires owner_token.
      * MUST be invoked BEFORE curl_exec().
      *
@@ -918,11 +985,10 @@ class CycleClaim
      * Acceptable from:
      *   - `dispatching` — NORMAL automatic resolution after the renewal is
      *                     saved AND parent `_upay_last_billed_at` is saved.
-     *                     This is the ONLY transition the current Scheduler
-     *                     performs into `resolved`.
-     *   - `held`        — Reserved for FUTURE manual reconciliation tooling
-     *                     (Phase 8C or later). The current Scheduler never
-     *                     performs this transition.
+     *                     Only RenewalSettlement does this, with the
+     *                     authenticated final status of the charge.
+     *   - `held`        — The same proof, found when a merchant asks for
+     *                     another check (RenewalReview).
      *
      * `claimed` is NOT in the source-state set. A normal automatic resolution
      * MUST originate from `dispatching`; resolution from `claimed` would
@@ -969,6 +1035,76 @@ class CycleClaim
             self::unpin($cycle_key, $owner_token);
         }
         return $updated;
+    }
+
+    /**
+     * Ends a cycle that took no money: UPayments refused the charge for good, or a person
+     * checked it. The row stays, `resolved` without a payment ID, so the cycle and its period
+     * are never charged again and the next one starts at the end of the period.
+     */
+    public static function mark_not_charged(string $cycle_key, string $owner_token): bool
+    {
+        $ended = self::write_after_charge($cycle_key, $owner_token, static function (string $table) use ($cycle_key, $owner_token): int {
+            global $wpdb;
+            $now_gmt = current_time('mysql', true);
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded transition of the plugin-owned billing-attempt journal.
+            return (int) $wpdb->query($wpdb->prepare(
+                "UPDATE %i
+                    SET state = %s,
+                        resolved_gmt = %s,
+                        updated_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state IN (%s, %s)
+                      AND payment_id IS NULL",
+                $table, self::STATE_RESOLVED, $now_gmt, $now_gmt, $cycle_key, $owner_token, self::STATE_DISPATCHING, self::STATE_HELD
+            ));
+        });
+        if ($ended) {
+            self::unpin($cycle_key, $owner_token);
+        }
+        return $ended;
+    }
+
+    /**
+     * A person closes a held cycle: its period then ends at the first due date to come, so
+     * nothing before that date is charged. Call it before mark_not_charged().
+     *
+     * @param string $period_end_gmt MySQL datetime, GMT.
+     */
+    public static function extend_held_period(string $cycle_key, string $owner_token, string $period_end_gmt): bool
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; an owner-token-guarded write to the plugin-owned billing-attempt journal.
+        return $wpdb->query($wpdb->prepare(
+            "UPDATE %i
+                    SET period_end_gmt = %s
+                    WHERE cycle_key = %s
+                      AND owner_token = %s
+                      AND state = %s",
+            self::table_for($cycle_key), $period_end_gmt, $cycle_key, $owner_token, self::STATE_HELD
+        )) !== false;
+    }
+
+    /**
+     * A person settled a history in which the period of an old charge cannot be read: such a
+     * charge counts as paid until this date.
+     *
+     * @param string $period_end_gmt MySQL datetime, GMT.
+     * @return bool False when the table could not be written.
+     */
+    public static function end_unreadable_periods(int $parent_id, string $period_end_gmt): bool
+    {
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Prepared inline; a write to the plugin-owned billing-attempt journal.
+        return $wpdb->query($wpdb->prepare(
+            "UPDATE %i
+                    SET period_end_gmt = %s
+                    WHERE parent_order_id = %d
+                      AND state = %s
+                      AND period_end_gmt IS NULL",
+            self::table_name(), $period_end_gmt, $parent_id, self::STATE_RESOLVED
+        )) !== false;
     }
 
     /**

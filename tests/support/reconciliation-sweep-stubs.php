@@ -22,6 +22,8 @@ function supcheckout_sweep_test_reset() {
         'follow_ups' => array(),
         // Times of the pending checks after a credential change.
         'credential_checks' => array(),
+        // Times of the pending run that goes on with them.
+        'credential_rests' => array(),
         // Arguments of the runs in progress ('lookups', 'credentials').
         'running' => array(),
         // Action Scheduler initialises at init:1; WooCommerce fires woocommerce_init at init:0.
@@ -50,6 +52,12 @@ if (!function_exists('wp_doing_cron')) {
     }
 }
 
+/** Where the pending actions of a kind of run are kept. */
+function supcheckout_sweep_test_kind(array $args) {
+    $kinds = array('lookups' => 'follow_ups', 'credentials' => 'credential_checks', 'credentials_rest' => 'credential_rests');
+    return count($args) === 1 && isset($kinds[$args[0]]) ? $kinds[$args[0]] : null;
+}
+
 if (!function_exists('as_get_scheduled_actions')) {
     /** The real one filters by status; without a status it returns finished actions too. */
     function as_get_scheduled_actions($args = array(), $return_format = OBJECT) {
@@ -57,7 +65,7 @@ if (!function_exists('as_get_scheduled_actions')) {
             throw new LogicException('unexpected query');
         }
         $test = $GLOBALS['supcheckout_sweep_test'];
-        $waiting = $args['args'] === array('lookups') ? $test['follow_ups'] : $test['credential_checks'];
+        $waiting = $test[supcheckout_sweep_test_kind($args['args'])];
         $running = array_intersect($test['running'], $args['args']);
         $status = isset($args['status']) ? $args['status'] : '';
         return array_keys($status === 'pending' ? $waiting : ($status === 'in-progress' ? $running : array_merge($waiting, $running)));
@@ -67,8 +75,8 @@ if (!function_exists('as_get_scheduled_actions')) {
 if (!function_exists('as_has_scheduled_action')) {
     /** Like the real one, true for a waiting action and for one in progress. */
     function as_has_scheduled_action($hook, $args = null, $group = '') {
-        if ($args === array('lookups') || $args === array('credentials')) {
-            $waiting = $GLOBALS['supcheckout_sweep_test'][$args[0] === 'lookups' ? 'follow_ups' : 'credential_checks'];
+        if (supcheckout_sweep_test_kind((array) $args) !== null) {
+            $waiting = $GLOBALS['supcheckout_sweep_test'][supcheckout_sweep_test_kind($args)];
             return $waiting !== array() || in_array($args[0], $GLOBALS['supcheckout_sweep_test']['running'], true);
         }
         $GLOBALS['supcheckout_sweep_test']['has_calls']++;
@@ -92,8 +100,8 @@ if (!function_exists('as_schedule_single_action')) {
         if ($hook !== 'supcheckout_reconciliation_sweep' || $group !== 'supcheckout') {
             throw new LogicException('unexpected action');
         }
-        if ($args === array('credentials')) {
-            $GLOBALS['supcheckout_sweep_test']['credential_checks'][] = (int) $timestamp;
+        if ($args === array('credentials') || $args === array('credentials_rest')) {
+            $GLOBALS['supcheckout_sweep_test'][supcheckout_sweep_test_kind($args)][] = (int) $timestamp;
             return 3000;
         }
         if ($args !== array('lookups')) {
@@ -107,6 +115,11 @@ if (!function_exists('as_schedule_single_action')) {
 if (!function_exists('as_unschedule_all_actions')) {
     function as_unschedule_all_actions($hook, $args = null, $group = '') {
         $GLOBALS['supcheckout_sweep_test']['unschedule_calls'][] = array((string) $hook, $args, (string) $group);
+        $kind = supcheckout_sweep_test_kind((array) $args);
+        if ($kind !== null) {
+            $GLOBALS['supcheckout_sweep_test'][$kind] = array();
+            return;
+        }
         $GLOBALS['supcheckout_sweep_test']['has_result'] = false;
     }
 }

@@ -179,17 +179,18 @@ final class DeactivationTest extends TestCase {
         self::assertSame(Identity::LEGACY_SUBSCRIPTION_HOOK, Deactivation::LEGACY_SUBSCRIPTION_HOOK);
     }
 
-    public function test_deactivation_deletes_only_the_throttle_marker(): void {
+    public function test_deactivation_deletes_only_the_two_times_of_the_sweep(): void {
         self::state(TakeoverState::CUT_OVER);
         self::operation(Operation::DONE);
         $GLOBALS['supcheckout_test_options'] += array(
             self::MARKER => time(),
+            'supcheckout_credentials_checked_since' => time(),
             'woocommerce_upayments_settings' => array('enabled' => 'yes'),
             'woocommerce_supcheckout_settings' => array('enabled' => 'yes'),
             'upayments_token_identity_secret_v2' => 'secret',
         );
         $before = $GLOBALS['supcheckout_test_options'];
-        unset($before[self::MARKER]);
+        unset($before[self::MARKER], $before['supcheckout_credentials_checked_since']);
 
         Deactivation::deactivate();
 
@@ -197,7 +198,7 @@ final class DeactivationTest extends TestCase {
         $writes = array_values(array_filter($GLOBALS['supcheckout_test_option_calls'], static function ($call) {
             return $call[0] !== 'get';
         }));
-        self::assertSame(array(array('delete', self::MARKER)), $writes, 'no other option is added, updated or deleted');
+        self::assertSame(array(array('delete', self::MARKER), array('delete', 'supcheckout_credentials_checked_since')), $writes, 'no other option is added, updated or deleted');
     }
 
     public function test_without_a_ready_action_scheduler_it_only_deletes_the_marker(): void {

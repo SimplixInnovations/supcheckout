@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Subscription;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Takeover\BackSync;
 use Simplixi\SUPCheckout\Takeover\CopyRemoval;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\OrderCopier;
@@ -50,6 +51,18 @@ final class BillingStateDivergence {
     }
 
     /**
+     * After a rollback SUPCheckout reads only the old names. On an order the rollback could not
+     * save, a value may be left under its new name, for example that the customer pays by hand.
+     * The clean-up names the order and moves the value once the order can be saved.
+     *
+     * @param \WC_Order $order Subscription parent.
+     * @return bool True while the store is rolled back and the order has such a value.
+     */
+    public static function has_value_left_behind($order) {
+        return TakeoverState::get()['status'] === TakeoverState::ROLLED_BACK && BackSync::is_unfilled($order, Keys::order_meta());
+    }
+
+    /**
      * @param \WC_Order $order Order.
      * @return bool True when a rollback or a takeover met a difference on this order.
      */
@@ -70,6 +83,52 @@ final class BillingStateDivergence {
         }
         $order->add_meta_data(self::RECORD_META, self::json(self::copies($order)));
         return true;
+    }
+
+    /**
+     * A person settled the difference: the value SUPCheckout reads now becomes the only one,
+     * and the record goes. In memory; the caller saves it and asks found() again.
+     *
+     * @param \WC_Order $order Order, under its lock.
+     * @return void
+     */
+    public static function settle($order) {
+        $order->delete_meta_data(self::RECORD_META);
+        foreach (self::FIELDS as $legacy) {
+            $value = Keys::read_order_meta($order, $legacy);
+            if (!is_scalar($value) || (string) $value === '') {
+                Keys::delete_order_meta($order, $legacy);
+                continue;
+            }
+            Keys::update_order_meta($order, $legacy, $value);
+            // After Finalize only the new name is written, and an old copy that differs is left.
+            foreach (array($legacy, Keys::order_meta()[$legacy]) as $name) {
+                if (OrderCopier::values($order, $name) !== array()) {
+                    $order->update_meta_data($name, $value);
+                }
+            }
+        }
+    }
+
+    /**
+     * What differs or differed, for the person who has to decide.
+     *
+     * @param \WC_Order $order Order.
+     * @return array<string, array{0: string, 1: string}> Old name of the value => as saved by the
+     *                                                   official plugin, as saved by SUPCheckout.
+     */
+    public static function described($order) {
+        $pairs = array_intersect_key(self::copies($order), array_flip(self::differing($order)));
+        foreach ((array) OrderCopier::values($order, self::RECORD_META) as $row) {
+            $recorded = is_string($row) ? json_decode($row, true) : null;
+            $pairs = (is_array($recorded) ? array_intersect_key($recorded, array_flip(self::FIELDS)) : array()) + $pairs;
+        }
+        return array_map(static function ($pair) {
+            return array(
+                is_array($pair) && isset($pair[0]) ? implode(', ', (array) $pair[0]) : '?',
+                is_array($pair) && isset($pair[1]) ? implode(', ', (array) $pair[1]) : '?',
+            );
+        }, $pairs);
     }
 
     /**

@@ -74,7 +74,7 @@ function wc_add_notice($message, $type) {
 }
 
 function wp_timezone() {
-    return new DateTimeZone('UTC');
+    return new DateTimeZone(isset($GLOBALS['supcheckout_test_timezone']) ? $GLOBALS['supcheckout_test_timezone'] : 'UTC');
 }
 
 function wc_get_account_endpoint_url($endpoint) {

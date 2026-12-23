@@ -223,6 +223,22 @@ final class SetupChecksTest extends TestCase {
         }
     }
 
+    /** Nothing was recorded since, and this run got no verdict: only the old refusal is known. */
+    public function test_an_old_refusal_of_our_own_request_is_told_as_an_old_one(): void {
+        $now = PreflightFixtures::NOW;
+        $no_verdict = array('availability' => static function () { return array('result' => 'cooldown'); });
+        foreach (array(array(), array('valid_at' => $now - 200000), array('failed_at' => $now - 200000, 'failures' => 3, 'reason' => 'mismatch')) as $record) {
+            foreach (array(86399 => 'own_requests_first', 86400 => 'own_requests_unknown', 199999 => 'own_requests_unknown') as $age => $code) {
+                $check = self::signature_check($record, array(SigningDiagnostics::REJECTED_OPTION => array('at' => $now - $age, 'clock_skew' => 0)), $no_verdict);
+
+                self::assertSame(array('skipped', $code, array()), array($check['result'], $check['code'], $check['data']), (string) $age);
+                self::assertStringNotContainsString('not affect', $check['message']);
+                self::assertSame($code === 'own_requests_unknown', strpos($check['message'], gmdate('Y-m-d H:i', $now - $age) . ' UTC') !== false);
+                self::assertSame($code === 'own_requests_unknown', strpos($check['message'], 'does not know whether') !== false);
+            }
+        }
+    }
+
     /** While UPayments refuses our own requests, payments are affected: no text here may say otherwise. */
     public function test_a_refused_or_unsigned_request_of_our_own_comes_first(): void {
         $now = PreflightFixtures::NOW;

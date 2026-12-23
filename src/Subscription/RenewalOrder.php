@@ -5,7 +5,9 @@ namespace Simplixi\SUPCheckout\Subscription;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
+use Simplixi\SUPCheckout\Payment\ProviderResult;
 use Simplixi\SUPCheckout\Payment\StatusVerifier;
+use Simplixi\SUPCheckout\Subscription\Cron\CycleHistory;
 use Simplixi\SUPCheckout\Takeover\Keys;
 
 /**
@@ -34,6 +36,68 @@ final class RenewalOrder {
         // After WooCommerce, which gives the customer these capabilities at 10.
         add_filter('user_has_cap', array(self::class, 'customer_capabilities'), 20, 3);
         add_filter('woocommerce_analytics_is_test_order', array(self::class, 'is_no_sale'), 10, 2);
+        add_action('woocommerce_order_status_on-hold_to_processing', array(self::class, 'send_new_order_email'), 20, 2);
+        add_action('woocommerce_order_status_on-hold_to_completed', array(self::class, 'send_new_order_email'), 20, 2);
+        // While charges are blocked the reports stay as they are.
+        if (AutoDeductResultVerifier::can_verify_success()) {
+            add_filter('woocommerce_reports_get_order_report_query', array(self::class, 'leave_out_of_reports'));
+        }
+    }
+
+    /**
+     * WooCommerce tells the store about a new order when it becomes on-hold. A renewal order
+     * starts that way without an email, so the store is told when it is paid. WooCommerce
+     * itself sends this email only once per order, and never from on-hold.
+     *
+     * @param mixed $order_id Order ID.
+     * @param mixed $order    Order.
+     * @return void
+     */
+    public static function send_new_order_email($order_id, $order = null) {
+        if (!self::is_renewal($order)) {
+            return;
+        }
+        try {
+            $emails = WC()->mailer()->get_emails();
+            $email = isset($emails['WC_Email_New_Order']) ? $emails['WC_Email_New_Order'] : null;
+            if ($email instanceof \WC_Email_New_Order) {
+                $email->trigger($order_id, $order);
+            }
+        } catch (\Throwable $e) {
+            // The payment is being saved: an email must not stop it.
+            wc_get_logger()->warning('The New order email of a renewal could not be sent.', array('source' => 'upayments-cron', 'order_id' => $order->get_id()));
+        }
+    }
+
+    /**
+     * WooCommerce > Reports counts on-hold orders as sales and has no filter for one order,
+     * only for its whole query, which reads the posts or, since WooCommerce 11.1, the order
+     * tables. A query of any other form is left as it is.
+     *
+     * @param mixed $query SQL clauses by name.
+     * @return mixed
+     */
+    public static function leave_out_of_reports($query) {
+        if (!is_array($query) || !isset($query['from'], $query['where']) || !is_string($query['where'])
+            || !is_string($query['from']) || preg_match('/ AS (posts|orders)\s*\z/', $query['from'], $alias) !== 1
+        ) {
+            return $query;
+        }
+        global $wpdb;
+        $waiting = $alias[1] === 'posts'
+            ? $wpdb->prepare(
+                " AND NOT (posts.post_status = 'wc-on-hold' AND EXISTS (SELECT 1 FROM %i AS renewal WHERE renewal.post_id = posts.ID AND renewal.meta_key = '_created_via' AND renewal.meta_value = %s))",
+                $wpdb->prefix . 'postmeta',
+                self::CREATED_VIA
+            )
+            : $wpdb->prepare(
+                " AND NOT (orders.status = 'wc-on-hold' AND EXISTS (SELECT 1 FROM %i AS renewal WHERE renewal.order_id = orders.id AND renewal.created_via = %s))",
+                $wpdb->prefix . 'wc_order_operational_data',
+                self::CREATED_VIA
+            );
+        // In place: WooCommerce joins the clauses in their order.
+        $query['where'] .= $waiting;
+        return $query;
     }
 
     /**
@@ -97,10 +161,117 @@ final class RenewalOrder {
     /**
      * @param mixed $order Order.
      * @return bool
-     * @phpstan-assert-if-true \WC_Order $order
+     * @phpstan-assert-if-true =\WC_Order $order
      */
-    private static function is_renewal($order) {
+    public static function is_renewal($order) {
         return $order instanceof \WC_Order && $order->get_created_via() === self::CREATED_VIA;
+    }
+
+    /**
+     * @param mixed $order Order.
+     * @return bool A renewal order whose charge has no final result yet.
+     */
+    public static function is_waiting($order) {
+        return self::is_renewal($order) && $order->has_status(self::STATUS);
+    }
+
+    /**
+     * @param mixed $order Order.
+     * @return bool A renewal order that was closed without a payment.
+     */
+    public static function is_closed($order) {
+        return self::is_renewal($order) && $order->has_status(array('failed', 'cancelled'));
+    }
+
+    /**
+     * @param mixed $order Order.
+     * @return bool A renewal order that WooCommerce still lets a payment complete.
+     */
+    public static function can_be_paid($order) {
+        return self::is_waiting($order) || self::is_closed($order) || (self::is_renewal($order) && $order->has_status('pending'));
+    }
+
+    /**
+     * Why a capture must not pay this order now. The saved card was charged without the
+     * customer, so nobody waits for the result: it has to be final beyond doubt, and the
+     * payment must belong to no other order. The order stays as it is; RenewalSettlement asks
+     * UPayments again and tells the merchant.
+     *
+     * Once the cycle has ended nobody asks again. A payment that UPayments reports then is
+     * recorded as on any other order, so that it is not lost.
+     *
+     * @param mixed                $order  Order, read under its lock.
+     * @param array<string, mixed> $result A bound StatusVerifier result.
+     * @return string|null Reason code. Null for every order that waits for no settlement.
+     */
+    public static function capture_refusal($order, array $result) {
+        if ($result['classification'] !== ProviderResult::CAPTURED || !self::is_renewal($order) || !self::has_open_cycle($order)) {
+            return null;
+        }
+        if ($result['terminal'] !== true) {
+            return 'renewal_not_final';
+        }
+        $is_used = self::is_payment_used($result['transaction']['payment_id'], $order->get_id());
+        if ($is_used === null) {
+            return 'renewal_not_final';
+        }
+        return $is_used ? 'renewal_other_payment' : null;
+    }
+
+    /**
+     * Keeps the track of an answer that UPayments bound to this order, for the next question
+     * about it: when the answer to the charge was lost, nothing else has the track. In a save
+     * of its own, because the caller removes the copy that the notification left. A track that
+     * is already recorded stays.
+     *
+     * @param \WC_Order $order    Renewal order, read under its lock.
+     * @param string    $track_id Track.
+     * @return bool Whether the saved order has a track now. WooCommerce reports no failed save.
+     */
+    public static function keep_track($order, $track_id) {
+        if ((string) Keys::read_order_meta($order, 'UPayments_TrackID') !== '') {
+            return true;
+        }
+        try {
+            Keys::update_order_meta($order, 'UPayments_TrackID', $track_id);
+            $order->save();
+            $saved = wc_get_order($order->get_id());
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return $saved instanceof \WC_Order && (string) Keys::read_order_meta($saved, 'UPayments_TrackID') !== '';
+    }
+
+    /**
+     * @param \WC_Order $order Renewal order.
+     * @return bool True while the charge of this order can still be settled.
+     */
+    private static function has_open_cycle($order) {
+        if (!self::can_be_paid($order)) {
+            return false;
+        }
+        foreach (CycleHistory::of((int) Keys::read_order_meta($order, 'UPayments_ParentOrderID'))->open as $claim) {
+            if ((int) $claim['renewal_order_id'] === $order->get_id()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param string $payment_id UPayments payment ID.
+     * @param int    $order_id   The renewal order it should belong to.
+     * @return bool|null True when another order has it. Null when the search gave no answer.
+     */
+    public static function is_payment_used($payment_id, $order_id) {
+        $ids = wc_get_orders(array(
+            'limit' => 2,
+            'return' => 'ids',
+            'type' => 'shop_order',
+            'payment_method' => Keys::payment_method_query(),
+            'transaction_id' => $payment_id,
+        ));
+        return is_array($ids) ? array_diff(array_map('intval', $ids), array($order_id)) !== array() : null;
     }
 
     /** @return string A new provider order ID, unique to one charge. */

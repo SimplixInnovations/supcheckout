@@ -130,20 +130,97 @@ final class TakeoverDivergenceHoldTest extends TestCase {
     }
 
     #[DataProvider('interruptions')]
-    public function test_the_hold_survives_an_interrupted_rollback(string $step): void {
+    public function test_the_hold_survives_an_interrupted_rollback(string $step, array $copies): void {
         $store = self::cut_over_for_real();
-        self::set_copies(array(self::BILLED => null, self::NEW_BILLED => '2026-01-05 00:00:00'));
+        self::set_copies($copies);
 
         self::roll_back($store, $step);
         self::roll_back($store);
 
         self::assertCount(1, \WC_Order::$saved[self::PARENT]['meta'][self::RECORD], 'recorded once');
         self::use_table($store, 'legacy');
+        self::now('2026-02-10 00:00:00');
         self::assert_held_for_good();
     }
 
+    /** The clean-up alone cannot see a status that differs: the saved list has to be read again. */
     public static function interruptions(): array {
-        return array('orders synced' => array('orders_synced'), 'rechecked' => array('rechecked'), 'rolled back' => array('rolled_back'), 'copies removed' => array('copies_removed'));
+        $cases = array();
+        foreach (array('orders_synced', 'rechecked', 'rolled_back', 'copies_removed') as $step) {
+            $cases[$step . ', the only date is in SUPCheckout'] = array($step, array(self::BILLED => null, self::NEW_BILLED => '2026-01-05 00:00:00'));
+            $cases[$step . ', cancelled in SUPCheckout only'] = array($step, array('_supcheckout_subscription_status' => 'cancelled'));
+        }
+        return $cases;
+    }
+
+    /** A second takeover and rollback, after which other values differ. */
+    public function test_a_second_difference_is_recorded_next_to_the_first(): void {
+        $store = self::cut_over_for_real();
+        self::set_copies(array(self::NEW_BILLED => '2026-02-05 00:00:00'));
+        self::roll_back($store);
+        self::cut_over_again($store);
+        self::set_copies(array('_supcheckout_subscription_status' => 'cancelled'));
+
+        self::roll_back($store, 'rolled_back');
+        self::roll_back($store);
+
+        self::assertSame(array(
+            '{"_upay_last_billed_at":[["2026-01-01 00:00:00"],["2026-02-05 00:00:00"]]}',
+            '{"_upay_subscription_status":[["active"],["cancelled"]]}',
+        ), \WC_Order::$saved[self::PARENT]['meta'][self::RECORD]);
+        self::use_table($store, 'legacy');
+        self::assert_held_for_good();
+    }
+
+    /**
+     * MG1: the store is rolled back and an order could not be saved, so one of its values is
+     * left under the new name only. The engine reads the old names and would not see it.
+     */
+    #[DataProvider('left_values')]
+    public function test_an_order_with_a_value_left_under_its_new_name_is_not_charged(string $legacy, string $value): void {
+        $store = self::cut_over_for_real();
+        self::set_copies(array($legacy => null, Keys::order_meta()[$legacy] => $value));
+        self::with_takeover_order(static function ($order) use ($store) {
+            $order->lose_saves = PHP_INT_MAX;
+            return (new Rollback($store, self::official_is_off()))->run();
+        });
+        self::assertSame('rolled_back', TakeoverState::get()['status']);
+        self::use_table($store, 'legacy');
+        self::now('2026-02-10 00:00:00');
+
+        self::assertSame('held', \supcheckout_test_renew_gate_open(self::PARENT));
+        self::assertSame(array(), $GLOBALS['supcheckout_test_http_calls'], 'not even the card lookup');
+
+        // The clean-up is repeated and moves the value to its old name.
+        self::roll_back($store);
+        \supcheckout_test_renew_gate_open(self::PARENT);
+        self::assertSame(array($value), \WC_Order::$saved[self::PARENT]['meta'][$legacy]);
+        self::assertCount($value === 'yes' || $legacy === '_upay_subscription_status' ? 0 : 1, \supcheckout_test_auto_deduct_posts());
+    }
+
+    public static function left_values(): array {
+        return array(
+            'the customer pays by hand' => array('UPayments_AutoDeduction', 'yes'),
+            'the subscription is cancelled' => array('_upay_subscription_status', 'cancelled'),
+            'the plan' => array('_upay_subscription_plan', 'monthly'),
+        );
+    }
+
+    /** The rollback leaves it after the engine has checked the order and before the charge. */
+    public function test_a_value_left_after_the_claim_stops_the_charge(): void {
+        $store = self::cut_over_for_real();
+        self::roll_back($store);
+        self::use_table($store, 'legacy');
+        CutoverTest::state('rolled_back');
+        $eligible = new \ReflectionMethod(\Simplixi\SUPCheckout\Subscription\Cron\Scheduler::class, 'parent_still_eligible_for_dispatch');
+        $check = static function () use ($eligible) {
+            return $eligible->invoke(null, \wc_get_order(self::PARENT), '10.000', 'KWD', '12345678', 'card-A');
+        };
+        self::assertTrue($check());
+
+        self::set_copies(array('UPayments_AutoDeduction' => null, '_supcheckout_auto_deduction' => 'yes'));
+
+        self::assertFalse($check());
     }
 
     /** A hold made after a new switch, whose two copies are equal. */

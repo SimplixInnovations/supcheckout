@@ -100,6 +100,9 @@ parameters:
         - src/Subscription/RenewalCardBaseline.php
         - src/Subscription/RenewalCardCapture.php
         - src/Subscription/RenewalOrder.php
+        - src/Subscription/RenewalReview.php
+        - src/Subscription/RenewalReviewBox.php
+        - src/Subscription/RenewalSettlement.php
         - src/Subscription/SchedulerBootstrap.php
         - src/Subscription/Scheduling/ActionSchedulerBridge.php
         - src/Subscription/Scheduling/DueParentWorker.php

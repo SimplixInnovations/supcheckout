@@ -28,6 +28,8 @@ require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductPayload.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/AutoDeductResultVerifier.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/BillingStateDivergence.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalOrder.php';
+require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalSettlement.php';
+require_once dirname(__DIR__, 3) . '/src/Subscription/RenewalReviewBox.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/ActionSchedulerBridge.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/HistoricalEnrollment.php';
 require_once dirname(__DIR__, 3) . '/src/Subscription/Scheduling/DueParentWorker.php';
@@ -43,6 +45,8 @@ use Simplixi\SUPCheckout\Subscription\BillingStateDivergence;
 use Simplixi\SUPCheckout\Subscription\CycleEconomics;
 use Simplixi\SUPCheckout\Subscription\RenewalCardAuthority;
 use Simplixi\SUPCheckout\Subscription\RenewalOrder;
+use Simplixi\SUPCheckout\Subscription\RenewalReviewBox;
+use Simplixi\SUPCheckout\Subscription\RenewalSettlement;
 use Simplixi\SUPCheckout\Subscription\Scheduling\ActionSchedulerBridge;
 use Simplixi\SUPCheckout\Subscription\Scheduling\DueParentWorker;
 use Simplixi\SUPCheckout\Subscription\Scheduling\HistoricalEnrollment;
@@ -100,7 +104,8 @@ class Scheduler
         $current_hook = Keys::cron_hook(self::CRON_HOOK);
         if (!$enabled) {
             foreach ($hooks as $hook) {
-                if (wp_next_scheduled($hook)) {
+                // A charge that was sent before is followed to its end (RenewalSettlement).
+                if (wp_next_scheduled($hook) && !RenewalSettlement::has_open_charge()) {
                     wp_clear_scheduled_hook($hook);
                 }
             }
@@ -113,6 +118,8 @@ class Scheduler
         DueParentWorker::register();
         LifecycleScheduler::register();
         RenewalOrder::register();
+        RenewalSettlement::register();
+        RenewalReviewBox::register();
     }
 
     /**
@@ -218,6 +225,9 @@ class Scheduler
 
             if (!$gateway || $gateway->get_option('enable_subscriptions') !== 'yes') {
                 $logger->info('Subscriptions disabled or gateway unavailable', $context);
+                if (CycleClaim::schema_ready()) {
+                    RenewalSettlement::queue_lost();
+                }
                 return;
             }
 
@@ -228,6 +238,9 @@ class Scheduler
                 );
                 return;
             }
+
+            // First, so that nothing below can keep it from a charge that was sent.
+            RenewalSettlement::queue_lost();
 
             // R4: bounded historical enrollment feeder. This tick must not
             // enumerate the full historical order population. Action Scheduler
@@ -331,6 +344,17 @@ class Scheduler
         };
 
         try {
+            // Before any other value is read: one of them may be missing here. No claim is made,
+            // because the clean-up of the rollback names the order and moves the value.
+            if (BillingStateDivergence::has_value_left_behind($order)) {
+                self::set_outcome(self::OUTCOME_HELD);
+                $logger->warning(
+                    'The rollback could not finish this order yet, so no renewal is charged.',
+                    $context + ['order_id' => $order->get_id()]
+                );
+                return;
+            }
+
             $isAutoDeductionOrder = Keys::read_order_meta($order, 'UPayments_AutoDeduction') === 'yes' ? true : false;
             // Preserve historical empty status as 'active' for compatibility.
             $subscriptionStatus = Keys::read_order_meta($order, '_upay_subscription_status') ?: 'active';
@@ -366,8 +390,22 @@ class Scheduler
                 return;
             }
 
+            // ---- One open cycle per parent ----
+            // Read before the card lookup: a cycle that waits or is held must not
+            // ask UPayments for the cards every hour.
             try {
-                $next_billing_date = BillingDates::next_due($order, (string) $subscriptionPlan, $subscriptionInterval);
+                $history = CycleHistory::of((int) $order->get_id());
+            } catch (\RuntimeException $e) {
+                self::set_outcome(self::OUTCOME_PRE_DISPATCH_NO_ATTEMPT);
+                $logger->error(
+                    'The billing history cannot be read; no auto-deduct POST.',
+                    $context + ['order_id' => $order->get_id()]
+                );
+                return;
+            }
+
+            try {
+                $next_billing_date = $history->next_due($order, (string) $subscriptionPlan, $subscriptionInterval);
             } catch (\UnexpectedValueException $e) {
                 $logger->warning(
                     'The billing dates or the plan cannot be read; no auto-deduct POST.',
@@ -384,25 +422,6 @@ class Scheduler
                 return;
             }
 
-            // ---- One open cycle per parent ----
-            // Checked before the card lookup: a cycle that waits or is held must not
-            // ask UPayments for the cards every hour.
-            $history = null;
-            try {
-                $history = CycleHistory::of((int) $order->get_id());
-            } catch (\RuntimeException $e) {
-                self::set_outcome(self::OUTCOME_PRE_DISPATCH_NO_ATTEMPT);
-                $logger->error(
-                    'The billing history cannot be read; no auto-deduct POST.',
-                    $context + ['order_id' => $order->get_id()]
-                );
-                return;
-            }
-            // A new period never starts inside one that is paid. The dates of the parent can
-            // be edited; the period that a claim recorded cannot.
-            if ($history->paid_until !== null && $history->paid_until > $next_billing_date->getTimestamp()) {
-                $next_billing_date = (new \DateTime('@' . $history->paid_until))->setTimezone($next_billing_date->getTimezone());
-            }
             $cycle_due_gmt = CycleClaim::format_gmt_datetime($next_billing_date);
             // next_due() has proven that the plan moves a date forward.
             $period_end = BillingDates::after($next_billing_date, (string) $subscriptionPlan, $subscriptionInterval) ?: $next_billing_date;
@@ -1013,6 +1032,7 @@ class Scheduler
             'http_status'   => $http_code,
         ];
         if ($reason === '') {
+            RenewalSettlement::queue($cycle_key, self::FIRST_VERIFY_DELAY);
             wc_get_logger()->info('Auto-deduct accepted; the cycle waits for its status check.', $context);
             return;
         }
@@ -1059,7 +1079,9 @@ class Scheduler
             return false;
         }
 
-        if (Keys::read_order_meta($fresh, 'UPayments_AutoDeduction') === 'yes') {
+        if (BillingStateDivergence::has_value_left_behind($fresh)
+            || Keys::read_order_meta($fresh, 'UPayments_AutoDeduction') === 'yes'
+        ) {
             return false;
         }
 

@@ -17,6 +17,8 @@ if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) 
 RenewalOrder::register();
 
 $seen = array('emails' => array(), 'hooks' => array());
+// WooCommerce remembers a New order email only when it was sent, and a CI runner has no mail program.
+add_filter('pre_wp_mail', '__return_true', PHP_INT_MAX);
 add_filter('woocommerce_email_enabled_new_order', '__return_true');
 add_filter('woocommerce_email_enabled_customer_on_hold_order', '__return_true');
 add_filter('woocommerce_email_enabled_customer_processing_order', '__return_true');
@@ -246,6 +248,39 @@ $set_status($ordinary->get_id(), 'on-hold');
 supcheckout_cert_assert((float) $sales($ordinary->get_id()) > 0, 'an ordinary on-hold order is, as WooCommerce decides');
 $set_status($renewal_id, 'on-hold');
 
+// --- Nor in the older WooCommerce > Reports, on either order storage ---
+require_once WC()->plugin_path() . '/includes/admin/reports/class-wc-admin-report.php';
+// Production registers this only once automatic charges are possible.
+add_filter('woocommerce_reports_get_order_report_query', array(RenewalOrder::class, 'leave_out_of_reports'));
+$old_report = static function () {
+    global $wpdb;
+    $report = new WC_Admin_Report();
+    $report->start_date = strtotime('-2 days', strtotime(current_time('Y-m-d')));
+    $report->end_date = strtotime(current_time('Y-m-d'));
+    $ids = array();
+    foreach (array('total_sales' => 'meta', 'product' => 'order_item_meta') as $what => $type) {
+        $data = $what === 'total_sales'
+            ? array('_order_total' => array('type' => 'meta', 'function' => 'SUM', 'name' => 'total'), 'ID' => array('type' => 'post_data', 'function' => 'COUNT', 'name' => 'orders', 'distinct' => true))
+            : array('_qty' => array('type' => 'order_item_meta', 'order_item_type' => 'line_item', 'function' => 'SUM', 'name' => 'total'), 'ID' => array('type' => 'post_data', 'function' => 'COUNT', 'name' => 'orders', 'distinct' => true));
+        $row = $report->get_order_report_data(array('data' => $data, 'query_type' => 'get_row', 'filter_range' => true, 'nocache' => true, 'order_types' => array('shop_order')));
+        supcheckout_cert_assert($wpdb->last_error === '', 'the report query is valid: ' . $wpdb->last_error);
+        $ids[$what] = array((float) $row->total, (int) $row->orders);
+    }
+    return $ids;
+};
+// Reports of WooCommerce before 11.1 always read the posts table.
+$reports_see_orders = !\Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled() || version_compare(WC()->version, '11.1', '>=');
+$without = $old_report();
+$set_status($renewal_id, 'completed');
+$with = $old_report();
+$set_status($renewal_id, 'on-hold');
+supcheckout_cert_note('WooCommerce > Reports without and with the renewal: ' . wp_json_encode(array($without, $with)));
+if ($reports_see_orders) {
+    supcheckout_cert_assert($with['total_sales'][1] === $without['total_sales'][1] + 1 && $with['product'][1] === $without['product'][1] + 1, 'only a renewal order that waits is left out');
+    supcheckout_cert_assert($without['total_sales'][1] >= 2, 'the parent and the ordinary on-hold order stay in: ' . $without['total_sales'][1]);
+}
+supcheckout_cert_assert($old_report() === $without, 'and it is left out again on-hold');
+
 // --- A cycle that sent nothing removes its order ---
 $seen = array('emails' => array(), 'hooks' => array());
 $stock_before = $stock();
@@ -264,7 +299,22 @@ supcheckout_cert_note('payment_complete() on an on-hold renewal order: ' . wp_js
 supcheckout_cert_assert($stock() === $stock_before - 1, 'the confirmed payment reduces the stock once');
 supcheckout_cert_assert((float) $sales($renewal_id) > 0, 'a paid renewal order is in the sales figures');
 supcheckout_cert_assert(in_array('customer_processing_order', $seen['emails'], true), 'the customer is told once it is paid');
-supcheckout_cert_assert(!in_array('new_order', $seen['emails'], true), "WooCommerce's New order email to the store is not sent for on-hold to processing");
+supcheckout_cert_assert(count(array_keys($seen['emails'], 'new_order', true)) === 1, 'the store gets one New order email: ' . wp_json_encode($seen['emails']));
+supcheckout_cert_assert(count(array_keys($seen['emails'], 'customer_processing_order', true)) === 1, 'and the customer one email');
+wc_get_order($renewal_id)->update_status('on-hold');
+wc_get_order($renewal_id)->update_status('processing');
+supcheckout_cert_assert(count(array_keys($seen['emails'], 'new_order', true)) === 1, 'the store is told only once');
+
+// --- The charge is declined, and paid after all ---
+$late_id = RenewalOrder::create($parent, RenewalOrder::new_provider_order_id(), $total, 'KWD');
+$seen = array('emails' => array(), 'hooks' => array());
+wc_get_order($late_id)->update_status('failed');
+supcheckout_cert_note('a renewal order that failed: ' . wp_json_encode($seen['emails']));
+supcheckout_cert_assert(!in_array('new_order', $seen['emails'], true), 'a decline is no new order');
+$seen = array('emails' => array(), 'hooks' => array());
+wc_get_order($late_id)->payment_complete('renewal-payment-late');
+supcheckout_cert_assert(count(array_keys($seen['emails'], 'new_order', true)) === 1, 'a payment after a decline sends one New order email: ' . wp_json_encode($seen['emails']));
+wc_get_order($late_id)->delete(true);
 supcheckout_cert_assert(!RenewalOrder::discard_unsent($parent->get_id(), $provider_order_id, $renewal_id), 'a paid renewal order is never removed');
 
 // --- A refunded renewal is reported as WooCommerce reports any refunded order ---

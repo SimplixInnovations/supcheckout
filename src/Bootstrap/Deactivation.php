@@ -20,7 +20,7 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * uninstall is unchanged.
  *
  * Removed:
- * - the hourly reconciliation sweep and its throttle marker (ReconciliationSweep::unschedule()),
+ * - the hourly reconciliation sweep and its two times (ReconciliationSweep::unschedule()),
  *   so the first admin, WP-Cron or WP-CLI request after a reactivation schedules it again;
  * - the new-name twin of the subscription tick; Subscription\Cron\Scheduler::init() schedules
  *   it again on the first request after a reactivation while subscriptions are enabled;
@@ -36,7 +36,9 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  *   (its track stays queued with nothing to run it);
  * - per-order renewal-card checks (Subscription\RenewalCardCapture::JOB): a quick reactivation
  *   still runs them. Action Scheduler drops one that comes due while SUPCheckout is off; the
- *   hourly enrollment later settles that subscription as "Card needed", never with a card.
+ *   hourly enrollment later settles that subscription as "Card needed", never with a card;
+ * - checks of a renewal charge (Subscription\RenewalSettlement::JOB), for the same reason: its
+ *   billing cycle keeps waiting, and the hourly tick queues a check that was lost.
  *
  * Every step is isolated: a failure never stops the others and never blocks the deactivation.
  */

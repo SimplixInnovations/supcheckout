@@ -60,7 +60,7 @@ final class KeysTest extends TestCase {
             '_supcheckout_billing_copies_differed_v1',
             '_supcheckout_provider_terminal_v1', '_supcheckout_provider_negative_since_v1',
             '_supcheckout_charge_lookup_v1', '_supcheckout_charge_lookup_due_v1', '_supcheckout_charge_lookup_upkeep_v1',
-            'supcheckout_sweep_ensured_at', 'supcheckout_reconciliation_sweep',
+            'supcheckout_sweep_ensured_at', 'supcheckout_credentials_checked_since', 'supcheckout_reconciliation_sweep',
             'supcheckout_process_due_parent') as $canonical) {
             self::assertNull(Keys::legacy_for($canonical), $canonical);
             self::assertNotContains($canonical, $copied);

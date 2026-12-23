@@ -71,6 +71,14 @@ class WC_Order {
     public static $lose_items = false;
     /** @var bool */
     public static $refuse_notes = false;
+    /** @var bool WooCommerce caught an error while it recorded a payment: nothing is saved. */
+    public static $refuse_payment = false;
+    /** @var string|null What a plugin makes of every order total that is read for display. */
+    public static $filtered_total = null;
+    /** @var int ID of an order that is not saved: WC_Order::save() caught an exception from a hook. */
+    public static $refuse_save = 0;
+    /** @var callable|null function (WC_Order $order): void, before an order that exists is saved. */
+    public static $before_save = null;
 
     private $state = array(
         'id' => 0, 'status' => 'pending', 'method' => '', 'title' => '', 'total' => '0', 'currency' => 'KWD', 'customer' => 0, 'via' => '',
@@ -104,7 +112,7 @@ class WC_Order {
     public function has_status($status) { return in_array($this->state['status'], (array) $status, true); }
     public function is_paid() { return in_array($this->state['status'], array('processing', 'completed'), true); }
     public function get_payment_method() { return $this->state['method']; }
-    public function get_total() { return $this->state['total']; }
+    public function get_total($context = 'view') { return $context === 'view' && self::$filtered_total !== null ? self::$filtered_total : $this->state['total']; }
     public function get_currency() { return $this->state['currency']; }
     public function get_customer_id() { return $this->state['customer']; }
     public function get_user_id() { return $this->state['customer']; }
@@ -116,9 +124,9 @@ class WC_Order {
     public function get_billing_first_name() { return $this->billing('first_name', 'Test'); }
     public function get_billing_last_name() { return $this->billing('last_name', 'Customer'); }
     public function get_billing_email() { return $this->billing('email', 'customer@example.test'); }
-    public function get_date_created() { return new DateTime('2026-01-01 00:00:00', new DateTimeZone('UTC')); }
+    public function get_date_created() { return new DateTime(isset($this->state['created']) ? '@' . $this->state['created'] : '2026-01-01 00:00:00', new DateTimeZone('UTC')); }
     public function get_date_paid() { return $this->state['paid'] === null && $this->state['via'] !== 'supcheckout_renewal' ? $this->get_date_created() : $this->state['paid']; }
-    public function get_edit_order_url() { return ''; }
+    public function get_edit_order_url() { return 'https://store.test/edit/' . $this->state['id']; }
     public function get_date_completed() { return null; }
     public function needs_payment() { return in_array($this->state['status'], array('pending', 'failed'), true) && $this->state['total'] > 0; }
     public function get_items($types = 'line_item') {
@@ -143,6 +151,24 @@ class WC_Order {
         }
         $this->state['status'] = $status;
     }
+    /** WooCommerce accepts a payment in these statuses only, and answers false in any other. */
+    public function payment_complete($transaction_id = '') {
+        if (!in_array($this->state['status'], array('on-hold', 'pending', 'failed', 'cancelled'), true) || self::$refuse_payment) {
+            return false;
+        }
+        $this->state['transaction'] = (string) $transaction_id;
+        $this->state['paid'] = new DateTime('now', new DateTimeZone('UTC'));
+        $this->set_status('processing');
+        $this->save();
+        return true;
+    }
+    public function update_status($status, $note = '') {
+        $this->set_status($status);
+        $this->save();
+        self::$saved[$this->state['id']]['notes'][] = $note;
+        return true;
+    }
+    public function set_transaction_id($id) { $this->state['transaction'] = (string) $id; }
     public function set_customer_id($id) { $this->state['customer'] = $id; }
     public function set_created_via($via) { $this->state['via'] = $via; }
     public function set_currency($currency) { $this->state['currency'] = $currency; }
@@ -162,10 +188,13 @@ class WC_Order {
         $this->state['props'][$prop[2]] = $arguments[0];
         return null;
     }
-    public function add_order_note($note) {
+    /** @var list<bool> Whether each note names the person who is logged in. */
+    public static $notes_by_user = array();
+    public function add_order_note($note, $is_customer_note = 0, $added_by_user = false) {
         if (self::$refuse_notes) {
             throw new RuntimeException('no notes');
         }
+        self::$notes_by_user[] = $added_by_user;
         self::$saved[$this->state['id']]['notes'][] = $note;
     }
 
@@ -177,8 +206,16 @@ class WC_Order {
             }
             $this->state['id'] = self::$next_id++;
         }
+        if (!$insert && self::$before_save !== null) {
+            (self::$before_save)($this);
+        }
+        if (!$insert && self::$refuse_save === $this->state['id']) {
+            return $this->state['id'];
+        }
         $notes = isset(self::$saved[$this->state['id']]['notes']) ? self::$saved[$this->state['id']]['notes'] : array();
         self::$saved[$this->state['id']] = array('notes' => $notes) + ($insert && self::$lose_items ? array('items' => array()) : array()) + $this->state;
+        // The stored total, read without the request's price decimals.
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][$this->state['id']]['_order_total'] = $this->state['total'];
         if ($this->transition !== null) {
             self::$transitions[] = $this->state['id'] . ' ' . $this->transition;
             $this->transition = null;
@@ -221,13 +258,13 @@ final class SUPCheckout_Test_Engine_Gateway extends \Simplixi\SUPCheckout\Gatewa
         $this->apiKey = 'merchant-key';
         $this->hmacSecret = 'merchant-secret';
     }
-    public function get_option($key, $default = '') { return $key === 'enable_subscriptions' ? 'yes' : $default; }
+    public function get_option($key, $default = '') { return $key === 'enable_subscriptions' ? ($GLOBALS['supcheckout_test_gateway_subscriptions'] ?? 'yes') : $default; }
     public function getSavedCards($customer_token) {
         ++$this->card_reads;
         return array('result' => 'success', 'data' => array(array('token' => 'card-A')));
     }
     public function getCurrencyCode($currency) { return (string) $currency; }
-    public function getAPIUrl($path = '') { return 'https://apiv2api.upayments.com/api/v1/' . $path; }
+    public function getAPIUrl($path = '') { return ($GLOBALS['supcheckout_test_api_base'] ?? 'https://apiv2api.upayments.com/api/v1/') . $path; }
     public function getUserAgent() { return 'RenewalEngineTest/1'; }
 }
 
@@ -266,6 +303,10 @@ function supcheckout_test_reset_renewal_engine() {
     WC_Order::$refuse_delete = false;
     WC_Order::$lose_items = false;
     WC_Order::$refuse_notes = false;
+    WC_Order::$refuse_payment = false;
+    WC_Order::$refuse_save = 0;
+    WC_Order::$filtered_total = null;
+    WC_Order::$before_save = null;
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Engine_Orders();
     $GLOBALS['supcheckout_test_engine_logs'] = array();
     $GLOBALS['supcheckout_test_order_queries'] = array();

@@ -8,7 +8,8 @@ use Simplixi\SUPCheckout\Subscription\BillingDates;
 
 /**
  * What the billing table already says about one parent: the cycles that are still open, how
- * many were charged, and until when those charges paid. Read-only.
+ * many have ended, and until when those reach. A cycle that ended without a payment counts
+ * too: its period is not charged again. Read-only.
  */
 final class CycleHistory {
     private const PLANS = array('monthly', 'yearly', 'weekly', 'daily', 'quarterly');
@@ -19,7 +20,7 @@ final class CycleHistory {
     public $open = array();
     /** @var int Resolved claims. */
     public $charged = 0;
-    /** @var int|null The end of the last period a charge paid for (Unix time). */
+    /** @var int|null The end of the last period that is paid or closed (Unix time). */
     public $paid_until = null;
     /** @var bool False when an earlier charge does not say which period it paid for. */
     public $is_clear = true;
@@ -60,6 +61,27 @@ final class CycleHistory {
             }
         }
         return $history;
+    }
+
+    /**
+     * When the next period to charge starts. The engine charges by this date, and every date
+     * that is shown to a person comes from here too.
+     *
+     * A new period never starts inside one that is paid or closed. The dates of the parent can
+     * be edited; the period that a claim recorded cannot.
+     *
+     * @param \WC_Order $order    Subscription parent.
+     * @param string    $plan     Plan.
+     * @param int       $interval Interval.
+     * @return \DateTime|null Null when the order has no date at all.
+     * @throws \UnexpectedValueException When the saved date or the plan cannot be read.
+     */
+    public function next_due($order, string $plan, int $interval): ?\DateTime {
+        $due = BillingDates::next_due($order, $plan, $interval);
+        if ($due === null || $this->paid_until === null || $this->paid_until <= $due->getTimestamp()) {
+            return $due;
+        }
+        return (new \DateTime('@' . $this->paid_until))->setTimezone($due->getTimezone());
     }
 
     /**

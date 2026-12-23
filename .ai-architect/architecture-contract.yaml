@@ -318,8 +318,12 @@ tranches:
     kept_notification_package_files: 164
     kept_notification_package_sha256: 22d0e912daf8f2d6efa817cf2eebe4c14767fed7e564031eb0c21680e0824f5f
     webhook_signature_branch: feat/webhook-signature
-    current_package_files: 166
-    current_package_sha256: f5c226a0c42ecdd8d1a8135b1125477ece0fe0507a686cfe765d87acb91150fd
+    webhook_signature_merged_main: a7082de99f84fdab2e07a0b3236c276bcdce0b6b
+    webhook_signature_package_files: 166
+    webhook_signature_package_sha256: f5c226a0c42ecdd8d1a8135b1125477ece0fe0507a686cfe765d87acb91150fd
+    renewal_settlement_branch: feat/renewal-settlement
+    current_package_files: 169
+    current_package_sha256: f7d29a76a3229842ec9d04baa8e2306b8df965623a63096525fee344d1f5eb7a
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

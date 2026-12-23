@@ -347,7 +347,7 @@ final class KeptNotificationTest extends TestCase {
 
     /** @return array<string,array{0:string}> */
     public static function kinds_of_run(): array {
-        return array('hourly' => array(''), 'lookups' => array('lookups'), 'credentials' => array('credentials'));
+        return array('hourly' => array(''), 'lookups' => array('lookups'), 'credentials' => array('credentials'), 'the rest of them' => array('credentials_rest'));
     }
 
     #[DataProvider('kinds_of_run')]

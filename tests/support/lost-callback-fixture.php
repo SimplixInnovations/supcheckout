@@ -14,6 +14,8 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     public static $on_complete = null;
     /** @var int|null How many more saves reach the database before the process is killed; null for all. */
     public static $saves_left = null;
+    /** @var list<int> Orders another plugin stops from being saved. */
+    public static $refuse_save = array();
     /** @var bool Whether add_order_note() throws, as a failing comment hook does. */
     public static $notes_throw = false;
 
@@ -60,6 +62,9 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     /** WooCommerce writes only the meta rows this object changed. */
     public function save() {
         $id = $this->state['id'];
+        if (in_array($id, self::$refuse_save, true)) {
+            return $id;
+        }
         if (self::$saves_left !== null && --self::$saves_left < 0) {
             return $id;
         }
@@ -157,6 +162,7 @@ function supcheckout_test_reset_lost_callback() {
     SUPCheckout_Test_Lost_Callback_Order::$on_complete = null;
     SUPCheckout_Test_Lost_Callback_Order::$notes_throw = false;
     SUPCheckout_Test_Lost_Callback_Order::$saves_left = null;
+    SUPCheckout_Test_Lost_Callback_Order::$refuse_save = array();
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Lost_Callback_Store();
     $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new SUPCheckout_Test_Lost_Callback_WC();
     $GLOBALS['supcheckout_test_cron'] = array();

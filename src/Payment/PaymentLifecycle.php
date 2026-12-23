@@ -8,6 +8,7 @@ use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Provider\WebhookSignature;
 use Simplixi\SUPCheckout\Security\PublicOrderStatus;
 use Simplixi\SUPCheckout\Subscription\RenewalCardCapture;
+use Simplixi\SUPCheckout\Subscription\RenewalOrder;
 use Simplixi\SUPCheckout\Takeover\Keys;
 use Simplixi\SUPCheckout\Takeover\LegacyCallbackListener;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -18,6 +19,7 @@ require_once dirname(__DIR__) . '/Provider/WebhookDiagnostics.php';
 require_once dirname(__DIR__) . '/Takeover/LegacyCallbackListener.php';
 require_once dirname(__DIR__) . '/Subscription/RenewalCardBaseline.php';
 require_once dirname(__DIR__) . '/Subscription/RenewalCardCapture.php';
+require_once dirname(__DIR__) . '/Subscription/RenewalOrder.php';
 require_once __DIR__ . '/ProviderResult.php';
 require_once __DIR__ . '/StatusRateGate.php';
 require_once __DIR__ . '/OrderLock.php';
@@ -74,7 +76,7 @@ final class PaymentLifecycle {
     // once-per-order missing-callback note. NO_CALLBACK_NOTED_META is also set as soon
     // as a callback stores or resets a cursor: such an order never gets that note.
     // ChargeLookup::NOTE_PENDING there means the note waits for the order's lookups.
-    private const SWEEP_CHECKED_META = '_supcheckout_sweep_checked_at_v1';
+    public const SWEEP_CHECKED_META = '_supcheckout_sweep_checked_at_v1';
     private const SWEEP_PARKED_META = '_supcheckout_sweep_parked_v1';
     private const NO_CALLBACK_NOTED_META = ChargeLookup::NOTE_FLAG_META;
     // recover_lost_callback(): a request was sent; the order needed none; the local rate gate
@@ -983,7 +985,7 @@ final class PaymentLifecycle {
      * the cursor is read from order meta and never grants payment authority itself.
      */
     public static function reconcile_order($order_id) {
-        self::run_reconciliation($order_id);
+        return self::run_reconciliation($order_id);
     }
 
     /**
@@ -1137,6 +1139,21 @@ final class PaymentLifecycle {
             return self::outcome('unchanged', $reason);
         }
 
+        return self::apply_verification($gateway, $order, $track_id, $verification);
+    }
+
+    /**
+     * Records an answer that StatusVerifier authenticated and bound to this order. It takes
+     * the order lock and checks everything again on a fresh order, so two workers with the
+     * same answer record it once.
+     *
+     * @param mixed                $gateway      Active gateway.
+     * @param object               $order        Order.
+     * @param string               $track_id     The track asked about.
+     * @param array<string, mixed> $verification A bound StatusVerifier result.
+     * @return array{state:string,reason:string}
+     */
+    public static function apply_verification($gateway, $order, $track_id, array $verification) {
         $order_id = (int) $order->get_id();
         $lock_token = OrderLock::acquire($order_id);
         if ($lock_token === null) {
@@ -1190,6 +1207,12 @@ final class PaymentLifecycle {
                 }
                 return self::outcome('unchanged', 'binding_changed_under_lock');
             }
+            $refusal = RenewalOrder::capture_refusal($fresh_order, $rebound);
+            if ($refusal !== null) {
+                self::note_refused_renewal($fresh_order, $rebound['transaction'], $refusal);
+                self::clear_reconciliation($fresh_order);
+                return self::outcome('unchanged', $refusal);
+            }
 
             $current_requested = self::parse_generic_identifier(Keys::read_order_meta($fresh_order, 'UPayments_order_id'), 255);
             if ($current_requested === null) {
@@ -1220,7 +1243,8 @@ final class PaymentLifecycle {
             $transaction = $rebound['transaction'];
             $classification = (string) $rebound['classification'];
             // UPayments documents a captured payment as final, so CAPTURED needs no flag:
-            // an unexpected false must not leave real money on an unpaid order.
+            // an unexpected false must not leave real money on an unpaid order. (A renewal
+            // order that waits for its settlement needs it: RenewalOrder::capture_refusal().)
             $is_final = $classification === ProviderResult::CAPTURED || !empty($rebound['terminal']);
             if (!$is_final && self::stored_result_is_final($fresh_order)) {
                 return self::keep_final_result($fresh_order, $track_id);
@@ -1232,6 +1256,19 @@ final class PaymentLifecycle {
             // Promotion to trusted occurs only after authenticated status response
             // + exact fresh-order rebound. Pair the track with provider order identity
             // so a later Charge attempt on the same Woo order can be distinguished.
+            if (RenewalOrder::is_renewal($fresh_order)) {
+                if (!RenewalOrder::keep_track($fresh_order, $track_id)
+                    && $classification === ProviderResult::CAPTURED && !empty($rebound['terminal'])
+                ) {
+                    // Another plugin stops this order from being saved. The payment is final,
+                    // but it cannot be recorded, so no payment hook may run for it either.
+                    return self::outcome('unchanged', 'renewal_not_saved');
+                }
+                // The posts storage writes row by row, and a track without its provider order
+                // ID is refused for good. A renewal has one attempt, so both rows are new and
+                // the ID comes first. (Rows of an earlier attempt keep their places.)
+                Keys::update_order_meta($fresh_order, self::TRUSTED_REQUESTED_META, $current_requested);
+            }
             Keys::update_order_meta($fresh_order, self::TRUSTED_TRACK_META, $track_id);
             Keys::update_order_meta($fresh_order, self::TRUSTED_REQUESTED_META, $current_requested);
             Keys::delete_order_meta($fresh_order, self::UNVERIFIED_TRACK_META);
@@ -1736,6 +1773,11 @@ final class PaymentLifecycle {
                 $unreadable = isset($rebound['reason']) && $rebound['reason'] === 'binding_persisted_total_unreadable';
                 return self::outcome('unchanged', $unreadable ? 'binding_persisted_total_unreadable' : 'binding_changed_under_lock');
             }
+            $refusal = RenewalOrder::capture_refusal($fresh_order, $rebound);
+            if ($refusal !== null) {
+                self::note_refused_renewal($fresh_order, $rebound['transaction'], $refusal);
+                return self::outcome('unchanged', $refusal);
+            }
             $transaction = $rebound['transaction'];
             $payment_id = (string) $transaction['payment_id'];
             $existing_payment_id = (string) $fresh_order->get_transaction_id();
@@ -1788,6 +1830,7 @@ final class PaymentLifecycle {
         // MAX_SECONDARY_CYCLE_RUNS), then notes the merchant once per track.
         return $reason === 'order_lock_contention'
             || $reason === 'secondary_pending'
+            || $reason === 'renewal_not_final'
             || $reason === 'payment_complete_failed'
             || $reason === 'lifecycle_exception'
             || self::is_retryable_verification_reason($reason);
@@ -2107,10 +2150,6 @@ final class PaymentLifecycle {
     }
 
     /**
-     * Record an authenticated capture that SUPCheckout must not apply, once per
-     * payment ID, and tell the merchant how to resolve it.
-     */
-    /**
      * @param mixed $verification StatusVerifier::verify() result.
      * @return string|null Payment ID of an authenticated CAPTURED result.
      */
@@ -2126,6 +2165,22 @@ final class PaymentLifecycle {
         return is_scalar($payment_id) && (string) $payment_id !== '' ? self::parse_generic_identifier((string) $payment_id, 255) : null;
     }
 
+    /**
+     * What is left of a capture that RenewalOrder::capture_refusal() refused: the track to ask
+     * about again, or the ID of the payment that belongs to another order.
+     */
+    private static function note_refused_renewal($order, array $transaction, $refusal) {
+        if ($refusal === 'renewal_other_payment') {
+            self::record_unapplied_capture($order, (string) $transaction['payment_id'], $refusal);
+            return;
+        }
+        RenewalOrder::keep_track($order, (string) $transaction['track_id']);
+    }
+
+    /**
+     * Record an authenticated capture that SUPCheckout must not apply, once per
+     * payment ID, and tell the merchant how to resolve it.
+     */
     private static function record_unapplied_capture($order, $payment_id, $reason) {
         $recorded = Keys::read_order_meta($order, self::UNAPPLIED_CAPTURES_META);
         $recorded = is_array($recorded) ? array_values(array_filter($recorded, 'is_string')) : array();
@@ -2138,6 +2193,9 @@ final class PaymentLifecycle {
             if ($reason === 'gateway_changed') {
                 /* translators: %s: UPayments payment ID. */
                 $message = __('UPayments captured a payment (payment ID %s) for this order after its payment method was changed. SUPCheckout did not mark the order paid. Check whether the customer also paid another way, and refund in the UPayments merchant dashboard if so.', 'supcheckout');
+            } elseif ($reason === 'renewal_other_payment') {
+                /* translators: %s: UPayments payment ID. */
+                $message = __('UPayments captured a payment (payment ID %s) for this renewal order, but another order already has this payment. SUPCheckout did not mark this renewal order paid. Compare both orders with the UPayments merchant dashboard.', 'supcheckout');
             } else {
                 /* translators: %s: UPayments payment ID of the extra capture. */
                 $message = __('UPayments captured an additional payment (payment ID %s) for this already-paid order. The customer may have been charged twice. Refund it in the UPayments merchant dashboard; SUPCheckout does not refund automatically.', 'supcheckout');
@@ -2191,6 +2249,7 @@ final class PaymentLifecycle {
         }
 
         $already_paid = (bool) $order->is_paid();
+        $was_closed_renewal = RenewalOrder::is_closed($order);
         $legacy_capture_snapshot = array();
         $captured_attempt = isset($transaction['merchant_requested_order_id']) ? $transaction['merchant_requested_order_id'] : null;
         AttemptPlan::apply($order, $captured_attempt);
@@ -2283,6 +2342,9 @@ final class PaymentLifecycle {
         AttemptPlan::forget($order);
         $asks_for_card = RenewalCardCapture::stamp($order, $transaction);
         $order->save();
+        if ($was_closed_renewal) {
+            $order->add_order_note(__('UPayments took this automatic renewal payment although the order was already failed or cancelled, so the order is now paid. Check whether the customer also paid another way, and refund one of the payments if so.', 'supcheckout'));
+        }
         if ($asks_for_card) {
             RenewalCardCapture::queue_first($order);
         }
@@ -2308,6 +2370,13 @@ final class PaymentLifecycle {
      * @return array Lifecycle outcome.
      */
     private static function settle_negative($order, $track_id, $classification, $provider_result, $is_final) {
+        if (!$is_final && RenewalOrder::is_waiting($order)) {
+            // The saved card was charged without the customer, so nobody waits for an answer.
+            // RenewalSettlement asks again; the order stays as it is until the result is final.
+            $order->save();
+            self::clear_reconciliation($order);
+            return self::outcome('unchanged', 'renewal_not_final');
+        }
         $shown = $classification === ProviderResult::CANCELLED ? 'cancelled' : 'failed';
         // An order that is already cancelled stays cancelled when the customer cancels.
         $target = $is_final || (string) $order->get_status() === $shown ? $shown : 'failed';

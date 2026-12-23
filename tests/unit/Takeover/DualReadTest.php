@@ -122,8 +122,9 @@ final class DualReadTest extends TestCase {
             'src/Privacy/WordPressPersonalDataStore.php' => 1,
             // Orders with a Charge time of one paying user: card check and eraser (A1-08).
             'src/Subscription/RenewalCardBaseline.php' => 1,
-            // The renewal order of an attempt that ended before its charge (A1-01).
-            'src/Subscription/RenewalOrder.php' => 1,
+            // The renewal order of an attempt that ended before its charge, and whether another
+            // order has the payment ID of a renewal (A1-01).
+            'src/Subscription/RenewalOrder.php' => 2,
             'src/Subscription/Scheduling/HistoricalEnrollment.php' => 1,
             // Preflight's pending-order count and HPOS sample (0b Task 4).
             'src/Takeover/Environment.php' => 2,

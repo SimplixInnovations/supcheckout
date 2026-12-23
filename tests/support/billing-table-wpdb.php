@@ -16,6 +16,10 @@ final class SUPCheckout_Test_Billing_WPDB {
     /** @var string */
     public $options = 'wp_options';
     /** @var string */
+    public $posts = 'wp_posts';
+    /** @var string */
+    public $postmeta = 'wp_postmeta';
+    /** @var string */
     public $last_error = '';
     /** @var array<string, array{columns: array<string, mixed>, rows: array<string, array<string, mixed>>}> Column => default. */
     public $tables = array();
@@ -27,6 +31,8 @@ final class SUPCheckout_Test_Billing_WPDB {
     public $deltas = 0;
     /** @var callable|null function (string $sql, array $args): void, before a journal write. */
     public $before_write = null;
+    /** @var callable|null function (string $sql): void, after a journal write that changed a row. */
+    public $after_write = null;
     /** @var bool A read of the parent's rows fails, as wpdb reports it. */
     public $fail_reads = false;
     /** @var SUPCheckout_Test_WPDB */
@@ -68,6 +74,14 @@ final class SUPCheckout_Test_Billing_WPDB {
 
     public function get_col($prepared) {
         list($sql, $args) = $this->read($prepared);
+        if ($sql === 'SELECT cycle_key FROM %i WHERE state = %s AND COALESCE(next_verify_gmt, updated_gmt) < %s AND (%d = 1 OR provider_order_id IS NOT NULL) ORDER BY updated_gmt ASC LIMIT %d') {
+            $rows = array_filter($this->rows($args[0]), static function ($row) use ($args) {
+                return $row['state'] === $args[1] && strcmp($row['next_verify_gmt'] === null ? $row['updated_gmt'] : $row['next_verify_gmt'], $args[2]) < 0
+                    && ($args[3] === 1 || $row['provider_order_id'] !== null);
+            });
+            uasort($rows, static function ($a, $b) { return $a['updated_gmt'] <=> $b['updated_gmt']; });
+            return array_slice(array_keys($rows), 0, $args[4]);
+        }
         if (strpos($sql, 'information_schema.COLUMNS') === false) {
             throw new LogicException('Unexpected get_col: ' . $sql);
         }
@@ -136,6 +150,9 @@ final class SUPCheckout_Test_Billing_WPDB {
             } else {
                 unset($this->tables[$table]['rows'][$key]);
             }
+        }
+        if ($this->after_write !== null && $matches !== array()) {
+            ($this->after_write)($sql);
         }
         return count($matches);
     }

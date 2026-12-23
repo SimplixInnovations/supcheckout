@@ -157,11 +157,11 @@ q17_assert(
 );
 
 q17_assert(
-    q17_blob($root . '/src/Subscription/Cron/Scheduler.php') === 'a2d2f40fbc03efd5c56c8eab58e125dd227d7a69',
+    q17_blob($root . '/src/Subscription/Cron/Scheduler.php') === 'd7d819bd6c9505f9a860f91889b32f1edecebbb1',
     'protected Scheduler blob remains exact'
 );
 q17_assert(
-    q17_blob($root . '/src/Subscription/Cron/CycleClaim.php') === '984770b415a374f1308279ce8c7533d046028428',
+    q17_blob($root . '/src/Subscription/Cron/CycleClaim.php') === 'c3a02127108d009475d194365921db12eb5db516',
     'protected CycleClaim reviewed blob remains exact after WordPress.org SQL/warning hardening'
 );
 
