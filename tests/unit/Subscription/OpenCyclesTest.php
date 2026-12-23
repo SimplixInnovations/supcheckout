@@ -279,6 +279,8 @@ final class OpenCyclesTest extends TestCase {
         if ($with_order) {
             self::renewal_order();
         }
+        // The time of the test, not of the data provider: PHPUnit runs all of those first.
+        $row = array_map(static function ($value) { return $value === 'now' ? gmdate('Y-m-d H:i:s', time() + 60) : $value; }, $row);
         self::row($row + array('provider_order_id' => 'provider-1', 'renewal_order_id' => '501'));
 
         \supcheckout_test_close_ended(self::PARENT);
@@ -288,17 +290,16 @@ final class OpenCyclesTest extends TestCase {
     }
 
     public static function ended(): array {
-        $now = gmdate('Y-m-d H:i:s', time() + 60);
         return array(
             'its worker ended' => array(array('state' => 'claimed'), true),
-            'its worker may still run' => array(array('state' => 'claimed', 'updated_gmt' => $now), false),
+            'its worker may still run' => array(array('state' => 'claimed', 'updated_gmt' => 'now'), false),
             'held before the request' => array(array('state' => 'held', 'hold_reason' => 'renewal_order'), true),
             'held without an order' => array(array('state' => 'held', 'hold_reason' => 'copies_differ', 'provider_order_id' => null, 'renewal_order_id' => null), true, false),
-            'held after the request' => array(array('state' => 'held', 'hold_reason' => 'result_unknown', 'dispatched_gmt' => $now), false),
-            'held after the request, for a reason from before it' => array(array('state' => 'held', 'hold_reason' => 'renewal_order', 'dispatched_gmt' => $now), false),
+            'held after the request' => array(array('state' => 'held', 'hold_reason' => 'result_unknown', 'dispatched_gmt' => 'now'), false),
+            'held after the request, for a reason from before it' => array(array('state' => 'held', 'hold_reason' => 'renewal_order', 'dispatched_gmt' => 'now'), false),
             'held by an earlier version' => array(array('state' => 'held'), false),
-            'waiting for its result' => array(array('state' => 'dispatching', 'dispatched_gmt' => $now, 'track_id' => 't'), false),
-            'charged' => array(array('state' => 'resolved', 'dispatched_gmt' => $now), false),
+            'waiting for its result' => array(array('state' => 'dispatching', 'dispatched_gmt' => 'now', 'track_id' => 't'), false),
+            'charged' => array(array('state' => 'resolved', 'dispatched_gmt' => 'now'), false),
         );
     }
 

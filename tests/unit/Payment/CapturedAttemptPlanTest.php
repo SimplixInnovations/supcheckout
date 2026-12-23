@@ -105,6 +105,15 @@ final class CapturedAttemptPlanTest extends TestCase {
         $this->assert_plan(self::PLAN);
     }
 
+    /** A stop left the plan without its status. */
+    public function test_a_plan_without_its_status_is_completed(): void {
+        $this->order(array_diff_key(self::PLAN, array('_upay_subscription_status' => 1)), array('attempt-1' => array('monthly', '3', ''), 'attempt-2' => array('one_time', '0', '')));
+
+        $this->capture('attempt-1');
+
+        $this->assert_plan(self::PLAN);
+    }
+
     public function test_a_late_capture_of_an_earlier_one_time_attempt_leaves_no_plan(): void {
         $this->order(self::PLAN, array('attempt-1' => array('one_time', '0', ''), 'attempt-2' => array('monthly', '3', '')));
 

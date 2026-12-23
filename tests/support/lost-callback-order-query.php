@@ -10,7 +10,7 @@ namespace Simplixi\SUPCheckout\Payment;
  */
 function wc_get_orders($args = array()) {
     $GLOBALS['supcheckout_test_order_queries'][] = $args;
-    $meta_query = \supcheckout_test_effective_meta_query($args, array(array(OrderMetaQuery::class, 'filter_posts_query')));
+    $meta_query = \supcheckout_test_effective_meta_query($args, array(array(OrderMetaQuery::class, 'filter_posts_query')), class_exists('Automattic\\WooCommerce\\Utilities\\OrderUtil', false));
     $found = array();
     // A named clause in orderby sorts by that clause's meta value.
     $name = isset($args['orderby']) && is_array($args['orderby']) ? key($args['orderby']) : null;

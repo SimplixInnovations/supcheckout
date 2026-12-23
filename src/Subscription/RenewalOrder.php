@@ -220,9 +220,9 @@ final class RenewalOrder {
 
     /**
      * Keeps the track of an answer that UPayments bound to this order, for the next question
-     * about it: when the answer to the charge was lost, nothing else has the track. In a save
-     * of its own, because the caller removes the copy that the notification left. A track that
-     * is already recorded stays.
+     * about it: when the answer to the charge was lost, only the order's cursors have the track,
+     * and they end with its checks. In a save of its own, read back, because the caller records
+     * a final payment only on an order that can be saved. A track that is already recorded stays.
      *
      * @param \WC_Order $order    Renewal order, read under its lock.
      * @param string    $track_id Track.

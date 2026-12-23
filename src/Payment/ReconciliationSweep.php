@@ -175,6 +175,9 @@ final class ReconciliationSweep {
             $can_ask = self::recheck_unchecked($started, $started, true);
         } elseif ($only !== self::LOOKUPS_ONLY) {
             $can_ask = $can_ask && self::recheck_orders($started, self::candidates(array()));
+            if ($can_ask) {
+                self::resume_secondary_checks();
+            }
         }
         if ($only !== self::LOOKUPS_ONLY) {
             self::note_missing_callbacks();
@@ -303,6 +306,28 @@ final class ReconciliationSweep {
             }
         }
         return true;
+    }
+
+    /**
+     * Earlier or extra payments of an order are checked by WP-Cron events of their own
+     * (PaymentLifecycle::reconcile_secondary()). An order that lost its event gets a new one;
+     * this asks UPayments nothing. No status or payment method: such a payment can belong to an
+     * order that was cancelled, or paid another way.
+     */
+    private static function resume_secondary_checks() {
+        $queued = PaymentLifecycle::secondary_queue_meta_query();
+        $order_ids = self::positive_ids(wc_get_orders(array(
+            'limit' => self::SCAN,
+            'return' => 'ids',
+            'date_created' => '>' . (time() - self::LOOKBACK_SECONDS),
+            'orderby' => 'date',
+            'order' => 'ASC',
+            'meta_query' => OrderMetaQuery::hpos($queued),
+            OrderMetaQuery::POSTS_ARG => OrderMetaQuery::posts($queued),
+        )));
+        foreach ($order_ids as $order_id) {
+            PaymentLifecycle::resume_secondary_checks($order_id);
+        }
     }
 
     private static function note_missing_callbacks() {

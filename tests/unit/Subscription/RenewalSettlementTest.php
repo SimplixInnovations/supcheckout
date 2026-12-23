@@ -529,8 +529,7 @@ final class RenewalSettlementTest extends TestCase {
         self::assertLessThan($track, $requested);
     }
 
-    /** An order of a customer can have an earlier attempt, whose rows stay where they are. */
-    public function test_an_ordinary_order_saves_both_in_the_older_order(): void {
+    public function test_an_ordinary_order_saves_both_in_the_same_order(): void {
         self::charge();
         \WC_Order::$saved[self::RENEWAL]['via'] = 'checkout';
         \supcheckout_test_status('CAPTURED', true);
@@ -538,7 +537,7 @@ final class RenewalSettlementTest extends TestCase {
         self::webhook();
 
         $keys = array_values(array_intersect(array_keys(\WC_Order::$saved[self::RENEWAL]['meta']), array('_simplixpay_upayments_status_track_v1', '_simplixpay_upayments_status_requested_v1')));
-        self::assertSame(array('_simplixpay_upayments_status_track_v1', '_simplixpay_upayments_status_requested_v1'), $keys);
+        self::assertSame(array('_simplixpay_upayments_status_requested_v1', '_simplixpay_upayments_status_track_v1'), $keys);
     }
 
     public function test_a_save_that_ended_between_the_two_is_finished_by_the_next_check(): void {
@@ -1045,6 +1044,25 @@ final class RenewalSettlementTest extends TestCase {
         $claim = \supcheckout_test_claim();
         self::assertSame(array('held', 'result_unknown', null), array($claim['state'], $claim['hold_reason'], $claim['track_id']));
         self::assertSame('track-1', \WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1'));
+    }
+
+    /** A second payment of a renewal order is no payment of the cycle: it is noted for a refund. */
+    public function test_another_kept_payment_of_a_renewal_order_is_noted_once(): void {
+        self::charge();
+        self::assertSame('network_error', self::notify('track-2')['reason']);
+        \supcheckout_test_status('CAPTURED', true);
+        \supcheckout_test_settle();
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-2', 'payment_id' => 'pay-2'));
+        for ($run = 0; $run < 2; $run++) {
+            \Simplixi\SUPCheckout\Payment\PaymentLifecycle::reconcile_secondary(self::RENEWAL);
+        }
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('resolved', 'pay-1', 'processing'), array($claim['state'], $claim['payment_id'], self::order_status()));
+        self::assertCount(1, \WC_Order::$transitions);
+        self::assertCount(1, preg_grep('/additional payment \(payment ID pay-2\)/', \supcheckout_test_notes(self::RENEWAL)));
     }
 
     /** Our own limit says nothing about the charge, but the claim must reach an end. */

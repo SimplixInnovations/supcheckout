@@ -72,8 +72,9 @@ final class UnpaidOrderHold {
      * `woocommerce_cancel_unpaid_order`. False only for a pending UPayments order younger than
      * the sweep's 48 hours that has a notification for its current payment attempt, no
      * UPayments answer bound to that attempt, and a last check that went unanswered (record());
-     * a bound answer replaces the notification with the trusted cursor, so an order UPayments
-     * reported as pending, declined or cancelled keeps WooCommerce's decision.
+     * a bound answer stores the trusted cursor, so an order UPayments reported as pending,
+     * declined or cancelled keeps WooCommerce's decision, also while the notification is still
+     * on it.
      *
      * @param mixed $cancel WooCommerce's decision so far.
      * @param mixed $order  Order.

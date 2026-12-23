@@ -1,0 +1,713 @@
+<?php
+
+namespace Simplixi\SUPCheckout\Tests\Payment;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Payment\AttemptPlan;
+use Simplixi\SUPCheckout\Payment\OrderLock;
+use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
+
+require_once dirname(__DIR__, 2) . '/support/one-order-store.php';
+
+/**
+ * A track that UPayments was asked about is never dropped silently, whatever happened to the
+ * order during the request. Every way to ask, with every event and every answer. Afterwards only
+ * the checks that are scheduled run, never the hourly one: WooCommerce cancels an unpaid order
+ * before that comes back.
+ */
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
+final class AskedTrackTest extends TestCase {
+    use OneOrderStore;
+
+    private const EVENTS = array(
+        'nothing', 'new attempt', 'payment method changed', 'total changed', 'total changed, seen under the lock',
+        'cancelled', 'refunded', 'marked as paid by hand',
+        'another payment recorded', 'the same payment recorded', 'another notification kept',
+        'lock busy afterwards', 'exception while saving',
+    );
+
+    /** Name => result and whether it is final; null for no answer. */
+    private const ANSWERS = array(
+        'CAPTURED' => array('CAPTURED', true),
+        'no answer' => null,
+        'pending' => array(null, false),
+        'decline that is not final' => array('NOT CAPTURED', false),
+        'final decline' => array('NOT CAPTURED', true),
+        'another payment request' => array('CAPTURED', true),
+        'another amount' => array('CAPTURED', true),
+    );
+    private const NO_PAYMENT = array('final decline', 'another payment request', 'another amount');
+
+    private const AFTER_FOUR_CHECKS = 'hourly check after the four scheduled ones';
+
+    /** @var int */
+    private $emails = 0;
+
+    /** @var int */
+    private $calls_until_answer = 0;
+
+    /** @var array<int,string> */
+    private $scheduled_after_answer = array();
+
+    /** @var array<string,mixed> */
+    private $meta_after_answer = array();
+
+    public static function paths(): array {
+        $names = array(
+            'notification', 'return of the customer', '60-second check', '60-second check of an answered track',
+            'hourly check', 'hourly check of an answered track', self::AFTER_FOUR_CHECKS,
+            'session lookup', 'queue check', 'notification of an earlier attempt',
+        );
+        return array_combine($names, array_map(static function ($name) { return array($name); }, $names));
+    }
+
+    /** Why a combination cannot happen, or null. */
+    private static function impossible(string $event, string $answer): ?string {
+        if ($event === 'the same payment recorded' && in_array($answer, self::NO_PAYMENT, true)) {
+            return 'UPayments has just confirmed this payment to another process, and that is final';
+        }
+        return null;
+    }
+
+    /**
+     * The four checks of the current attempt are used up, UPayments still knows nothing final, and
+     * the merchant has the note about it. The hourly check goes on, as for every such order.
+     */
+    private static function is_at_the_limit(string $path, string $event, string $answer): bool {
+        if ($path !== self::AFTER_FOUR_CHECKS) {
+            return false;
+        }
+        if ($event === 'another notification kept') {
+            // The other one is then the current one, and UPayments does not answer it either.
+            return in_array($answer, array('another payment request', 'another amount'), true);
+        }
+        // UPayments answers with the changed total, so that is a final word about the payment.
+        $open = $event === 'total changed' ? array('no answer') : array('no answer', 'pending', 'decline that is not final');
+        return in_array($answer, $open, true) && !in_array($event, array(
+            'new attempt', 'payment method changed', 'refunded', 'marked as paid by hand', 'another payment recorded', 'the same payment recorded',
+        ), true);
+    }
+
+    #[DataProvider('paths')]
+    public function test_no_track_is_dropped_silently(string $path): void {
+        $wrong = array();
+        $cells = 0;
+        foreach (self::EVENTS as $event) {
+            foreach (array_keys(self::ANSWERS) as $answer) {
+                if (self::impossible($event, $answer) !== null) {
+                    continue;
+                }
+                $save = 0;
+                do {
+                    $save++;
+                    $was_thrown = $this->run_cell($path, $event, $answer, $save);
+                    $problem = $this->problem($path, $event, $answer);
+                    if ($problem !== null) {
+                        $wrong[] = "$event, $answer" . ($was_thrown ? " (save $save)" : '') . ": $problem";
+                    }
+                    $cells++;
+                } while ($was_thrown && $save < 40);
+            }
+        }
+        self::assertGreaterThan(80, $cells);
+        self::assertSame(array(), $wrong, count($wrong) . ' of ' . $cells);
+    }
+
+    /** UPayments never says more than it did: every check ends by itself, whatever happened to the order. */
+    #[DataProvider('paths')]
+    public function test_no_check_goes_on_for_ever(string $path): void {
+        $wrong = array();
+        foreach (self::EVENTS as $event) {
+            foreach (array('no answer', 'pending', 'decline that is not final') as $answer) {
+                $this->run_cell($path, $event, $answer, 1, false);
+                $requests = count($GLOBALS['supcheckout_test_http_calls']);
+                if ($GLOBALS['supcheckout_test_cron'] !== array() || $this->queued_tracks() !== array() || $requests > 18) {
+                    $wrong[] = "$event, $answer: $requests requests";
+                }
+            }
+        }
+        self::assertSame(array(), $wrong);
+    }
+
+    /** UPayments has given its last word, so it is not asked again, also when the order has changed. */
+    #[DataProvider('paths')]
+    public function test_a_settled_track_is_not_asked_about_again(string $path): void {
+        $wrong = array();
+        foreach (array('nothing', 'new attempt', 'payment method changed') as $event) {
+            foreach (self::NO_PAYMENT as $answer) {
+                if ($path === 'session lookup' && $answer === 'final decline' && $event !== 'nothing') {
+                    // The lookup only learns that the order has changed, so the queue asks once more.
+                    continue;
+                }
+                $this->run_cell($path, $event, $answer, 1);
+                $later = array_slice($GLOBALS['supcheckout_test_http_calls'], $this->calls_until_answer);
+                if (preg_grep('#/track-1$#', array_column($later, 'url')) !== array()) {
+                    $wrong[] = "$event, $answer";
+                }
+            }
+        }
+        self::assertSame(array(), $wrong);
+    }
+
+    /** A full queue drops a payment that UPayments reported as pending before one it did not answer about. */
+    public function test_the_track_moves_to_the_queue_at_once_and_with_its_reason(): void {
+        $reasons = array('no answer' => 'retry', 'CAPTURED' => 'retry', 'pending' => 'pending', 'decline that is not final' => 'pending');
+        foreach (array('new attempt', 'payment method changed') as $event) {
+            foreach ($reasons as $answer => $kind) {
+                $this->run_cell('notification', $event, $answer, 1);
+                $meta = $this->meta_after_answer;
+                self::assertSame(array(array('track-1', $kind)), array_map(static function ($entry) {
+                    return array($entry['track'], $entry['kind']);
+                }, $meta[self::QUEUE] ?? array()), "$event, $answer");
+                self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $meta, "$event, $answer");
+                self::assertCount(1, $this->scheduled_after_answer, "$event, $answer");
+            }
+        }
+    }
+
+    /** Another process still works on the order: the track is queued, and the cursors are not touched under its hands. */
+    public function test_a_busy_order_only_gets_the_track_into_its_queue(): void {
+        $this->run_cell('notification', 'new attempt, and its lock is busy', 'no answer', 1);
+
+        self::assertSame(array('track-1'), array_column($this->meta_after_answer[self::QUEUE], 'track'));
+        self::assertSame('track-1', $this->meta_after_answer['_simplixpay_upayments_unverified_track_v1']);
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+    }
+
+    /** Only a final result of this very track that is no payment settles it. */
+    public function test_a_stored_result_settles_only_its_own_track_and_never_a_payment(): void {
+        foreach (array('another try was declined, finally', 'new attempt, and a payment that was not recorded') as $event) {
+            $this->run_cell('notification', $event, 'no answer', 1);
+            self::assertContains('track-1', array_column($this->meta_after_answer[self::QUEUE] ?? array(), 'track'), $event);
+        }
+    }
+
+    /** WooCommerce completes no refunded order, so the queue must not try again or tell the merchant that it failed. */
+    public function test_the_queue_leaves_an_order_alone_that_was_refunded_meanwhile(): void {
+        $this->run_cell('queue check', 'refunded', 'CAPTURED', 1);
+
+        self::assertSame(array(), $this->scheduled_after_answer);
+        self::assertSame(array('refunded', array()), array($this->saved()['status'], $this->saved()['notes']));
+    }
+
+    /** The order names five earlier attempts. A track that waits while a sixth one is started ends with the usual note. */
+    public function test_a_queued_track_of_a_forgotten_attempt_is_not_dropped_silently(): void {
+        $ask = $this->prepare('queue check');
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta']['_simplixpay_upayments_prior_requested_v1'] = array('attempt-3');
+        $ask();
+        for ($round = 1; $round <= 10; $round++) {
+            $this->at(60 + 10 * $round);
+            $this->run_due_events();
+        }
+
+        self::assertSame(array(), $this->queued_tracks());
+        self::assertStringContainsString('track-1', implode(' | ', $this->saved()['notes']));
+
+        // The same when it is forgotten during the request.
+        $this->run_cell('queue check', 'its attempt is forgotten', 'CAPTURED', 1);
+        self::assertSame(array('track-1'), array_column($this->meta_after_answer[self::QUEUE] ?? array(), 'track'));
+        self::assertSame(array(), $this->queued_tracks());
+        self::assertStringContainsString('track-1', implode(' | ', $this->saved()['notes']));
+    }
+
+    /** HTTP 403 comes without an answer about the payment, so it settles nothing. */
+    public function test_a_refused_status_check_settles_nothing(): void {
+        foreach (array('nothing' => 'simplixpay_upayments_reconcile_order[42]', 'new attempt' => 'simplixpay_upayments_reconcile_secondary[42]') as $event => $check) {
+            $ask = $this->prepare('notification');
+            $GLOBALS['supcheckout_test_http_response'] = function () use ($event) {
+                $this->meanwhile('notification', $event, 1);
+                return array('response' => array('code' => 403), 'body' => '');
+            };
+            $ask();
+            self::assertSame(array($check), array_keys($GLOBALS['supcheckout_test_cron']), $event);
+        }
+    }
+
+    /** The order was deleted while the queue asked about its first track: the next one is not asked about. */
+    public function test_the_queue_stops_when_the_order_is_deleted(): void {
+        $ask = $this->prepare('queue check');
+        $queue = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'][self::QUEUE];
+        $queue[] = array('track' => 'track-2') + $queue[0];
+        unset($queue);
+        $asked = array();
+        $GLOBALS['supcheckout_test_http_response'] = function ($url) use (&$asked) {
+            $asked[] = basename($url);
+            $this->meanwhile('queue check', 'deleted', 1);
+            return array('response' => array('code' => 500), 'body' => '');
+        };
+        $ask();
+
+        self::assertSame(array('track-1'), $asked);
+    }
+
+    /** Another plugin deletes the order while its payment is recorded, and fails. */
+    public function test_an_order_that_is_deleted_while_it_is_paid_stays_deleted(): void {
+        $ask = $this->prepare('notification');
+        $this->captured('track-1', 'attempt-1');
+        \SUPCheckout_Test_Lost_Callback_Order::$on_complete = function () {
+            $this->meanwhile('notification', 'deleted', 1);
+            \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = \SUPCheckout_Test_Lost_Callback_Order::$saves + 1;
+            throw new \RuntimeException('a hook failed');
+        };
+        $ask();
+
+        self::assertArrayNotHasKey(self::ID, \SUPCheckout_Test_Lost_Callback_Order::$saved);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** What keeps a track in the queue: everything that is no word of UPayments about the payment. */
+    public function test_a_queued_track_stays_until_upayments_has_settled_it(): void {
+        $is_open = new \ReflectionMethod(PaymentLifecycle::class, 'is_secondary_open');
+        foreach (array('unexpected_http_403', 'unexpected_http_500', 'unexpected_http_401', 'credentials_missing', 'status_url_invalid', 'local_preflight_failed', 'unknown_attempt', 'secondary_pending', 'binding_changed_under_lock') as $reason) {
+            self::assertTrue($is_open->invoke(null, array('state' => 'unchanged', 'reason' => $reason)), $reason);
+        }
+        foreach (array('captured', 'refunded', 'gateway_changed', 'duplicate_capture', 'secondary_not_captured', 'binding_amount', 'binding_track_id', 'invalid_request') as $reason) {
+            self::assertFalse($is_open->invoke(null, array('state' => 'unchanged', 'reason' => $reason)), $reason);
+        }
+
+        // And the queue asks that question: HTTP 403 leaves the track and its next check.
+        $ask = $this->prepare('queue check');
+        $GLOBALS['supcheckout_test_http_response'] = array('response' => array('code' => 403), 'body' => '');
+        $ask();
+        self::assertSame(array('track-1'), $this->queued_tracks());
+        self::assertCount(1, $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** The customer pays a second page while the lookup of the payment session finds the first payment. */
+    public function test_a_notification_that_comes_during_the_lookup_is_not_lost(): void {
+        $ask = $this->prepare('session lookup');
+        $this->captured('track-1', 'attempt-1');
+        $upayments = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = function ($url) use ($upayments) {
+            $response = $upayments($url);
+            if (strpos($url, '?session_id=') !== false) {
+                $before = $this->saved();
+                $this->notify('track-2', 'attempt-1');
+                self::assertSame('track-2', $this->saved()['meta'][self::UNVERIFIED]);
+                \SUPCheckout_Test_Lost_Callback_Order::remember(self::ID, $before);
+            }
+            return $response;
+        };
+        $ask();
+        \SUPCheckout_Test_Lost_Callback_Order::end_process();
+        $this->captured('track-2', 'attempt-1');
+        for ($round = 1; $round <= 10; $round++) {
+            $this->at(60 + 10 * $round);
+            $this->run_due_events();
+        }
+
+        $saved = $this->saved();
+        self::assertCount(1, $saved['completed_with']);
+        self::assertSame(1, substr_count(implode(' | ', $saved['notes']), 'payment ID payment-track-'));
+    }
+
+    /** A stored total that cannot be read for a moment says nothing about the payment. */
+    public function test_an_unreadable_total_does_not_settle_a_track(): void {
+        $this->run_cell('notification', 'new attempt, and the stored total cannot be read', 'CAPTURED', 1);
+
+        self::assertSame(array('track-1'), array_column($this->meta_after_answer[self::QUEUE] ?? array(), 'track'));
+    }
+
+    /** The merchant was told that WooCommerce cannot record this payment. More runs would only repeat its emails. */
+    public function test_a_payment_that_cannot_be_recorded_gets_no_more_checks_than_before(): void {
+        $this->run_cell(self::AFTER_FOUR_CHECKS, 'lock busy, and the payment could not be recorded before', 'CAPTURED', 1);
+
+        self::assertArrayNotHasKey(self::QUEUE, $this->meta_after_answer);
+        self::assertSame(array(), $this->scheduled_after_answer);
+    }
+
+    /** Another process has settled the track during the request, so nothing is left to check. */
+    public function test_a_track_that_was_settled_meanwhile_gets_no_new_check(): void {
+        foreach (array('its check ended', 'refunded, and payment method changed') as $event) {
+            $this->run_cell('notification', $event, 'no answer', 1, false);
+            self::assertSame(array(), $this->scheduled_after_answer, $event);
+        }
+    }
+
+    /** The server stopped right after it recorded another payment, so this track is still a cursor of the paid order. */
+    public function test_a_track_on_an_order_that_another_payment_has_paid_moves_to_the_queue(): void {
+        foreach (array('no answer', 'CAPTURED') as $answer) {
+            $this->run_cell('notification', 'another payment recorded, not cleaned up', $answer, 1);
+            $saved = $this->saved();
+            self::assertSame(array('processing', 'payment-track-2'), array($saved['status'], $saved['transaction_id']), $answer);
+            self::assertSame(1, substr_count(implode(' | ', $saved['notes']), 'payment ID payment-track-1'), $answer);
+            self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $saved['meta'], $answer);
+        }
+        // This one is no payment of the order, so nothing is left to check.
+        $this->run_cell('notification', 'another payment recorded, not cleaned up', 'another payment request', 1);
+        self::assertSame(array(), $this->scheduled_after_answer);
+        self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $this->saved()['meta']);
+    }
+
+    /** Another process has settled the track, so an amount that does not match is no news for the merchant. */
+    public function test_an_order_that_was_settled_meanwhile_gets_no_note_about_the_amount(): void {
+        foreach (array('new attempt, and the same payment recorded', 'refunded, and its check ended') as $event) {
+            $this->run_cell('notification', $event, 'another amount', 1);
+            self::assertStringNotContainsString('track-1)', implode(' | ', $this->saved()['notes']), $event);
+        }
+    }
+
+    private function queued_tracks(): array {
+        return array_column($this->saved()['meta'][self::QUEUE] ?? array(), 'track');
+    }
+
+    /** The order was deleted during the request: nothing is saved, noted or scheduled for it. */
+    #[DataProvider('paths')]
+    public function test_a_deleted_order_stays_deleted(string $path): void {
+        $wrong = array();
+        foreach (array_keys(self::ANSWERS) as $answer) {
+            foreach (array('deleted', 'deleted, and its lock is busy') as $event) {
+                $this->run_cell($path, $event, $answer, 1);
+                if (isset(\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]) || $GLOBALS['supcheckout_test_cron'] !== array()) {
+                    $wrong[] = "$event, $answer: " . json_encode(array_keys($GLOBALS['supcheckout_test_cron']));
+                }
+            }
+        }
+        self::assertSame(array(), $wrong);
+    }
+
+    private static function is_queue(string $path): bool {
+        return $path === 'queue check' || $path === 'notification of an earlier attempt';
+    }
+
+    /** Starts with a subscription payment. For the queue the customer has started a one-time one since. */
+    private function prepare(string $path): callable {
+        $this->fresh_store(false);
+        $this->emails = 0;
+        \SUPCheckout_Test_Lost_Callback_Order::$on_complete = function () { $this->emails++; };
+        $this->start_attempt('attempt-1', 'monthly');
+        if (self::is_queue($path)) {
+            $this->start_attempt('attempt-2', 'one_time');
+        }
+        if (strpos($path, 'answered track') !== false) {
+            $this->answers['track-1'] = array('attempt-1', null, false);
+        }
+        $hourly = static function () { PaymentLifecycle::sweep_order(self::ID); };
+        switch ($path) {
+            case 'notification':
+            case 'notification of an earlier attempt':
+                return function () { $this->notify('track-1', 'attempt-1'); };
+            case 'return of the customer':
+                return function () { $this->notify('track-1', 'attempt-1', 'browser'); };
+            case '60-second check':
+            case '60-second check of an answered track':
+            case 'queue check':
+                $this->notify('track-1', 'attempt-1');
+                $this->at(2);
+                return function () { $this->run_due_events(); };
+            case 'hourly check':
+            case 'hourly check of an answered track':
+                $this->notify('track-1', 'attempt-1');
+                $GLOBALS['supcheckout_test_cron'] = array();
+                $this->at(50);
+                return $hourly;
+            case self::AFTER_FOUR_CHECKS:
+                $this->notify('track-1', 'attempt-1');
+                foreach (array(10, 20, 30, 40) as $minutes) {
+                    $this->at($minutes);
+                    $this->run_due_events();
+                }
+                self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+                $this->at(50);
+                return $hourly;
+            case 'session lookup':
+                $this->know_the_session();
+                $this->at(50);
+                return static function () { PaymentLifecycle::recover_lost_callback(self::ID); };
+        }
+        throw new \LogicException($path);
+    }
+
+    /** What the checkout stores for a new payment page. */
+    private function start_attempt(string $requested, string $plan): void {
+        $order = new \SUPCheckout_Test_Lost_Callback_Order(self::ID);
+        $current = $order->get_meta('UPayments_order_id');
+        AttemptPlan::remember($order, $requested, $plan, '1', null);
+        AttemptPlan::clear($order);
+        if ($plan !== 'one_time') {
+            $order->update_meta_data('_upay_subscription_plan', $plan);
+            $order->update_meta_data('_upay_subscription_interval', '1');
+            $order->update_meta_data('_upay_subscription_status', 'active');
+            $order->update_meta_data('UPayments_AutoDeduction', 'no');
+        }
+        if ($current !== $requested) {
+            $order->update_meta_data('_simplixpay_upayments_prior_requested_v1', array_merge((array) ($order->get_meta('_simplixpay_upayments_prior_requested_v1') ?: array()), array($current)));
+            $order->update_meta_data('UPayments_order_id', $requested);
+        }
+        $order->save();
+    }
+
+    /** @return bool Whether the save that had to fail was reached. */
+    private function run_cell(string $path, string $event, string $answer, int $save, bool $is_answered_later = true): bool {
+        $ask = $this->prepare($path);
+        $given = self::ANSWERS[$answer];
+        unset($this->answers['track-1']);
+        if ($given !== null) {
+            $this->answers['track-1'] = array($answer === 'another payment request' ? 'attempt-9' : 'attempt-1', $given[0], $given[1]);
+        }
+        $upayments = $GLOBALS['supcheckout_test_http_response'];
+        $is_asked = false;
+        $GLOBALS['supcheckout_test_http_response'] = function ($url) use ($upayments, $path, $event, $answer, $save, &$is_asked) {
+            if (strpos($url, '?session_id=') !== false) {
+                $given = $this->answers;
+                $this->answers['track-1'] = array('attempt-1', null, false);
+                $response = $upayments($url);
+                $this->answers = $given;
+                return $response;
+            }
+            if ($is_asked || substr($url, -strlen('/track-1')) !== '/track-1') {
+                return $upayments($url);
+            }
+            $is_asked = true;
+            $this->calls_until_answer = count($GLOBALS['supcheckout_test_http_calls']);
+            $response = $upayments($url);
+            if ($answer === 'another amount') {
+                $response['body'] = str_replace('10.000', '9.000', $response['body']);
+            }
+            $before = $this->saved();
+            $this->meanwhile($path, $event, $save);
+            \SUPCheckout_Test_Lost_Callback_Order::remember(self::ID, $before);
+            return $response;
+        };
+        try {
+            $ask();
+        } catch (\RuntimeException $e) {
+            // WP-Cron: the process ends, and its event is gone.
+            self::assertSame('a hook failed', $e->getMessage());
+        }
+        \SUPCheckout_Test_Lost_Callback_Order::end_process();
+        self::assertTrue($is_asked, "$path, $event, $answer: UPayments was asked");
+        $this->scheduled_after_answer = array_keys($GLOBALS['supcheckout_test_cron']);
+        $this->meta_after_answer = \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'] ?? array();
+        $was_thrown = $event === 'exception while saving'
+            && \SUPCheckout_Test_Lost_Callback_Order::$saves >= \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save;
+        \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = null;
+
+        if ($is_answered_later && !in_array($answer, self::NO_PAYMENT, true)) {
+            $this->captured('track-1', 'attempt-1');
+        }
+        if ($answer === 'another amount') {
+            $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($upayments) {
+                $response = $upayments($url);
+                return substr($url, -strlen('/track-1')) === '/track-1' ? array('body' => str_replace('10.000', '9.000', $response['body'])) + $response : $response;
+            };
+        }
+        if ($event === 'another notification kept') {
+            $this->captured('track-2', self::is_queue($path) ? 'attempt-2' : 'attempt-1');
+        }
+        for ($round = 1; $round <= 20; $round++) {
+            $this->at(60 + 10 * $round);
+            $this->run_due_events();
+        }
+        return $was_thrown;
+    }
+
+    /** Another process, during the request. */
+    private function meanwhile(string $path, string $event, int $save): void {
+        $saved = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID];
+        $current = self::is_queue($path) ? 'attempt-2' : 'attempt-1';
+        switch ($event) {
+            case 'new attempt':
+                $this->start_attempt('attempt-3', 'one_time');
+                return;
+            case 'its attempt is forgotten':
+                $saved['meta']['_simplixpay_upayments_prior_requested_v1'] = array('attempt-3');
+                return;
+            case 'another try was declined, finally':
+                $saved['meta'] = array(
+                    '_simplixpay_upayments_status_track_v1' => 'track-2', '_simplixpay_upayments_status_requested_v1' => 'attempt-1',
+                    '_simplixpay_upayments_provider_result_v1' => 'NOT CAPTURED', '_supcheckout_provider_terminal_v1' => 'track-2',
+                ) + $saved['meta'];
+                return;
+            case 'new attempt, and a payment that was not recorded':
+                $saved['meta'] = array(
+                    '_simplixpay_upayments_status_track_v1' => 'track-1', '_simplixpay_upayments_status_requested_v1' => 'attempt-1',
+                    '_simplixpay_upayments_provider_result_v1' => 'CAPTURED', '_supcheckout_provider_terminal_v1' => 'track-1',
+                ) + $saved['meta'];
+                $this->start_attempt('attempt-3', 'one_time');
+                return;
+            case 'new attempt, and the stored total cannot be read':
+                $this->start_attempt('attempt-3', 'one_time');
+                $GLOBALS['supcheckout_test_subscription_presentation']['meta'][self::ID]['_order_total'] = '';
+                return;
+            case 'lock busy, and the payment could not be recorded before':
+                $saved['meta']['_simplixpay_upayments_capture_apply_failed_v1'] = '1';
+                self::assertNotNull(OrderLock::acquire(self::ID));
+                return;
+            case 'new attempt, and its lock is busy':
+                $this->start_attempt('attempt-3', 'one_time');
+                self::assertNotNull(OrderLock::acquire(self::ID));
+                return;
+            case 'payment method changed':
+                $saved['payment_method'] = 'cod';
+                $saved['status'] = 'processing';
+                return;
+            case 'total changed':
+                \SUPCheckout_Test_Lost_Callback_Order::change_total(self::ID, '12.000');
+                return;
+            case 'total changed, seen under the lock':
+                // As with the posts storage: the stored total is still in the memory of this process.
+                $saved['total'] = '12.000';
+                return;
+            case 'cancelled':
+            case 'refunded':
+                $saved['status'] = $event;
+                return;
+            case 'another payment recorded, not cleaned up':
+                $saved = array('status' => 'processing', 'transaction_id' => 'payment-track-2') + $saved;
+                $saved['meta'] = array(
+                    '_upay_verified_capture' => '1', 'UPayments_TrackID' => 'track-2',
+                    '_simplixpay_upayments_status_track_v1' => 'track-2', '_simplixpay_upayments_status_requested_v1' => 'attempt-1',
+                ) + $saved['meta'];
+                return;
+            case 'refunded, and payment method changed':
+                $saved['status'] = 'refunded';
+                $saved['payment_method'] = 'cod';
+                return;
+            case 'refunded, and its check ended':
+                $saved['status'] = 'refunded';
+                // No break.
+            case 'its check ended':
+                unset($saved['meta']['_simplixpay_upayments_unverified_track_v1'], $saved['meta']['_simplixpay_upayments_unverified_requested_v1']);
+                return;
+            case 'deleted':
+            case 'deleted, and its lock is busy':
+                unset($GLOBALS['supcheckout_test_status_orders'][self::ID]);
+                $GLOBALS['supcheckout_test_cron'] = array();
+                if ($event !== 'deleted') {
+                    self::assertNotNull(OrderLock::acquire(self::ID));
+                }
+                return;
+            case 'marked as paid by hand':
+                $saved['status'] = 'processing';
+                return;
+            case 'another payment recorded':
+                $this->captured('track-2', $current);
+                $this->notify('track-2', $current);
+                self::assertSame('payment-track-2', $saved['transaction_id']);
+                return;
+            case 'new attempt, and the same payment recorded':
+                $this->start_attempt('attempt-3', 'one_time');
+                // No break: the payment on the earlier page is recorded.
+            case 'the same payment recorded':
+                $answer = $this->answers['track-1'] ?? null;
+                $this->captured('track-1', 'attempt-1');
+                $this->notify('track-1', 'attempt-1');
+                self::assertSame('payment-track-1', $saved['transaction_id']);
+                $this->answers['track-1'] = $answer;
+                return;
+            case 'another notification kept':
+                $this->notify('track-2', $current);
+                return;
+            case 'lock busy afterwards':
+                self::assertNotNull(OrderLock::acquire(self::ID));
+                return;
+            case 'exception while saving':
+                \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = \SUPCheckout_Test_Lost_Callback_Order::$saves + $save;
+        }
+    }
+
+    /** What is wrong with the order in the end, or null. */
+    private function problem(string $path, string $event, string $answer): ?string {
+        $saved = $this->saved();
+        $notes = implode(' | ', $saved['notes']);
+        preg_match_all('/payment ID (payment-track-[12])/', $notes, $found);
+        // The amount or currency of the payment does not match: the note names the track.
+        $mismatches = preg_match_all('/transaction for (?:this order|another payment attempt on this order) \(track track-1\)/', $notes);
+        $actual = array(
+            'recorded' => $saved['completed_with'],
+            'noted' => $found[1],
+            'mismatch' => $mismatches,
+            'emails' => $this->emails,
+            'plan' => $saved['meta']['_upay_subscription_plan'] ?? '',
+            'scheduled' => array_keys($GLOBALS['supcheckout_test_cron']),
+            'queued' => $this->queued_tracks(),
+        );
+        if ($event === 'another notification kept' && !in_array($answer, self::NO_PAYMENT, true)) {
+            // Either of the two may be the recorded one; both are attempt-1, or the plan follows.
+            $known = array_merge($actual['recorded'], $actual['noted']);
+            sort($known);
+            $actual['noted'] = array();
+            $actual['recorded'] = $known === array('payment-track-1', 'payment-track-2') && count($saved['completed_with']) === 1
+                ? $saved['completed_with'] : $known;
+        }
+        $expected = $this->expected($path, $event, $answer, $actual);
+        if ($event === 'payment method changed') {
+            $actual['order'] = array($saved['payment_method'], $saved['status'], $saved['transaction_id']);
+            $expected['order'] = array('cod', 'processing', '');
+        } elseif ($event === 'marked as paid by hand') {
+            // WooCommerce completes a paid order no second time; the order gets the payment ID.
+            $actual['order'] = array($saved['status'], $saved['transaction_id']);
+            $expected['order'] = array('processing', $expected['recorded'][0] ?? '');
+            $expected['recorded'] = array();
+            $expected['emails'] = 0;
+        } elseif ($event === 'refunded') {
+            $actual['order'] = $saved['status'];
+            $expected['order'] = 'refunded';
+        }
+        if ($event === 'exception while saving') {
+            // WooCommerce sends its emails before the save that failed, or not at all.
+            $actual['emails'] = max($actual['emails'], count($actual['recorded']));
+            // A note is written before the save that remembers it: better twice than never.
+            $actual['mismatch'] = min($actual['mismatch'], $expected['mismatch']);
+        }
+        if (self::is_at_the_limit($path, $event, $answer)) {
+            $actual['told'] = preg_match_all('/keeps checking it automatically|not final, so SUPCheckout checks it again/', $notes) > 0;
+            $expected['told'] = true;
+        }
+        return $actual === $expected ? null : json_encode(array_diff_assoc(array_map('json_encode', $actual), array_map('json_encode', $expected)));
+    }
+
+    private function expected(string $path, string $event, string $answer, array $actual): array {
+        $is_payment = !in_array($answer, self::NO_PAYMENT, true);
+        $recorded = $is_payment ? array('payment-track-1') : array();
+        $noted = array();
+        $mismatch = $answer === 'another amount' ? 1 : 0;
+        switch ($event) {
+            case 'refunded':
+                $recorded = array();
+                break;
+            case 'payment method changed':
+                $noted = $recorded;
+                $recorded = array();
+                break;
+            case 'total changed':
+            case 'total changed, seen under the lock':
+                $recorded = array();
+                // The amount is compared before the result, so a declined payment is named as well.
+                $mismatch = $is_payment || ($event === 'total changed' && $answer === 'final decline') ? 1 : $mismatch;
+                break;
+            case 'another payment recorded':
+                $noted = $recorded;
+                $recorded = array('payment-track-2');
+                break;
+            case 'another notification kept':
+                $recorded = $is_payment && $actual['recorded'] !== array() ? $actual['recorded'] : array('payment-track-2');
+                break;
+        }
+        if (self::is_at_the_limit($path, $event, $answer)) {
+            $recorded = array();
+            $mismatch = $answer === 'another amount' ? 1 : 0;
+        }
+        if ($recorded === array('payment-track-1')) {
+            $plan = 'monthly';
+        } elseif ($event === 'new attempt' || self::is_queue($path)) {
+            $plan = '';
+        } else {
+            $plan = 'monthly';
+        }
+        return array(
+            'recorded' => $recorded,
+            'noted' => $noted,
+            'mismatch' => $mismatch,
+            'emails' => count($recorded),
+            'plan' => $plan,
+            'scheduled' => array(),
+            'queued' => array(),
+        );
+    }
+}

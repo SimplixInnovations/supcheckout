@@ -5,6 +5,7 @@ namespace Simplixi\SUPCheckout\Payment;
 defined('ABSPATH') || exit;
 
 use Simplixi\SUPCheckout\Takeover\Keys;
+use Simplixi\SUPCheckout\Takeover\StoredObject;
 
 /**
  * Database-atomic, self-expiring per-order lifecycle lock.
@@ -37,6 +38,10 @@ final class OrderLock {
     private const MAX_CLOCK_AHEAD = 3600;
 
     /**
+     * The next wc_get_order() reads the database, also when the lock is busy: another process
+     * may have changed the order since this one read it, for example during a request to
+     * UPayments. An order object from before this call stays as it was: read the order again.
+     *
      * @param int $order_id Positive WooCommerce order identity.
      * @return string|null Opaque owner token on success.
      */
@@ -45,7 +50,16 @@ final class OrderLock {
         if ($order_id <= 0) {
             return null;
         }
+        $token = self::take($order_id);
+        StoredObject::forget_order($order_id);
+        return $token;
+    }
 
+    /**
+     * @param positive-int $order_id Order.
+     * @return string|null Opaque owner token on success.
+     */
+    private static function take($order_id) {
         $token = self::token();
         $record = self::encode_record($token, time() + self::TTL);
 

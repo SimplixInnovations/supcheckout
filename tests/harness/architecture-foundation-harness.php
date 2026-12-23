@@ -420,9 +420,11 @@ $sessionGuardSequence = array(
     'variable:$wc', '&&', 'variable:$wc', '->', 'name:session',
 );
 $orderIdWriteSequence = array(
-    // 0b Task 2: written through Keys::add_order_meta() (the legacy name before the
+    // 0b Task 2: written through Keys::update_order_meta() (the legacy name before the
     // takeover window, both names inside it; pinned in tests/unit/Takeover/DualReadTest.php).
-    'name:Keys', '::', 'name:add_order_meta', '(', 'variable:$order', ',', 'string:UPayments_order_id', ',',
+    // An update, never an add: an add would insert a new row after the delete, and a server that
+    // stops in between leaves the order without its ID (InterruptedCheckoutTest).
+    'name:Keys', '::', 'name:update_order_meta', '(', 'variable:$order', ',', 'string:UPayments_order_id', ',',
     'variable:$unique_order_id', ')', ';',
 );
 $availabilityFilterSequence = array(
@@ -791,7 +793,7 @@ $inertFixture = <<<'PHP'
 <?php
 class WrongGateway {
     public function getAPIUrl() { return 'dead'; }
-    public function process_payment() { Keys::add_order_meta($order, "UPayments_order_id", $unique_order_id); }
+    public function process_payment() { Keys::update_order_meta($order, "UPayments_order_id", $unique_order_id); }
 }
 class WC_Upayments {
     // public function getAPIUrl() {}
@@ -804,9 +806,9 @@ class WC_Upayments {
     }
     protected function getAPIUrl() { return 'not-public'; }
     public function process_payment() {
-        $dead_write = 'Keys::add_order_meta($order, "UPayments_order_id", $unique_order_id);';
+        $dead_write = 'Keys::update_order_meta($order, "UPayments_order_id", $unique_order_id);';
         $nested = function () use ($order, $unique_order_id) {
-            Keys::add_order_meta($order, "UPayments_order_id", $unique_order_id);
+            Keys::update_order_meta($order, "UPayments_order_id", $unique_order_id);
         };
     }
 }

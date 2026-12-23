@@ -326,8 +326,12 @@ tranches:
     renewal_settlement_package_files: 169
     renewal_settlement_package_sha256: f7d29a76a3229842ec9d04baa8e2306b8df965623a63096525fee344d1f5eb7a
     dependency_batch_branch: maintenance/deps-2026-12-23
+    dependency_batch_merged_main: 6ba23de135c11d31249c155bd3a3cdea34f73941
+    dependency_batch_package_files: 169
+    dependency_batch_package_sha256: 82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5
+    crash_fix_branch: fix/track-saved-first
     current_package_files: 169
-    current_package_sha256: 82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5
+    current_package_sha256: e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

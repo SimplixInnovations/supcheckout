@@ -42,9 +42,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: the dependency batch, on top of the second half of verified renewals, built twice, byte-identical. */
+    /** The current development package: the crash fix, on top of the dependency batch, built twice, byte-identical. */
     private const CURRENT_PACKAGE_FILES = 169;
-    private const CURRENT_PACKAGE_SHA256 = '82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5';
+    private const CURRENT_PACKAGE_SHA256 = 'e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812';
+    /** The dependency-batch package (#264); history once the crash fix changed distributable bytes. */
+    private const DEPENDENCY_BATCH_PACKAGE_FILES = 169;
+    private const DEPENDENCY_BATCH_PACKAGE_SHA256 = '82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5';
+    /** PR #264 squash-merged the dependency batch to main. */
+    private const DEPENDENCY_BATCH_MERGED_MAIN = '6ba23de135c11d31249c155bd3a3cdea34f73941';
+    private const DEPENDENCY_BATCH_MERGED_MAIN_SHORT = '6ba23de1';
     /** The renewal-settlement package (#263); history once the dependency batch changed distributable bytes. */
     private const SETTLEMENT_PACKAGE_FILES = 169;
     private const SETTLEMENT_PACKAGE_SHA256 = 'f7d29a76a3229842ec9d04baa8e2306b8df965623a63096525fee344d1f5eb7a';
@@ -123,7 +129,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last change of the current package that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the dependency batch of 2026-12-23 (only reference lines of the language files)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the crash fix (what a payment needs is saved before anything it replaces is deleted, and a second payment of an order is no longer overlooked)';
+    /** The last change of the dependency-batch package that changed distributable bytes. */
+    private const DEPENDENCY_BATCH_PACKAGE_LAST_BYTE_CHANGE = 'the dependency batch of 2026-12-23 (only reference lines of the language files)';
     /** The last change of the renewal-settlement package that changed distributable bytes. */
     private const SETTLEMENT_PACKAGE_LAST_BYTE_CHANGE = 'the second half of verified subscription renewals (the authenticated status check that settles a charge and the merchant tool, behind the closed automatic-renewal gate) and, for ordinary orders, the follow-up runs after a key correction';
     /** The last change of the notification-signature package that changed distributable bytes. */
@@ -1195,9 +1203,14 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** The dependency batch of 2026-12-23: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** The crash fix for payments being saved: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringContainsString(
+            'Historical dependency-batch package (#264, superseded by the crash-fix package; merged to `main` as `' . self::DEPENDENCY_BATCH_MERGED_MAIN_SHORT . '`): **' . self::DEPENDENCY_BATCH_PACKAGE_FILES . ' files**, SHA-256 `' . self::DEPENDENCY_BATCH_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change of the dependency-batch package that changed distributable bytes:** ' . self::DEPENDENCY_BATCH_PACKAGE_LAST_BYTE_CHANGE, $release);
         self::assertStringContainsString(
             'Historical renewal-settlement package (#263, superseded by the dependency-batch package; merged to `main` as `' . self::SETTLEMENT_MERGED_MAIN_SHORT . '`): **' . self::SETTLEMENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::SETTLEMENT_PACKAGE_SHA256 . '`',
             $release
@@ -1303,6 +1316,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    dependency_batch_merged_main: ' . self::DEPENDENCY_BATCH_MERGED_MAIN, $contract);
+        self::assertStringContainsString('    dependency_batch_package_files: ' . self::DEPENDENCY_BATCH_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    dependency_batch_package_sha256: ' . self::DEPENDENCY_BATCH_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    renewal_settlement_merged_main: ' . self::SETTLEMENT_MERGED_MAIN, $contract);
         self::assertStringContainsString('    renewal_settlement_package_files: ' . self::SETTLEMENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    renewal_settlement_package_sha256: ' . self::SETTLEMENT_PACKAGE_SHA256, $contract);

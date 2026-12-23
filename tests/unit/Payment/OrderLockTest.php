@@ -45,6 +45,21 @@ final class OrderLockTest extends TestCase {
         self::assertNotContains('add', array_column($GLOBALS['supcheckout_test_option_calls'], 0));
     }
 
+    /** Another process may have changed the order while this one waited for UPayments. */
+    public function test_the_cached_order_is_dropped_without_a_query_whether_the_lock_is_taken_or_busy(): void {
+        foreach (array('taken', 'busy') as $state) {
+            $GLOBALS['supcheckout_test_cache_deletes'] = array();
+            $queries = 0;
+            $GLOBALS['wpdb']->before_query = static function () use (&$queries) { $queries++; };
+
+            self::assertSame($state === 'taken', OrderLock::acquire(42) !== null, $state);
+
+            self::assertContains(array(42, 'posts'), $GLOBALS['supcheckout_test_cache_deletes'], $state);
+            self::assertContains(array(42, 'post_meta'), $GLOBALS['supcheckout_test_cache_deletes'], $state);
+            self::assertSame(1, $queries, $state . ': only the insert of the lock');
+        }
+    }
+
     public function test_release_requires_the_exact_owner_token(): void {
         $token = OrderLock::acquire(42);
         $name = 'simplixpay_upay_order_lock_v1_42';
@@ -78,7 +93,7 @@ final class OrderLockTest extends TestCase {
 
         self::assertNull(OrderLock::acquire(42));
         self::assertSame($newer, $GLOBALS['supcheckout_test_options'][$name]);
-        self::assertSame(array(), $GLOBALS['supcheckout_test_cache_deletes']);
+        self::assertNotContains(array($name, 'options'), $GLOBALS['supcheckout_test_cache_deletes']);
     }
 
     /**

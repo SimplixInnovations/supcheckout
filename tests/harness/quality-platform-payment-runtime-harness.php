@@ -70,7 +70,7 @@ q17_assert(!q17_has($checkout, '$order_id * time()'), 'Charge attempt identity i
 q17_assert(q17_has($checkout, 'CustomerTokenIdentity::clear_stale_attempt_metadata($order)'), 'new Charge attempt clears stale attempt state');
 q17_assert(
     q17_has($checkout, 'Keys::delete_order_meta($order, "UPayments_order_id")')
-    && q17_has($checkout, 'Keys::add_order_meta($order, "UPayments_order_id", $unique_order_id)'),
+    && q17_has($checkout, 'Keys::update_order_meta($order, "UPayments_order_id", $unique_order_id)'),
     'successful Charge rotates provider order identity'
 );
 q17_assert(q17_has($checkout, 'Nonce ownership is upstream in Woo checkout'), 'Classic checkout nonce ownership is documented narrowly');
@@ -121,8 +121,8 @@ q17_assert(q17_has($lifecycle, "private const UNVERIFIED_TRACK_META = '_simplixp
 q17_assert(q17_has($lifecycle, "private const UNVERIFIED_REQUESTED_META = '_simplixpay_upayments_unverified_requested_v1';"), 'unverified requested identity remains exact');
 q17_assert(q17_has($lifecycle, 'private const MAX_RECONCILE_ATTEMPTS = 4;'), 'reconciliation cap remains exact');
 q17_assert(
-    q17_has($lifecycle, 'reset_attempt_cursor_state($fresh_order)')
-    && q17_has($lifecycle, 'reset_attempt_cursor_state($order)'),
+    q17_has($lifecycle, 'reset_attempt_cursor_state($fresh_order, $track_id)')
+    && q17_has($lifecycle, 'reset_attempt_cursor_state($order, $track_id)'),
     'stale/new Charge attempts reset cursor state'
 );
 q17_assert(q17_has($lifecycle, 'if (self::is_refunded($order) || self::is_verified_capture($order))'), 'captured path blocks refunded/verified resurrection');
