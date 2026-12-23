@@ -91,6 +91,13 @@ final class SecondPaymentTest extends TestCase {
                 $this->captured('track-1', 'attempt-1');
                 $this->while_it_is_recorded($notify('webhook', 'track-2', 'attempt-2'));
                 return $notify('webhook');
+            case 'a notification while the queued check records':
+                $this->charge_again('attempt-2');
+                $this->notify('track-1', 'attempt-1');
+                $this->captured('track-1', 'attempt-1');
+                $this->at(2);
+                $this->while_it_is_recorded($notify('webhook', 'track-2', 'attempt-2'));
+                return static function () { PaymentLifecycle::reconcile_secondary(self::ID); };
             case 'a notification while the same page is recorded':
                 $this->captured('track-1', 'attempt-1');
                 $this->while_it_is_recorded($notify('webhook', 'track-2'));
@@ -112,6 +119,7 @@ final class SecondPaymentTest extends TestCase {
             'the current attempt was not paid yet', 'the current attempt had a decline that is not final',
             'another notification is kept during the check',
             'a notification while an earlier attempt is recorded', 'a notification while the same page is recorded',
+            'a notification while the queued check records',
         ) as $name) {
             $cases[$name . ', posts'] = array($name, false);
             $cases[$name . ', HPOS'] = array($name, true);
@@ -243,6 +251,25 @@ final class SecondPaymentTest extends TestCase {
 
         self::assertGreaterThan(5, $write);
         self::assertSame(array(), $wrong, 'stopped after write => recorded, noted');
+    }
+
+    /** The answer about the first notification ends only that one: the second is the real payment. */
+    #[DataProvider('storages')]
+    public function test_an_answer_about_one_notification_never_drops_the_next(bool $hpos): void {
+        $this->fresh_store($hpos);
+        $this->captured('track-9', 'attempt-9');
+        $this->during_the_check_of('track-9', function () { $this->notify('track-2', 'attempt-1'); });
+        $this->notify('track-9', 'attempt-1');
+
+        $this->captured('track-2', 'attempt-1');
+        $this->nine_hours_pass();
+
+        self::assertSame(array('payment-track-2'), $this->saved()['completed_with']);
+        self::assertSame(array(), $this->saved()['notes']);
+    }
+
+    public static function storages(): array {
+        return array('posts' => array(false), 'HPOS' => array(true));
     }
 
     /** The queue holds three tracks: the merchant is told about the one that leaves it. */

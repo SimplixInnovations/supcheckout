@@ -1119,6 +1119,11 @@ final class PaymentLifecycle {
                 && self::unverified_cursor_matches($order, $track_id)
                 && !self::trusted_cursor_present($order)
             ) {
+                $kept = self::parse_track_id(Keys::read_order_meta(self::stored_order($order), self::UNVERIFIED_TRACK_META));
+                if ($kept !== null && !hash_equals($track_id, $kept)) {
+                    // Another notification took its place during the check. That one goes on.
+                    return self::outcome('unchanged', $reason);
+                }
                 // An authenticated provider response that cannot bind this cursor
                 // is definitive negative evidence for using that unverified cursor.
                 // A callback did arrive, so the hourly sweep must not later call
@@ -1814,12 +1819,12 @@ final class PaymentLifecycle {
             Keys::update_order_meta($fresh_order, self::TRUSTED_TRACK_META, $track_id);
             Keys::update_order_meta($fresh_order, self::TRUSTED_REQUESTED_META, $requested_order_id);
             Keys::update_order_meta($fresh_order, self::PROVIDER_RESULT_META, 'CAPTURED');
-            if ($was_queued) {
-                // A notification that arrived while the payment was recorded joins the queue first.
+            // A notification of the current attempt can have arrived while the payment was recorded.
+            $stored = self::stored_order($fresh_order);
+            if (self::queue_other_notification($stored, $track_id)) {
                 $stored = self::stored_order($fresh_order);
-                if (self::queue_other_notification($stored, $track_id)) {
-                    $stored = self::stored_order($fresh_order);
-                }
+            }
+            if ($was_queued) {
                 self::unqueue_track($fresh_order, self::secondary_pending($stored), $track_id, $requested_order_id);
             }
             self::clear_reconciliation($fresh_order, $track_id);
@@ -2654,7 +2659,6 @@ final class PaymentLifecycle {
      * of its own when nothing new is scheduled.
      */
     private static function recheck_trusted_cursor($order, $reason, $track_id) {
-        self::queue_other_notification(self::stored_order($order), $track_id);
         $has_unverified = false;
         foreach (array(self::UNVERIFIED_TRACK_META, self::UNVERIFIED_REQUESTED_META) as $key) {
             $has_unverified = $has_unverified || Keys::read_order_meta($order, $key) !== '';
@@ -2810,7 +2814,7 @@ final class PaymentLifecycle {
         if (!is_object($order) || !method_exists($order, 'get_id')) {
             return;
         }
-        self::queue_other_notification(self::stored_order($order), $settled_track);
+        self::queue_other_notification($order, $settled_track);
         self::unschedule_reconciliation($order);
         if (method_exists($order, 'delete_meta_data')) {
             Keys::delete_order_meta($order, self::UNVERIFIED_TRACK_META);
@@ -2838,7 +2842,7 @@ final class PaymentLifecycle {
         if (!is_object($order) || !method_exists($order, 'get_id') || !method_exists($order, 'delete_meta_data')) {
             return;
         }
-        self::queue_other_notification(self::stored_order($order), $settled_track);
+        self::queue_other_notification($order, $settled_track);
         self::unschedule_reconciliation($order);
         Keys::delete_order_meta($order, self::TRUSTED_TRACK_META);
         Keys::delete_order_meta($order, self::TRUSTED_REQUESTED_META);

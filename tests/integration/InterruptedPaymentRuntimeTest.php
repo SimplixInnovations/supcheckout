@@ -277,6 +277,7 @@ foreach (array(array('monthly', 'one_time'), array('one_time', 'monthly'), array
 // could not be asked about it, and then the payment of the earlier attempt is recorded. Wherever
 // the server stops in that, both payments must be known in the end: one recorded, one noted.
 $was_stopped = true;
+$kept_at = null;
 for ($write = 0; $was_stopped && $write < 200; $write++) {
     $new_request();
     $order_id = $new_order();
@@ -288,6 +289,10 @@ for ($write = 0; $was_stopped && $write < 200; $write++) {
     $notify($order_id, "earlier-$order_id", "attempt-1-$order_id");
     $was_stopped = $writes_left === 0;
     $new_request();
+    $order = wc_get_order($order_id);
+    if ($kept_at === null && in_array("earlier-$order_id", array_column((array) Keys::read_order_meta($order, '_simplixpay_upayments_secondary_pending_v1'), 'track'), true)) {
+        $kept_at = $write;
+    }
     $answers["current-$order_id"] = $transaction($order_id, "current-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
     for ($i = 0; $i < 2; $i++) {
         $run_events($order_id);
@@ -304,7 +309,7 @@ for ($write = 0; $was_stopped && $write < 200; $write++) {
     $known = array_filter(array_merge(array($order->get_transaction_id()), $noted[1]));
     sort($known);
     $both = array("payment-current-$order_id", "payment-earlier-$order_id");
-    $is_right = $known === $both || ($write < 2 && $known === array($both[0]));
+    $is_right = $known === $both || ($kept_at === null && $known === array($both[0]));
     if (!$is_right || !$order->is_paid() || count($completed) > 1 || $is_kept_in_queue($order_id)
         || (!$was_stopped && ($order->get_transaction_id() !== $both[1] || count($completed) !== 1))
     ) {
@@ -312,7 +317,7 @@ for ($write = 0; $was_stopped && $write < 200; $write++) {
     }
     $order->delete(true);
 }
-supcheckout_cert_assert(!$was_stopped && $write > 10, 'two payments: one recorded and the other noted once after a stop at any of ' . $write . ' points');
+supcheckout_cert_assert(!$was_stopped && $kept_at !== null && $write > $kept_at + 10, 'two payments: one recorded and the other noted once after a stop at any of ' . ($write - (int) $kept_at) . ' points');
 
 // Another plugin refuses only the save with the paid status. WooCommerce has sent its emails by
 // then, so nothing runs the payment a second time.
