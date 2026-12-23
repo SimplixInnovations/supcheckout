@@ -1237,7 +1237,9 @@ final class PaymentLifecycle {
 
             // Another notification of this attempt was kept meanwhile. Before the payment is
             // recorded, because a server that stops then leaves a paid order nobody checks.
-            self::queue_other_notification($fresh_order, $track_id);
+            if (self::queue_other_notification($fresh_order, $track_id)) {
+                $fresh_order = wc_get_order($order_id);
+            }
 
             $transaction = $rebound['transaction'];
             $classification = (string) $rebound['classification'];
@@ -2021,18 +2023,17 @@ final class PaymentLifecycle {
      * @return bool Whether the queue changed. It was saved on another copy of the order.
      */
     private static function queue_current_attempt($order, $paid_track) {
-        try {
-            $trusted = self::parse_track_id(Keys::read_order_meta($order, self::TRUSTED_TRACK_META));
-            $has_trusted = $trusted !== null && !hash_equals($paid_track, $trusted);
-            if ($has_trusted) {
+        $trusted = self::parse_track_id(Keys::read_order_meta($order, self::TRUSTED_TRACK_META));
+        $has_trusted = $trusted !== null && !hash_equals($paid_track, $trusted);
+        if ($has_trusted) {
+            try {
                 self::enqueue_replaced_attempt($order, $trusted, Keys::read_order_meta($order, self::TRUSTED_REQUESTED_META));
+            } catch (\Throwable $e) {
+                // Another plugin's hook failed. The payment is recorded all the same.
+                self::log('current_attempt_not_queued', 'warning');
             }
-            return self::queue_other_notification($order, $paid_track) || $has_trusted;
-        } catch (\Throwable $e) {
-            // Another plugin's hook failed. The payment is recorded all the same.
-            self::log('current_attempt_not_queued', 'warning');
-            return true;
         }
+        return self::queue_other_notification($order, $paid_track) || $has_trusted;
     }
 
     /**
@@ -2054,7 +2055,13 @@ final class PaymentLifecycle {
         }
         $requested = self::parse_generic_identifier(Keys::read_order_meta($order, self::UNVERIFIED_REQUESTED_META), 255);
         // A server that stopped between the two rows: only one of the current attempt is kept.
-        self::enqueue_secondary($order, $track_id, $requested === null ? Keys::read_order_meta($order, 'UPayments_order_id') : $requested);
+        $requested = $requested === null ? Keys::read_order_meta($order, 'UPayments_order_id') : $requested;
+        try {
+            self::enqueue_secondary($order, $track_id, $requested);
+        } catch (\Throwable $e) {
+            // Another plugin's hook failed. What the caller records is recorded all the same.
+            self::log('notification_not_queued', 'warning');
+        }
         return true;
     }
 

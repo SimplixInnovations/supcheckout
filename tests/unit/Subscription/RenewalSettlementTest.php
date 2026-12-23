@@ -1046,6 +1046,25 @@ final class RenewalSettlementTest extends TestCase {
         self::assertSame('track-1', \WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1'));
     }
 
+    /** A second payment of a renewal order is no payment of the cycle: it is noted for a refund. */
+    public function test_another_kept_payment_of_a_renewal_order_is_noted_once(): void {
+        self::charge();
+        self::assertSame('network_error', self::notify('track-2')['reason']);
+        \supcheckout_test_status('CAPTURED', true);
+        \supcheckout_test_settle();
+        self::assertSame(array('resolved', 'processing'), array(self::state(), self::order_status()));
+
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-2', 'payment_id' => 'pay-2'));
+        for ($run = 0; $run < 2; $run++) {
+            \Simplixi\SUPCheckout\Payment\PaymentLifecycle::reconcile_secondary(self::RENEWAL);
+        }
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('resolved', 'pay-1', 'processing'), array($claim['state'], $claim['payment_id'], self::order_status()));
+        self::assertCount(1, \WC_Order::$transitions);
+        self::assertCount(1, preg_grep('/additional payment \(payment ID pay-2\)/', \supcheckout_test_notes(self::RENEWAL)));
+    }
+
     /** Our own limit says nothing about the charge, but the claim must reach an end. */
     public function test_a_kept_notification_that_our_own_limit_refuses_waits_but_not_for_ever(): void {
         self::keep_a_notification();

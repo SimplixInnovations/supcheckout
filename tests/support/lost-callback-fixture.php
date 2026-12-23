@@ -30,6 +30,8 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     public static $saves = 0;
     /** @var int|null The save that throws, as a failing hook does; null for none. */
     public static $throw_at_save = null;
+    /** @var string|null The track whose arrival in the queue of checks makes a save throw. */
+    public static $throw_when_queued = null;
     /** @var list<int> Orders another plugin stops from being saved. */
     public static $refuse_save = array();
     /** @var bool Whether another plugin stops every save that would change the status of an order. */
@@ -109,6 +111,10 @@ final class SUPCheckout_Test_Lost_Callback_Order {
             throw new RuntimeException('a hook failed');
         }
         $id = $this->state['id'];
+        $queue = '_simplixpay_upayments_secondary_pending_v1';
+        if (self::$throw_when_queued !== null && isset($this->changed[$queue]) && in_array(self::$throw_when_queued, array_column((array) $this->get_meta($queue), 'track'), true)) {
+            throw new RuntimeException('a hook failed');
+        }
         if (in_array($id, self::$refuse_save, true) || (self::$refuse_status && $this->state['status'] !== self::$saved[$id]['status'])) {
             return $id;
         }
@@ -255,6 +261,7 @@ function supcheckout_test_reset_lost_callback() {
     SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = null;
     SUPCheckout_Test_Lost_Callback_Order::$refuse_save = array();
     SUPCheckout_Test_Lost_Callback_Order::$refuse_status = false;
+    SUPCheckout_Test_Lost_Callback_Order::$throw_when_queued = null;
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Lost_Callback_Store();
     $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new SUPCheckout_Test_Lost_Callback_WC();
     $GLOBALS['supcheckout_test_cron'] = array();

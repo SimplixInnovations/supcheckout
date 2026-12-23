@@ -318,14 +318,12 @@ final class SecondPaymentTest extends TestCase {
 
     /** Another plugin's hook fails while the kept track is put aside: the payment is recorded all the same. */
     public function test_a_failing_hook_does_not_stop_the_payment(): void {
-        foreach (array(2, 3) as $save) {
+        foreach (array('notification of an earlier attempt', 'the current attempt was not paid yet', 'another notification is kept during the check') as $name) {
             $this->fresh_store(false);
-            $this->charge_again('attempt-2');
-            $this->notify('track-2', 'attempt-2');
-            $this->captured('track-1', 'attempt-1');
-            \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = \SUPCheckout_Test_Lost_Callback_Order::$saves + $save;
-            $this->notify('track-1', 'attempt-1');
-            self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+            $record = $this->first_payment($name);
+            \SUPCheckout_Test_Lost_Callback_Order::$throw_when_queued = 'track-2';
+            $record();
+            self::assertSame(array('payment-track-1'), $this->saved()['completed_with'], $name);
         }
     }
 }
