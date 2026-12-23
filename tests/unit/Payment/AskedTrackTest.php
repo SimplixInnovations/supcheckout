@@ -178,6 +178,21 @@ final class AskedTrackTest extends TestCase {
         self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
     }
 
+    /** A stored total that cannot be read for a moment says nothing about the payment. */
+    public function test_an_unreadable_total_does_not_settle_a_track(): void {
+        $this->run_cell('notification', 'new attempt, and the stored total cannot be read', 'CAPTURED', 1);
+
+        self::assertSame(array('track-1'), array_column($this->meta_after_answer[self::QUEUE] ?? array(), 'track'));
+    }
+
+    /** The merchant was told that WooCommerce cannot record this payment. More runs would only repeat its emails. */
+    public function test_a_payment_that_cannot_be_recorded_gets_no_more_checks_than_before(): void {
+        $this->run_cell(self::AFTER_FOUR_CHECKS, 'lock busy, and the payment could not be recorded before', 'CAPTURED', 1);
+
+        self::assertArrayNotHasKey(self::QUEUE, $this->meta_after_answer);
+        self::assertSame(array(), $this->scheduled_after_answer);
+    }
+
     /** Another process has settled the track during the request, so nothing is left to check. */
     public function test_a_track_that_was_settled_meanwhile_gets_no_new_check(): void {
         foreach (array('its check ended', 'refunded, and payment method changed') as $event) {
@@ -368,6 +383,14 @@ final class AskedTrackTest extends TestCase {
         switch ($event) {
             case 'new attempt':
                 $this->start_attempt('attempt-3', 'one_time');
+                return;
+            case 'new attempt, and the stored total cannot be read':
+                $this->start_attempt('attempt-3', 'one_time');
+                $GLOBALS['supcheckout_test_subscription_presentation']['meta'][self::ID]['_order_total'] = '';
+                return;
+            case 'lock busy, and the payment could not be recorded before':
+                $saved['meta']['_simplixpay_upayments_capture_apply_failed_v1'] = '1';
+                self::assertNotNull(OrderLock::acquire(self::ID));
                 return;
             case 'new attempt, and its lock is busy':
                 $this->start_attempt('attempt-3', 'one_time');
