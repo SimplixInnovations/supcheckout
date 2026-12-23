@@ -350,16 +350,17 @@ interface BackgroundHold {
 }
 
 /**
- * Works around mui/base-ui#5955 (seen in Base UI 1.8.0; 1.10.0 keeps its
- * window listeners attached while the viewport is mounted, so this hold may
- * no longer be needed, which is not yet verified): a toast created while the
- * window is unfocused and no toast exists starts its auto-dismiss timer at
- * once, so it can vanish before anyone sees it. Base UI attaches its window
- * blur and focus listeners only while toasts exist, so it misses a blur
- * that happened while the stack was empty.
+ * Holds the auto-dismiss of a toast created while the window is in the
+ * background and Base UI does not know it, so the toast cannot vanish before
+ * anyone sees it (mui/base-ui#5955). Base UI 1.10.0 tracks the window's blur
+ * and focus from the moment the viewport mounts, also with no toast on the
+ * stack. Its store starts as "window focused", though, so a page that loads
+ * in a background window has a blur that Base UI never saw: a toast there
+ * would start its timer at once. This hold covers that case; in the others
+ * it agrees with Base UI's own pause.
  *
  * - A toast created while the window is in the background and every toast
- *   on the stack is "unseen" (Base UI cannot have seen the blur: the stack
+ *   on the stack is "unseen" (Base UI may not have seen the blur: the stack
  *   was empty, or holds only toasts that also arrived unseen) joins the
  *   unseen set, whatever its tone. Such a success or info toast is held
  *   (created untimed); an error never times out anyway.
@@ -372,12 +373,6 @@ interface BackgroundHold {
  *   focused only after its own 0 ms timeout, and an update before that
  *   would pause every timer again.
  * - The `focus` listener exists only while an unseen toast is on the stack.
- *
- * Known upstream limitation in the other direction: when Base UI saw a blur
- * and the stack empties while the window is still in the background, it
- * keeps the window marked unfocused, so the next toast shown in the
- * foreground stays paused until the pointer passes over the stack or the
- * window blurs and refocuses. That errs on the safe side (the toast stays).
  *
  * @param manager The provider's toast manager.
  * @return The hold for that manager.

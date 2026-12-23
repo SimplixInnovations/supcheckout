@@ -81,7 +81,7 @@
 		},
 		"postcss-selector-parser": "7.1.8",
 		"stylelint-use-logical": {
-			"stylelint": "18.2.0"
+			"stylelint": "^18.2.0"
 		}
 	}
 }
