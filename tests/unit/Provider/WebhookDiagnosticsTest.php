@@ -2,19 +2,29 @@
 
 namespace Simplixi\SUPCheckout\Tests\Provider;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Simplixi\SUPCheckout\Provider\SigningDiagnostics;
 use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Provider\WebhookSignature;
+use Simplixi\SUPCheckout\Takeover\TakeoverState;
 
 /** What the setup checks can say about signed UPayments notifications. */
 final class WebhookDiagnosticsTest extends TestCase {
     private const NOW = 1766059200;
     private const BOUND = array('state' => 'captured', 'reason' => 'captured');
     private const DAY = 86400;
+    private const LEGACY_SETTINGS = 'woocommerce_upayments_settings';
+    private const NEW_SETTINGS = 'woocommerce_supcheckout_settings';
 
     protected function setUp(): void {
         \supcheckout_test_reset_wp_options();
+        TakeoverState::flush_cache();
+    }
+
+    protected function tearDown(): void {
+        \supcheckout_test_reset_wp_options();
+        TakeoverState::flush_cache();
     }
 
     /** @return mixed */
@@ -169,24 +179,48 @@ final class WebhookDiagnosticsTest extends TestCase {
         $before = self::stored();
 
         SigningDiagnostics::clear_rejection();
-        WebhookDiagnostics::settings_updated(self::settings(), self::settings());
-        WebhookDiagnostics::settings_updated(self::settings(), self::settings(array('title' => 'b', 'test_mode' => 'yes', 'hmac_signature_key' => ' old ')));
-        WebhookDiagnostics::settings_updated(false, 'garbage');
+        WebhookDiagnostics::settings_updated(self::settings(), self::settings(), self::LEGACY_SETTINGS);
+        WebhookDiagnostics::settings_updated(self::settings(), self::settings(array('title' => 'b', 'test_mode' => 'yes', 'hmac_signature_key' => ' old ')), self::LEGACY_SETTINGS);
+        WebhookDiagnostics::settings_updated(false, 'garbage', self::LEGACY_SETTINGS);
         self::assertSame($before, self::stored(), 'the same key');
 
-        WebhookDiagnostics::settings_updated(self::settings(), self::settings(array('hmac_signature_key' => 'new')));
+        WebhookDiagnostics::settings_updated(self::settings(), self::settings(array('hmac_signature_key' => 'new')), self::LEGACY_SETTINGS);
         self::assertSame(array('valid_at' => self::NOW, 'failed_at' => 0, 'failures' => 0, 'reason' => '', 'unknown_at' => 0), self::stored());
     }
 
     public function test_a_changed_secret_key_also_ends_the_format_information(): void {
         WebhookDiagnostics::record(WebhookSignature::MALFORMED, self::BOUND, self::NOW);
-        WebhookDiagnostics::settings_updated(self::settings(), self::settings(array('hmac_signature_key' => 'new')));
+        WebhookDiagnostics::settings_updated(self::settings(), self::settings(array('hmac_signature_key' => 'new')), self::LEGACY_SETTINGS);
         self::assertFalse(WebhookDiagnostics::status(self::stored(), self::NOW)['unknown_format']);
     }
 
     public function test_a_changed_secret_key_writes_nothing_when_nothing_is_stored(): void {
-        WebhookDiagnostics::settings_updated(self::settings(), self::settings(array('hmac_signature_key' => 'new')));
+        WebhookDiagnostics::settings_updated(self::settings(), self::settings(array('hmac_signature_key' => 'new')), self::LEGACY_SETTINGS);
         self::assertFalse(self::stored());
+    }
+
+    /** The takeover also writes the option the gateway does not read: that is no new key. */
+    #[DataProvider('switched')]
+    public function test_only_the_settings_the_gateway_reads_count(bool $switched): void {
+        if ($switched) {
+            \update_option(TakeoverState::OPTION, (string) json_encode(array('status' => TakeoverState::CUT_OVER)));
+            TakeoverState::flush_cache();
+        }
+        self::fail_times(3);
+        $before = self::stored();
+        $change = array(self::settings(), self::settings(array('hmac_signature_key' => 'new')));
+
+        WebhookDiagnostics::settings_updated($change[0], $change[1], $switched ? self::LEGACY_SETTINGS : self::NEW_SETTINGS);
+        WebhookDiagnostics::settings_updated($change[0], $change[1], 'woocommerce_your_gateway_id_settings');
+        self::assertSame($before, self::stored());
+
+        WebhookDiagnostics::settings_updated($change[0], $change[1], $switched ? self::NEW_SETTINGS : self::LEGACY_SETTINGS);
+        self::assertSame(0, self::stored()['failures']);
+    }
+
+    /** @return array<string, array{0: bool}> */
+    public static function switched(): array {
+        return array('before the switch' => array(false), 'after the switch' => array(true));
     }
 
     public function test_register_watches_every_gateway_settings_option(): void {
@@ -197,7 +231,7 @@ final class WebhookDiagnosticsTest extends TestCase {
         self::assertCount(3, $calls);
         foreach ($calls as $call) {
             self::assertContains(substr($call[0], strlen('update_option_')), $names);
-            self::assertSame(array(array(WebhookDiagnostics::class, 'settings_updated'), 10, 2), array_slice($call, 1, 3));
+            self::assertSame(array(array(WebhookDiagnostics::class, 'settings_updated'), 10, 3), array_slice($call, 1, 3));
         }
     }
 }

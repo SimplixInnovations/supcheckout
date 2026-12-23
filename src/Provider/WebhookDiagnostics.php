@@ -38,22 +38,26 @@ final class WebhookDiagnostics {
     /**
      * Hooks: a changed Secret Key (HMAC) ends a warning, wherever the gateway settings are
      * saved (settings screen, REST, WP-CLI). WordPress runs the hook only for a real change.
+     * Which option the gateway reads can change during a request, so each save decides.
      *
      * @return void
      */
     public static function register() {
         foreach (Keys::all_settings_option_names() as $option) {
-            add_action('update_option_' . $option, array(self::class, 'settings_updated'), 10, 2);
+            add_action('update_option_' . $option, array(self::class, 'settings_updated'), 10, 3);
         }
     }
 
     /**
-     * @param mixed $old Gateway settings before the save.
-     * @param mixed $new Gateway settings after it.
+     * Only the option the gateway reads now counts: the takeover's copy is no new key.
+     *
+     * @param mixed  $old    Gateway settings before the save.
+     * @param mixed  $new    Gateway settings after it.
+     * @param string $option Option name.
      * @return void
      */
-    public static function settings_updated($old, $new) {
-        if (self::saved_secret($old) === self::saved_secret($new)) {
+    public static function settings_updated($old, $new, $option) {
+        if ($option !== Keys::settings_option_names()[0] || self::saved_secret($old) === self::saved_secret($new)) {
             return;
         }
         $record = self::normalize(get_option(self::OPTION));

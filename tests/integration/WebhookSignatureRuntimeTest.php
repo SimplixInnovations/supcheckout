@@ -12,6 +12,7 @@ require_once __DIR__ . '/bootstrap.php';
 require_once dirname(__DIR__) . '/support/php-input.php';
 
 use Automattic\WooCommerce\Utilities\OrderUtil;
+use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 use Simplixi\SUPCheckout\Payment\StatusRateGate;
 use Simplixi\SUPCheckout\Provider\WebhookDiagnostics;
 use Simplixi\SUPCheckout\Provider\WebhookSignature;
@@ -39,16 +40,26 @@ $sig_gateway->apiKey = 'webhook-signature-certification-key-' . wp_generate_pass
 $sig_gateway->hmacSecret = SUPCHECKOUT_SIG_SECRET;
 delete_option(WebhookDiagnostics::OPTION);
 
-$GLOBALS['supcheckout_sig'] = array('order' => null, 'requests' => array());
+$GLOBALS['supcheckout_sig'] = array('requests' => array());
+// The body of a 401 answer from UPayments, or '' when it answers about the payment.
+$GLOBALS['supcheckout_sig_refusal'] = '';
 $sig_provider = static function ($preempt, $args, $url) {
-    $order = wc_get_order($GLOBALS['supcheckout_sig']['order']);
-    $GLOBALS['supcheckout_sig']['requests'][] = $args['method'] . ' ' . $url;
+    // The track names the order, so one sweep can ask about several.
+    $track = (string) preg_replace('~^.*/~', '', $url);
+    $order = wc_get_order((int) preg_replace('/^track-sig-/', '', $track));
+    if (!is_object($order)) {
+        return new WP_Error('http_request_failed', 'not an order of this test');
+    }
+    $GLOBALS['supcheckout_sig']['requests'][] = $args['method'] . ' ' . str_replace((string) $order->get_id(), '{id}', $url);
+    if ($GLOBALS['supcheckout_sig_refusal'] !== '') {
+        return array('headers' => array(), 'body' => $GLOBALS['supcheckout_sig_refusal'], 'response' => array('code' => 401, 'message' => 'Unauthorized'), 'cookies' => array(), 'filename' => null);
+    }
     return array(
         'headers' => array(),
         'body' => wp_json_encode(array('status' => true, 'data' => array('transaction' => array(
             'result' => 'CAPTURED',
             'isTerminalStatus' => true,
-            'track_id' => 'track-sig',
+            'track_id' => $track,
             'merchant_requested_order_id' => 'sig-attempt',
             'total_price' => wc_format_decimal($order->get_total(), 3),
             'currency_type' => $order->get_currency(),
@@ -96,7 +107,7 @@ function supcheckout_sig_deliver($order_id, $route, $form, callable $answer) {
         // Correctly signed, but the signed address names no order: the order comes from the body.
         $url = $address;
     }
-    $body = ($form === 'other_order' ? 'wc_order_id=' . $order_id . '&' : '') . 'track_id=track-sig&requested_order_id=sig-attempt&result=CAPTURED&gateway_response={"result":"CAPTURED"}&trn_udf=طلب a+b 100%&isTerminalStatus=1';
+    $body = ($form === 'other_order' ? 'wc_order_id=' . $order_id . '&' : '') . 'track_id=track-sig-' . $order_id . '&requested_order_id=sig-attempt&result=CAPTURED&gateway_response={"result":"CAPTURED"}&trn_udf=طلب a+b 100%&isTerminalStatus=1';
     $time = (string) (time() - ($form === 'expired' ? 61 : 0));
     $signature = base64_encode(hash_hmac('sha256', $time . 'POST' . $url . $body, SUPCHECKOUT_SIG_SECRET, true));
 
@@ -120,7 +131,7 @@ function supcheckout_sig_deliver($order_id, $route, $form, callable $answer) {
         $_SERVER['HTTP_X_SIGNATURE'] = $form === 'wrong' ? base64_encode(str_repeat('x', 32)) : ($form === 'malformed' ? "it's not a signature" : $signature);
     }
 
-    $GLOBALS['supcheckout_sig'] = array('order' => $order_id, 'requests' => array());
+    $GLOBALS['supcheckout_sig'] = array('requests' => array());
     SUPCheckout_Test_Php_Input::set($form === 'body_changed' ? str_replace('a+b', 'a b', $body) : $body);
     // What the check says about this very request; the notification itself is processed below.
     $GLOBALS['supcheckout_sig_result'] = WebhookSignature::check_request(Keys::find_gateway(WC()->payment_gateways()->payment_gateways()), $order_id);
@@ -244,6 +255,67 @@ if ($sig_settings === false) {
     update_option($sig_settings_name, $sig_settings);
 }
 delete_option(WebhookDiagnostics::OPTION);
+
+// --- Notifications while the keys are missing or wrong, and the check after the correction. ---
+function supcheckout_sig_waiting_checks() {
+    return count(as_get_scheduled_actions(array('hook' => ReconciliationSweep::HOOK, 'args' => array('credentials'), 'group' => 'supcheckout', 'status' => 'pending', 'per_page' => 5), 'ids'));
+}
+$sig_right = array('api_key' => 'webhook-signature-key-' . wp_generate_password(8, false), 'hmac_signature_key' => SUPCHECKOUT_SIG_SECRET, 'test_mode' => 'no') + (array) $sig_settings;
+$sig_test_mode = $sig_gateway->testMode;
+$sig_save = static function (array $changes) use ($sig_settings_name, $sig_right, $sig_gateway) {
+    update_option($sig_settings_name, $changes + $sig_right);
+    list($sig_gateway->apiKey, $sig_gateway->hmacSecret, $sig_gateway->testMode) = array_values(array_merge(array('api_key' => '', 'hmac_signature_key' => '', 'test_mode' => ''), array_intersect_key($changes + $sig_right, array('api_key' => 1, 'hmac_signature_key' => 1, 'test_mode' => 1))));
+};
+foreach (array(
+    'no Secret Key' => array(array('hmac_signature_key' => ''), ''),
+    'no API key' => array(array('api_key' => ''), ''),
+    'INVALID_SIGNATURE' => array(array('hmac_signature_key' => 'a-wrong-secret'), '{"status":false,"message":"INVALID_SIGNATURE"}'),
+    'a plain 401' => array(array('api_key' => 'a-wrong-key'), '{"status":false,"message":"Unauthenticated."}'),
+) as $sig_case => list($sig_wrong, $sig_refusal)) {
+    supcheckout_sig_fresh_minute();
+    $sig_save($sig_wrong);
+    as_unschedule_all_actions(ReconciliationSweep::HOOK, array('credentials'), 'supcheckout');
+    delete_option(WebhookDiagnostics::OPTION);
+    $GLOBALS['supcheckout_sig_refusal'] = $sig_refusal;
+    $sig_held = array();
+    foreach (array('none', 'valid', 'wrong') as $sig_form) {
+        $sig_orders[] = $sig_order = supcheckout_sig_order();
+        $sig_held[$sig_order] = supcheckout_sig_deliver($sig_order, Keys::CALLBACK_ROUTE, $sig_form, $sig_answer);
+        supcheckout_cert_assert($sig_held[$sig_order]['status'] === 'pending' && count($sig_held[$sig_order]['requests']) === ($sig_refusal === '' ? 0 : 1), $sig_case . ': the order of a notification with signature "' . $sig_form . '" stays pending');
+        supcheckout_cert_assert($sig_held[$sig_order] === reset($sig_held), $sig_case . ': signature "' . $sig_form . '" leaves the same order and answer as an unsigned notification');
+        supcheckout_cert_assert(apply_filters('woocommerce_cancel_unpaid_order', true, wc_get_order($sig_order)) === false, $sig_case . ': WooCommerce does not cancel the order of signature "' . $sig_form . '"');
+    }
+    $sig_state = get_option(WebhookDiagnostics::OPTION);
+    supcheckout_cert_assert($sig_state === false || $sig_state['failures'] === 0, $sig_case . ': nothing counts as a failed notification signature');
+    supcheckout_cert_assert(supcheckout_sig_waiting_checks() === 0, $sig_case . ': no check waits yet');
+    update_option(WebhookDiagnostics::OPTION, $sig_warning, false);
+
+    $GLOBALS['supcheckout_sig_refusal'] = '';
+    $sig_save(array());
+    supcheckout_cert_assert(supcheckout_sig_waiting_checks() === 1, $sig_case . ': the correction schedules one check');
+    supcheckout_cert_assert((get_option(WebhookDiagnostics::OPTION) === $sig_warning) === !isset($sig_wrong['hmac_signature_key']), $sig_case . ': only another Secret Key (HMAC) ends the signature warning');
+    $sig_state = get_option(WebhookDiagnostics::OPTION);
+    $sig_save(array('title' => 'Another title again'));
+    supcheckout_cert_assert(supcheckout_sig_waiting_checks() === 1 && get_option(WebhookDiagnostics::OPTION) === $sig_state, $sig_case . ': another title changes neither');
+
+    $GLOBALS['supcheckout_sig'] = array('requests' => array());
+    do_action(ReconciliationSweep::HOOK, 'credentials');
+    supcheckout_cert_assert(count($GLOBALS['supcheckout_sig']['requests']) === count($sig_held), $sig_case . ': the check asks once about each order');
+    foreach (array_keys($sig_held) as $sig_order) {
+        $sig_paid = supcheckout_sig_state($sig_order);
+        supcheckout_cert_assert(in_array($sig_paid['status'], wc_get_is_paid_statuses(), true) && $sig_paid['transaction'] === 'pay-sig-{id}', $sig_case . ': the check after the correction pays the held order');
+    }
+    supcheckout_cert_assert(get_option(WebhookDiagnostics::OPTION) === $sig_state, $sig_case . ': that check says nothing about a notification signature');
+}
+if ($sig_settings === false) {
+    delete_option($sig_settings_name);
+} else {
+    update_option($sig_settings_name, $sig_settings);
+}
+as_unschedule_all_actions(ReconciliationSweep::HOOK, array('credentials'), 'supcheckout');
+delete_option(WebhookDiagnostics::OPTION);
+$sig_gateway->hmacSecret = SUPCHECKOUT_SIG_SECRET;
+$sig_gateway->testMode = $sig_test_mode;
 
 // --- A flood of made-up callbacks. ---
 supcheckout_sig_fresh_minute();
