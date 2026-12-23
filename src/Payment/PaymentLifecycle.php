@@ -1036,7 +1036,6 @@ final class PaymentLifecycle {
                 // the current attempt is kept, and the answer must still name that attempt.
                 $unverified_requested = $current_requested;
                 Keys::update_order_meta($order, self::UNVERIFIED_REQUESTED_META, $unverified_requested);
-                $order->save();
             }
             if ($track_id === null
                 || $unverified_requested === null

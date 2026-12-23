@@ -292,6 +292,21 @@ final class TrackSavedFirstTest extends TestCase {
         $this->assert_only_the_trusted_cursor_is_left('track-1');
     }
 
+    public function test_an_order_with_only_a_trusted_cursor_needs_no_save_more(): void {
+        $this->fresh_store(false);
+        $this->answers['track-1'] = array('attempt-1', null, false);
+        $this->notify('track-1', 'attempt-1');
+        $GLOBALS['supcheckout_test_cron'] = array();
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta']['_simplixpay_upayments_reconcile_attempt_v1'] = 4;
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta']['_simplixpay_upayments_reconcile_exhausted_v1'] = '1';
+        $this->at(60);
+        $saves = \SUPCheckout_Test_Lost_Callback_Order::$saves;
+        ReconciliationSweep::run();
+
+        self::assertSame(2, \SUPCheckout_Test_Lost_Callback_Order::$saves - $saves, 'the time of the sweep, and the answer');
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
     private function assert_only_the_trusted_cursor_is_left(string $track): void {
         $meta = $this->saved()['meta'];
         self::assertSame($track, $meta[self::TRUSTED]);
