@@ -348,6 +348,40 @@ final class TrackSavedFirstTest extends TestCase {
         self::assertArrayNotHasKey($event, $GLOBALS['supcheckout_test_cron'], 'after 48 hours it ends');
     }
 
+    #[DataProvider('storages')]
+    public function test_older_orders_without_a_queue_do_not_hide_one_that_has_it(bool $hpos): void {
+        if ($hpos) {
+            eval('namespace Automattic\\WooCommerce\\Utilities; final class OrderUtil { public static function custom_orders_table_usage_is_enabled() { return true; } }');
+        }
+        $this->fresh_store($hpos);
+        $order = \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID];
+        for ($id = 1; $id < self::ID; $id++) {
+            \SUPCheckout_Test_Lost_Callback_Order::$saved[$id] = $order;
+        }
+        for ($id = 100; $id < 150; $id++) {
+            \SUPCheckout_Test_Lost_Callback_Order::$saved[$id] = $order;
+        }
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[200] = $order;
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[200]['meta'][self::QUEUE] = array(array('track' => 'track-1', 'requested' => 'attempt-1', 'runs' => 0, 'kind' => 'retry'));
+
+        ReconciliationSweep::run();
+
+        self::assertSame(array('simplixpay_upayments_reconcile_secondary[200]'), array_keys($GLOBALS['supcheckout_test_cron']));
+    }
+
+    public function test_an_order_with_nothing_to_check_or_that_cannot_be_read_gets_no_check(): void {
+        $this->fresh_store(false);
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'][self::QUEUE] = array(array('track' => '', 'requested' => 'attempt-1'));
+        PaymentLifecycle::resume_secondary_checks(self::ID);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+
+        $GLOBALS['supcheckout_test_status_orders'] = new class() extends \ArrayObject {
+            public function offsetExists($key): bool { throw new \RuntimeException('database gone'); }
+        };
+        PaymentLifecycle::resume_secondary_checks(self::ID);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
     /** The retry of a queued track that lost its check brings the check back. */
     public function test_a_notification_of_a_queued_track_brings_its_check_back(): void {
         $this->fresh_store(false);
