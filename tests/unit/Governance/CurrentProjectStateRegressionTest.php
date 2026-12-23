@@ -42,9 +42,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: the notification signature check, on top of the kept-notification fix, built twice, byte-identical. */
-    private const CURRENT_PACKAGE_FILES = 166;
-    private const CURRENT_PACKAGE_SHA256 = 'f5c226a0c42ecdd8d1a8135b1125477ece0fe0507a686cfe765d87acb91150fd';
+    /** The current development package: the second half of verified renewals, on top of the signature check, built twice, byte-identical. */
+    private const CURRENT_PACKAGE_FILES = 169;
+    private const CURRENT_PACKAGE_SHA256 = 'f7d29a76a3229842ec9d04baa8e2306b8df965623a63096525fee344d1f5eb7a';
+    /** The notification-signature package (#262); history once the renewal settlement changed distributable bytes. */
+    private const SIGNATURE_PACKAGE_FILES = 166;
+    private const SIGNATURE_PACKAGE_SHA256 = 'f5c226a0c42ecdd8d1a8135b1125477ece0fe0507a686cfe765d87acb91150fd';
+    /** PR #262 squash-merged the notification signature check to main. */
+    private const SIGNATURE_MERGED_MAIN = 'a7082de99f84fdab2e07a0b3236c276bcdce0b6b';
+    private const SIGNATURE_MERGED_MAIN_SHORT = 'a7082de';
     /** The kept-notification package (#261); history once the signature check changed distributable bytes. */
     private const KEPT_NOTIFICATION_PACKAGE_FILES = 164;
     private const KEPT_NOTIFICATION_PACKAGE_SHA256 = '22d0e912daf8f2d6efa817cf2eebe4c14767fed7e564031eb0c21680e0824f5f';
@@ -111,7 +117,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last change of the current package that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the signature check of UPayments notifications (extra protection that never decides a payment or rejects a notification, and the setup check that shows it)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the second half of verified subscription renewals (the authenticated status check that settles a charge and the merchant tool, behind the closed automatic-renewal gate) and, for ordinary orders, the follow-up runs after a key correction';
+    /** The last change of the notification-signature package that changed distributable bytes. */
+    private const SIGNATURE_PACKAGE_LAST_BYTE_CHANGE = 'the signature check of UPayments notifications (extra protection that never decides a payment or rejects a notification, and the setup check that shows it)';
     /** The last change of the kept-notification package that changed distributable bytes. */
     private const KEPT_NOTIFICATION_PACKAGE_LAST_BYTE_CHANGE = 'the kept-notification fix (a check that the keys made impossible does not count, and WooCommerce does not cancel an order whose kept notification could not be checked, for up to 48 hours)';
     /** The last change of the renewal-verification groundwork package that changed distributable bytes. */
@@ -1179,9 +1187,14 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** The signature check of UPayments notifications: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** The second half of verified subscription renewals: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringContainsString(
+            'Historical notification-signature package (#262, superseded by the renewal-settlement package; merged to `main` as `' . self::SIGNATURE_MERGED_MAIN_SHORT . '`): **' . self::SIGNATURE_PACKAGE_FILES . ' files**, SHA-256 `' . self::SIGNATURE_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change of the notification-signature package that changed distributable bytes:** ' . self::SIGNATURE_PACKAGE_LAST_BYTE_CHANGE, $release);
         self::assertStringContainsString(
             'Historical kept-notification package (#261, superseded by the notification-signature package; merged to `main` as `' . self::KEPT_NOTIFICATION_MERGED_MAIN_SHORT . '`): **' . self::KEPT_NOTIFICATION_PACKAGE_FILES . ' files**, SHA-256 `' . self::KEPT_NOTIFICATION_PACKAGE_SHA256 . '`',
             $release
@@ -1277,6 +1290,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    webhook_signature_merged_main: ' . self::SIGNATURE_MERGED_MAIN, $contract);
+        self::assertStringContainsString('    webhook_signature_package_files: ' . self::SIGNATURE_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    webhook_signature_package_sha256: ' . self::SIGNATURE_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    kept_notification_merged_main: ' . self::KEPT_NOTIFICATION_MERGED_MAIN, $contract);
         self::assertStringContainsString('    kept_notification_package_files: ' . self::KEPT_NOTIFICATION_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    kept_notification_package_sha256: ' . self::KEPT_NOTIFICATION_PACKAGE_SHA256, $contract);
