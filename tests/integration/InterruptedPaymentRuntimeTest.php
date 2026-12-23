@@ -1,0 +1,203 @@
+<?php
+/**
+ * The server stops while a payment is being saved, on real WooCommerce and the active order
+ * storage. From a chosen write on, nothing reaches the database any more, which is what a
+ * killed process leaves. Then WP-Cron and the hourly sweep run as they do without any person,
+ * and the payment must be recorded, once. No request leaves the store.
+ */
+
+require_once __DIR__ . '/bootstrap.php';
+
+use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
+use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
+use Simplixi\SUPCheckout\Takeover\Keys;
+use Simplixi\SUPCheckout\Takeover\TakeoverState;
+
+$requested_storage = getenv('SUPCHECKOUT_HPOS_MODE');
+$is_hpos = \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+if (is_string($requested_storage) && $requested_storage !== '') {
+    supcheckout_cert_assert(($requested_storage === 'hpos') === $is_hpos, 'the active order storage is ' . $requested_storage);
+}
+
+// Writes that still reach the database; null for all of them.
+$writes_left = null;
+add_filter('query', static function ($query) use (&$writes_left) {
+    if ($writes_left === null || !preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $query)) {
+        return $query;
+    }
+    if ($writes_left === 0) {
+        return 'SELECT 1';
+    }
+    $writes_left--;
+    return $query;
+}, PHP_INT_MAX);
+
+// Track => transaction; a track that is not there gets no answer.
+$answers = array();
+add_filter('pre_http_request', static function ($preempt, $args, $url) use (&$answers) {
+    $track = basename((string) wp_parse_url($url, PHP_URL_PATH));
+    if (strpos($url, 'get-payment-status') === false || !isset($answers[$track])) {
+        return new WP_Error('blocked', 'No request leaves this test.');
+    }
+    return array(
+        'headers' => array(),
+        'body' => wp_json_encode(array('status' => true, 'data' => array('transaction' => $answers[$track]))),
+        'response' => array('code' => 201, 'message' => ''),
+        'cookies' => array(),
+        'filename' => null,
+    );
+}, 10, 3);
+$completed = array();
+add_action('woocommerce_payment_complete', static function ($order_id) use (&$completed, &$writes_left) {
+    if ($writes_left !== 0) {
+        $completed[] = (int) $order_id;
+    }
+});
+
+$gateway = Keys::find_gateway(WC()->payment_gateways()->payment_gateways());
+supcheckout_cert_assert(is_object($gateway), 'the gateway is registered as ' . Keys::gateway_id());
+$gateway->hmacSecret = 'test-secret';
+
+/** A new request: every write arrives again, and no memory or lock of the stopped one is left. */
+$new_request = static function () use (&$writes_left) {
+    global $wpdb;
+    $writes_left = null;
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- disposable certification database only
+    $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", '%' . $wpdb->esc_like('order_lock_v1_') . '%'));
+    wp_cache_flush();
+    TakeoverState::flush_cache();
+};
+$new_order = static function () use ($gateway) {
+    $order = wc_create_order(array('status' => 'pending', 'created_via' => 'checkout'));
+    $fee = new WC_Order_Item_Fee();
+    $fee->set_name('Interrupted payment');
+    $fee->set_total('10');
+    $order->add_item($fee);
+    $order->set_currency('KWD');
+    $order->set_payment_method(Keys::gateway_id());
+    $order->calculate_totals(false);
+    Keys::update_order_meta($order, 'UPayments_order_id', 'attempt-2-' . $order->get_id());
+    Keys::update_order_meta($order, '_simplixpay_upayments_prior_requested_v1', array('attempt-1-' . $order->get_id()));
+    $order->save();
+    // The status checks of a minute are counted per key.
+    $gateway->apiKey = 'interrupted-' . $order->get_id();
+    return $order->get_id();
+};
+$transaction = static function ($order_id, $track, $requested, $result, $is_final) {
+    return array(
+        'result' => $result,
+        'isTerminalStatus' => $is_final,
+        'track_id' => $track,
+        'merchant_requested_order_id' => $requested,
+        'reference' => (string) $order_id,
+        'total_price' => wc_format_decimal(wc_get_order($order_id)->get_total(), 3),
+        'currency_type' => 'KWD',
+        'payment_id' => 'payment-' . $track,
+        'payment_type' => 'knet',
+    );
+};
+$notify = static function ($order_id, $track, $requested) use ($gateway) {
+    PaymentLifecycle::route_callback($gateway, wc_get_order($order_id), $track, $requested, 'webhook');
+};
+/** Runs the WP-Cron events of one order. WP-Cron removes an event before it runs it. */
+$run_events = static function ($order_id) {
+    foreach (_get_cron_array() as $time => $hooks) {
+        foreach ($hooks as $hook => $events) {
+            foreach ($events as $event) {
+                if ($event['args'] === array($order_id)) {
+                    wp_unschedule_event($time, $hook, $event['args']);
+                    do_action_ref_array($hook, $event['args']);
+                }
+            }
+        }
+    }
+};
+/** Whether anything on the stored order names a track. */
+$is_kept = static function ($order_id) {
+    $order = wc_get_order($order_id);
+    foreach (array('_simplixpay_upayments_unverified_track_v1', '_simplixpay_upayments_status_track_v1', '_simplixpay_upayments_secondary_pending_v1') as $key) {
+        if (!in_array(Keys::read_order_meta($order, $key), array('', array()), true)) {
+            return true;
+        }
+    }
+    return false;
+};
+
+// Each case prepares an order and returns what the server stops in, and the paid track.
+$cases = array(
+    'the notification of a payment' => static function ($id) use (&$answers, $transaction, $notify) {
+        $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", 'CAPTURED', true);
+        return array(static function () use ($id, $notify) { $notify($id, "first-$id", "attempt-2-$id"); }, "first-$id");
+    },
+    'a payment that is not completed yet' => static function ($id) use (&$answers, $transaction, $notify) {
+        $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", null, false);
+        return array(static function () use ($id, $notify, &$answers, $transaction) {
+            $notify($id, "first-$id", "attempt-2-$id");
+            $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", 'CAPTURED', true);
+        }, "first-$id");
+    },
+    'a decline that is not final' => static function ($id) use (&$answers, $transaction, $notify) {
+        $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", 'NOT CAPTURED', false);
+        return array(static function () use ($id, $notify, &$answers, $transaction) {
+            $notify($id, "first-$id", "attempt-2-$id");
+            $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", 'CAPTURED', true);
+        }, "first-$id");
+    },
+    'the queued check of an earlier attempt' => static function ($id) use (&$answers, $transaction, $notify, $run_events) {
+        $notify($id, "earlier-$id", "attempt-1-$id");
+        $answers["earlier-$id"] = $transaction($id, "earlier-$id", "attempt-1-$id", 'CAPTURED', true);
+        return array(static function () use ($id, $run_events) { $run_events($id); }, "earlier-$id");
+    },
+    'the notification of an earlier attempt' => static function ($id) use (&$answers, $transaction, $notify) {
+        $answers["earlier-$id"] = $transaction($id, "earlier-$id", "attempt-1-$id", 'CAPTURED', true);
+        return array(static function () use ($id, $notify) { $notify($id, "earlier-$id", "attempt-1-$id"); }, "earlier-$id");
+    },
+);
+
+foreach ($cases as $name => $prepare) {
+    $kept_at = null;
+    $stops = 0;
+    for ($write = 0; $write < 200; $write++) {
+        $new_request();
+        $order_id = $new_order();
+        list($run, $track) = $prepare($order_id);
+        $new_request();
+        $completed = array();
+        $writes_left = $write;
+        $run();
+        $was_stopped = $writes_left === 0;
+        $new_request();
+        $is_paid_at_stop = wc_get_order($order_id)->is_paid();
+        if ($kept_at === null && $is_kept($order_id)) {
+            $kept_at = $write;
+        }
+
+        for ($i = 0; $i < 3; $i++) {
+            $run_events($order_id);
+            $new_request();
+        }
+        ReconciliationSweep::run();
+        $new_request();
+        for ($i = 0; $i < 3; $i++) {
+            $run_events($order_id);
+            $new_request();
+        }
+
+        $order = wc_get_order($order_id);
+        if ($kept_at !== null
+            && (!$order->is_paid() || $order->get_payment_method() !== Keys::gateway_id() || count($completed) > 1
+                || (!$is_paid_at_stop && ($order->get_transaction_id() !== 'payment-' . $track || count($completed) !== 1)))
+        ) {
+            supcheckout_cert_assert(false, $name . ': stopped after write ' . $write . ', the order is ' . $order->get_status() . ', completed ' . count($completed) . ' times');
+        }
+        foreach (Keys::cron_hook_names('simplixpay_upayments_reconcile_order') as $hook) {
+            wp_clear_scheduled_hook($hook, array($order_id));
+        }
+        $order->delete(true);
+        $stops++;
+        if ($is_paid_at_stop || !$was_stopped) {
+            break;
+        }
+    }
+    supcheckout_cert_assert($kept_at !== null && $stops > $kept_at + 5, $name . ': recorded once after a stop at any of ' . ($stops - (int) $kept_at) . ' points');
+}

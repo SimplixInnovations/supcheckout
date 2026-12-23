@@ -529,8 +529,7 @@ final class RenewalSettlementTest extends TestCase {
         self::assertLessThan($track, $requested);
     }
 
-    /** An order of a customer can have an earlier attempt, whose rows stay where they are. */
-    public function test_an_ordinary_order_saves_both_in_the_older_order(): void {
+    public function test_an_ordinary_order_saves_both_in_the_same_order(): void {
         self::charge();
         \WC_Order::$saved[self::RENEWAL]['via'] = 'checkout';
         \supcheckout_test_status('CAPTURED', true);
@@ -538,7 +537,7 @@ final class RenewalSettlementTest extends TestCase {
         self::webhook();
 
         $keys = array_values(array_intersect(array_keys(\WC_Order::$saved[self::RENEWAL]['meta']), array('_simplixpay_upayments_status_track_v1', '_simplixpay_upayments_status_requested_v1')));
-        self::assertSame(array('_simplixpay_upayments_status_track_v1', '_simplixpay_upayments_status_requested_v1'), $keys);
+        self::assertSame(array('_simplixpay_upayments_status_requested_v1', '_simplixpay_upayments_status_track_v1'), $keys);
     }
 
     public function test_a_save_that_ended_between_the_two_is_finished_by_the_next_check(): void {

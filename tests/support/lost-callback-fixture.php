@@ -14,6 +14,17 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     public static $on_complete = null;
     /** @var int|null How many more saves reach the database before the process is killed; null for all. */
     public static $saves_left = null;
+    /**
+     * @var int|null How many more single writes (an order row, a note, a WP-Cron event) reach
+     * the database before the process is killed; null for all.
+     */
+    public static $writes_left = null;
+    /** @var bool Whether WooCommerce keeps orders in its own tables. */
+    public static $hpos = false;
+    /** @var int How often an order was saved. */
+    public static $saves = 0;
+    /** @var int|null The save that throws, as a failing hook does; null for none. */
+    public static $throw_at_save = null;
     /** @var list<int> Orders another plugin stops from being saved. */
     public static $refuse_save = array();
     /** @var bool Whether add_order_note() throws, as a failing comment hook does. */
@@ -59,8 +70,26 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         unset($this->state['meta'][$key]);
         $this->changed[$key] = true;
     }
-    /** WooCommerce writes only the meta rows this object changed. */
+    /** Whether the next single write still reaches the database. */
+    public static function write() {
+        if (self::$writes_left === null) {
+            return true;
+        }
+        if (self::$writes_left === 0) {
+            return false;
+        }
+        self::$writes_left--;
+        return true;
+    }
+    /**
+     * WooCommerce writes only the meta rows this object changed, one by one: first the rows
+     * that exist, then the new ones in the order they were added. With HPOS the status and the
+     * transaction ID come first, with the posts storage they come last.
+     */
     public function save() {
+        if (++self::$saves === self::$throw_at_save) {
+            throw new RuntimeException('a hook failed');
+        }
         $id = $this->state['id'];
         if (in_array($id, self::$refuse_save, true)) {
             return $id;
@@ -68,24 +97,52 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         if (self::$saves_left !== null && --self::$saves_left < 0) {
             return $id;
         }
-        foreach (array_keys($this->changed) as $key) {
-            if (array_key_exists($key, $this->state['meta'])) {
+        if (self::$hpos) {
+            $this->save_fields($id);
+        }
+        $changed = array_keys($this->changed);
+        $rows = array_keys(self::$saved[$id]['meta']);
+        foreach (array_merge(array_intersect($rows, $changed), array_diff($changed, $rows)) as $key) {
+            $is_kept = array_key_exists($key, $this->state['meta']);
+            $is_stored = array_key_exists($key, self::$saved[$id]['meta']);
+            if ($is_kept === $is_stored && (!$is_kept || self::$saved[$id]['meta'][$key] === $this->state['meta'][$key])) {
+                continue;
+            }
+            if (!self::write()) {
+                continue;
+            }
+            if ($is_kept) {
                 self::$saved[$id]['meta'][$key] = $this->state['meta'][$key];
             } else {
                 unset(self::$saved[$id]['meta'][$key]);
             }
         }
         $this->changed = array();
-        foreach (array('status', 'transaction_id', 'completed_with') as $field) {
-            self::$saved[$id][$field] = $this->state[$field];
+        if (!self::$hpos) {
+            $this->save_fields($id);
         }
         return $id;
+    }
+    private function save_fields($id) {
+        foreach (array(array('status', 'completed_with'), array('transaction_id')) as $row) {
+            foreach ($row as $i => $field) {
+                if (self::$saved[$id][$field] === $this->state[$field]) {
+                    continue;
+                }
+                if ($i === 0 && !self::write()) {
+                    break;
+                }
+                self::$saved[$id][$field] = $this->state[$field];
+            }
+        }
     }
     public function add_order_note($note, $customer = 0) {
         if (self::$notes_throw) {
             throw new RuntimeException('the note was refused');
         }
-        self::$saved[$this->state['id']]['notes'][] = (string) $note;
+        if (self::write()) {
+            self::$saved[$this->state['id']]['notes'][] = (string) $note;
+        }
     }
     public function set_transaction_id($id) { $this->state['transaction_id'] = (string) $id; }
     public function payment_complete($transaction_id = '') {
@@ -162,6 +219,10 @@ function supcheckout_test_reset_lost_callback() {
     SUPCheckout_Test_Lost_Callback_Order::$on_complete = null;
     SUPCheckout_Test_Lost_Callback_Order::$notes_throw = false;
     SUPCheckout_Test_Lost_Callback_Order::$saves_left = null;
+    SUPCheckout_Test_Lost_Callback_Order::$writes_left = null;
+    SUPCheckout_Test_Lost_Callback_Order::$hpos = false;
+    SUPCheckout_Test_Lost_Callback_Order::$saves = 0;
+    SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = null;
     SUPCheckout_Test_Lost_Callback_Order::$refuse_save = array();
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Lost_Callback_Store();
     $GLOBALS['supcheckout_test_subscription_presentation']['wc'] = new SUPCheckout_Test_Lost_Callback_WC();
@@ -178,7 +239,9 @@ if (!function_exists('wp_next_scheduled')) {
 }
 if (!function_exists('wp_schedule_single_event')) {
     function wp_schedule_single_event($timestamp, $hook, $args = array()) {
-        $GLOBALS['supcheckout_test_cron'][$hook . json_encode($args)] = $timestamp;
+        if (SUPCheckout_Test_Lost_Callback_Order::write()) {
+            $GLOBALS['supcheckout_test_cron'][$hook . json_encode($args)] = $timestamp;
+        }
         return true;
     }
 }

@@ -259,6 +259,11 @@ jobs:
           SUPCHECKOUT_HPOS_MODE: ${{ matrix.storage }}
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/WebhookSignatureRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
+      - name: Verify that a payment survives a server stop at any write
+        env:
+          SUPCHECKOUT_HPOS_MODE: ${{ matrix.storage }}
+        run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/InterruptedPaymentRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
+
       - name: Verify the rollback when an order cannot be saved
         run: /tmp/wp-cli.phar eval-file "$GITHUB_WORKSPACE/tests/integration/RollbackSafetyRuntimeTest.php" --path="$RUNNER_TEMP/wordpress"
 
