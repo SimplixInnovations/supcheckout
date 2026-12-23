@@ -4,6 +4,7 @@ namespace Simplixi\SUPCheckout\Subscription;
 
 defined('ABSPATH') || exit;
 
+use Simplixi\SUPCheckout\Payment\CredentialRecheck;
 use Simplixi\SUPCheckout\Payment\OrderLock;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ProviderResult;
@@ -54,15 +55,13 @@ final class RenewalSettlement {
     /** What one look at a charge found; a hold reason of OpenCycles otherwise. */
     public const ENDED = 'ended';
     public const NOT_FINAL = 'not_final';
-    /** No request was sent: there is no track to ask about, or the settings are not complete. */
+    /** There is no track to ask about, or the saved settings do not let SUPCheckout ask. */
     public const NOT_ASKED = 'not_asked';
     /** UPayments was not asked: this plugin's own limit of requests in a minute was used up. */
     public const ASK_LATER = 'ask_later';
 
     /** Set on a claim that a person asked about. Not a column. */
     public const BY_HAND = 'is_checked_by_hand';
-    /** Reasons of StatusVerifier::lookup() that come before any request. */
-    private const NOT_SENT = array('credentials_missing', 'status_url_invalid', 'signing_secret_missing', 'signing_unsignable');
 
     /** @return void */
     public static function register(): void {
@@ -196,15 +195,20 @@ final class RenewalSettlement {
      */
     private static function check(array $claim): void {
         $cycle_key = (string) $claim['cycle_key'];
-        $webhook_track = empty($claim['track_id']) ? self::track($claim) : '';
+        list($webhook_track, $problem) = empty($claim['track_id']) ? self::find_track($claim) : array('', '');
         if ($webhook_track !== ''
             && CycleClaim::record_track($cycle_key, (string) $claim['owner_token'], $webhook_track, gmdate('Y-m-d H:i:s'))
         ) {
             $claim = array('track_id' => $webhook_track, 'next_verify_gmt' => gmdate('Y-m-d H:i:s')) + $claim;
         }
         if (empty($claim['track_id'])) {
-            if (self::seconds_since((string) $claim['dispatched_gmt']) < self::ANSWER_LOST_SECONDS) {
+            $age = self::seconds_since((string) $claim['dispatched_gmt']);
+            if ($age < self::ANSWER_LOST_SECONDS) {
                 self::queue($cycle_key, self::ANSWER_LOST_SECONDS);
+                return;
+            }
+            if ($problem === self::ASK_LATER && $age < self::ALL_CHECKS_SECONDS) {
+                self::queue($cycle_key, self::SHORT_DELAY);
                 return;
             }
             self::hold($claim, OpenCycles::RESULT_UNKNOWN);
@@ -270,9 +274,9 @@ final class RenewalSettlement {
      * @return string ENDED, NOT_FINAL, NOT_ASKED, ASK_LATER, or why it cannot be settled.
      */
     public static function check_now(array $claim): string {
-        $claim['track_id'] = self::track($claim);
+        list($claim['track_id'], $problem) = self::find_track($claim);
         $has_track = $claim['track_id'] !== '';
-        $found = $has_track ? self::look($claim) : self::NOT_ASKED;
+        $found = $has_track ? self::look($claim) : $problem;
         if (in_array($found, array(self::ENDED, self::ASK_LATER), true) || (string) $claim['state'] !== CycleClaim::STATE_DISPATCHING) {
             return $found;
         }
@@ -297,10 +301,7 @@ final class RenewalSettlement {
         $track_id = (string) $claim['track_id'];
         $answer = StatusVerifier::lookup($gateway, $track_id, 'reconcile');
         if (!is_array($answer['transaction'])) {
-            if ($answer['reason'] === 'status_rate_limited') {
-                return self::ASK_LATER;
-            }
-            return in_array($answer['reason'], self::NOT_SENT, true) ? self::NOT_ASKED : self::NOT_FINAL;
+            return self::no_answer((string) $answer['reason']);
         }
         $result = StatusVerifier::bind_charge(
             $answer['transaction'],
@@ -570,8 +571,47 @@ final class RenewalSettlement {
     }
 
     /**
-     * The track of a charge. When the answer to it was lost, a webhook may have left the track
-     * on the renewal order; UPayments is asked about it as about any other.
+     * @param string $reason StatusVerifier reason of a question without an answer.
+     * @return string NOT_FINAL, NOT_ASKED or ASK_LATER.
+     */
+    private static function no_answer(string $reason): string {
+        if ($reason === 'status_rate_limited') {
+            return self::ASK_LATER;
+        }
+        return $reason === 'status_url_invalid' || in_array($reason, CredentialRecheck::REASONS, true) ? self::NOT_ASKED : self::NOT_FINAL;
+    }
+
+    /**
+     * The track of a charge, or why there is none. When the answer to the charge was lost and
+     * UPayments could not be asked about its notification either, the renewal order still has
+     * an unverified copy of the track. PaymentLifecycle asks with that copy, and keeps it as
+     * the track only when it belongs to this order. The copy itself is never used here: anyone
+     * can send a notification with a made-up track.
+     *
+     * @param array<string, mixed> $claim Claim.
+     * @return array{0: string, 1: string} The track, or an empty text; and what a check
+     *                                     without a track found (see look()).
+     */
+    private static function find_track(array $claim): array {
+        $track_id = self::track($claim);
+        if ($track_id !== '') {
+            return array($track_id, '');
+        }
+        $outcome = PaymentLifecycle::reconcile_order((int) $claim['renewal_order_id']);
+        $problem = self::NOT_ASKED;
+        if ($outcome !== null && $outcome['state'] === 'capture_in_progress') {
+            // UPayments confirmed it, and another process is recording it.
+            $problem = OpenCycles::NOT_SAVED;
+        } elseif ($outcome !== null && strpos($outcome['reason'], 'binding_') !== 0) {
+            $problem = self::no_answer($outcome['reason']);
+        }
+        return array(self::track($claim), $problem);
+    }
+
+    /**
+     * The track that is proven to belong to a charge. When the answer to it was lost, a webhook
+     * may have left the track on the renewal order; UPayments is asked about it as about any
+     * other.
      *
      * @param array<string, mixed> $claim Claim.
      * @return string Empty when there is none.

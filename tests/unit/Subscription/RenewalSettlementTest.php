@@ -994,6 +994,76 @@ final class RenewalSettlementTest extends TestCase {
         self::assertNull(\WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'));
     }
 
+    /** Nothing but the unverified copy of a notification has the track, and the charge is old. */
+    private static function keep_a_notification(string $track_id = 'track-1'): void {
+        self::charge();
+        self::lose_the_answer();
+        self::assertSame('network_error', self::notify($track_id)['reason']);
+        \supcheckout_test_change_claim(array('dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 700)));
+        self::assertSame(array(null, $track_id), array(\WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'), \WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1')));
+    }
+
+    public static function answers_about_a_kept_notification(): array {
+        return array(
+            'captured' => array('CAPTURED', true, 'resolved', 'processing', 'pay-1'),
+            'declined' => array('NOT CAPTURED', true, 'resolved', 'failed', null),
+            'captured, not final' => array('CAPTURED', false, 'dispatching', 'on-hold', null),
+            'pending' => array('PENDING', false, 'dispatching', 'on-hold', null),
+        );
+    }
+
+    #[DataProvider('answers_about_a_kept_notification')]
+    public function test_the_settlement_asks_about_a_notification_that_was_never_checked(string $result, bool $final, string $state, string $status, ?string $payment_id): void {
+        self::keep_a_notification();
+        \supcheckout_test_status($result, $final, array('track_id' => 'track-1'));
+
+        \supcheckout_test_settle();
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array($state, $status, $payment_id, 'track-1'), array($claim['state'], self::order_status(), $claim['payment_id'], $claim['track_id']));
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+        self::assertCount($status === 'on-hold' ? 0 : 1, \WC_Order::$transitions);
+    }
+
+    /** A made-up track must not change why the renewal is on hold. */
+    public function test_a_made_up_notification_ends_as_if_there_were_none(): void {
+        self::keep_a_notification('track-9');
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-9', 'reference' => 999));
+
+        \supcheckout_test_settle();
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('held', 'result_unknown', null, 'on-hold'), array($claim['state'], $claim['hold_reason'], $claim['track_id'], self::order_status()));
+        self::assertSame(array(null, null), array(\WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'), \WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1')));
+    }
+
+    public function test_a_notification_that_still_cannot_be_checked_is_held_and_kept(): void {
+        self::keep_a_notification();
+
+        \supcheckout_test_settle();
+
+        $claim = \supcheckout_test_claim();
+        self::assertSame(array('held', 'result_unknown', null), array($claim['state'], $claim['hold_reason'], $claim['track_id']));
+        self::assertSame('track-1', \WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1'));
+    }
+
+    /** Our own limit says nothing about the charge, but the claim must reach an end. */
+    public function test_a_kept_notification_that_our_own_limit_refuses_waits_but_not_for_ever(): void {
+        self::keep_a_notification();
+        \supcheckout_test_use_up_status_requests(self::gateway());
+        $jobs = count(\supcheckout_test_settlement_jobs());
+
+        \supcheckout_test_settle();
+
+        self::assertSame('dispatching', self::state());
+        self::assertCount($jobs + 1, \supcheckout_test_settlement_jobs());
+
+        \supcheckout_test_change_claim(array('dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 90100)));
+        \supcheckout_test_settle();
+
+        self::assertSame(array('held', 'result_unknown'), array(self::state(), \supcheckout_test_claim()['hold_reason']));
+    }
+
     /** The request timed out and the cycle was held at once; the notification comes later. */
     public function test_a_webhook_after_the_hold_settles_the_cycle(): void {
         $GLOBALS['supcheckout_test_auto_deduct_answer'] = new \SUPCheckout_Test_WP_Error();

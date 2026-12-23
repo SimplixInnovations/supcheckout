@@ -50,6 +50,17 @@ final class RenewalReviewTest extends TestCase {
         return \Simplixi\SUPCheckout\Payment\PaymentLifecycle::process_order_status($gateway, wc_get_order(self::RENEWAL), 'track-1', 'webhook');
     }
 
+    /** The answer to the charge was lost, and UPayments could not be asked about its notification. */
+    private static function held_with_a_kept_notification(string $track_id = 'track-1'): void {
+        self::held('result_unknown', array('track_id' => null));
+        $gateway = \WC()->payment_gateways()->payment_gateways()['upayments'];
+        $outcome = \Simplixi\SUPCheckout\Payment\PaymentLifecycle::route_callback($gateway, wc_get_order(self::RENEWAL), $track_id, \supcheckout_test_claim()['provider_order_id'], 'webhook');
+        self::assertSame('network_error', $outcome['reason']);
+        self::assertSame(array(null, $track_id), array(\WC_Order::meta(self::RENEWAL, 'UPayments_TrackID'), self::kept_track()));
+    }
+
+    private static function kept_track() { return \WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1'); }
+
     private static function renewal_status(): string { return \WC_Order::$saved[self::RENEWAL]['status']; }
 
     /** The first due date of a monthly subscription of 1 January that is still to come. */
@@ -185,6 +196,135 @@ final class RenewalReviewTest extends TestCase {
         self::assertSame(RenewalReview::PAID, self::check());
 
         self::assertSame(array('resolved', 'processing'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
+    }
+
+    public static function answers_about_a_kept_notification(): array {
+        return array(
+            'captured' => array('CAPTURED', true, RenewalReview::PAID, RenewalReview::PAID, 'processing'),
+            'declined' => array('NOT CAPTURED', true, RenewalReview::DECLINED, RenewalReview::DECLINED, 'failed'),
+            'captured, not final' => array('CAPTURED', false, RenewalReview::NOT_FINAL, RenewalReview::CLOSED_UNCONFIRMED, 'on-hold'),
+            'pending' => array('PENDING', false, RenewalReview::NOT_FINAL, RenewalReview::CLOSED_UNCONFIRMED, 'on-hold'),
+        );
+    }
+
+    /** Only the unverified copy of the notification has the track. The merchant must not close a payment. */
+    #[DataProvider('answers_about_a_kept_notification')]
+    public function test_a_check_and_closing_ask_about_a_notification_that_was_never_checked(string $result, bool $final, string $checked, string $closed, string $status): void {
+        self::held_with_a_kept_notification();
+        \supcheckout_test_status($result, $final, array('track_id' => 'track-1'));
+
+        self::assertSame($checked, self::check());
+
+        self::assertSame(array($status, null, 'track-1'), array(self::renewal_status(), self::kept_track(), \WC_Order::meta(self::RENEWAL, 'UPayments_TrackID')));
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+
+        \supcheckout_test_reset_settlement(self::PARENT);
+        self::held_with_a_kept_notification();
+        \supcheckout_test_status($result, $final, array('track_id' => 'track-1'));
+
+        self::assertSame($closed, self::close());
+
+        self::assertSame(array('resolved', $result === 'CAPTURED' && $final ? 'pay-1' : null), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['payment_id']));
+        self::assertSame($status === 'on-hold' ? 'failed' : $status, self::renewal_status());
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+    }
+
+    /** Anybody can send a notification with a made-up track: it must decide nothing. */
+    public function test_a_made_up_track_is_asked_about_once_and_never_kept(): void {
+        self::held_with_a_kept_notification('track-9');
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-9', 'merchant_requested_order_id' => 'somebody-else'));
+
+        self::assertSame(RenewalReview::NOT_ASKED, self::check());
+        $asked = count(\supcheckout_test_status_requests());
+        self::assertSame(RenewalReview::NOT_ASKED, self::check());
+
+        self::assertCount($asked, \supcheckout_test_status_requests(), 'nothing is left to ask about');
+        self::assertSame(array('held', 'result_unknown', null), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['hold_reason'], \supcheckout_test_claim()['track_id']));
+        self::assertSame(array('on-hold', null, null), array(self::renewal_status(), self::kept_track(), \WC_Order::meta(self::RENEWAL, 'UPayments_TrackID')));
+
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        self::assertSame('captured', self::webhook()['state']);
+        self::assertSame(RenewalReview::PAID, self::check());
+    }
+
+    /** @return array<string, array{0: string, 1: string}> What stops the question, and what the merchant is told. */
+    public static function failures_to_ask(): array {
+        return array(
+            'no answer' => array('network', RenewalReview::NOT_FINAL),
+            'no API key' => array('apiKey', RenewalReview::NOT_ASKED),
+            'no secret key' => array('hmacSecret', RenewalReview::NOT_ASKED),
+            'the signature is refused' => array('INVALID_SIGNATURE', RenewalReview::NOT_ASKED),
+            'the API key is refused' => array('Unauthenticated.', RenewalReview::NOT_FINAL),
+        );
+    }
+
+    private static function stop_the_question(string $problem): void {
+        if ($problem === 'apiKey' || $problem === 'hmacSecret') {
+            \WC()->payment_gateways()->payment_gateways()['upayments']->$problem = '';
+        } elseif ($problem !== 'network') {
+            $GLOBALS['supcheckout_test_status_answer'] = array('response' => array('code' => 401), 'body' => json_encode(array('status' => false, 'message' => $problem)));
+        }
+    }
+
+    /** The copy stays for the next check, whatever stopped this one. */
+    #[DataProvider('failures_to_ask')]
+    public function test_a_kept_notification_that_still_cannot_be_checked_stays(string $problem, string $expected): void {
+        self::held_with_a_kept_notification();
+        self::stop_the_question($problem);
+
+        self::assertSame($expected, self::check());
+
+        self::assertSame(array('held', 'result_unknown', 'on-hold', 'track-1'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['hold_reason'], self::renewal_status(), self::kept_track()));
+
+        $gateway = \WC()->payment_gateways()->payment_gateways()['upayments'];
+        list($gateway->apiKey, $gateway->hmacSecret) = array('merchant-key', 'merchant-secret');
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        self::assertSame(RenewalReview::PAID, self::check());
+        self::assertSame(array('resolved', 'pay-1', 'processing'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['payment_id'], self::renewal_status()));
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+    }
+
+    /** A renewal whose track is known: the merchant is told that the settings are the reason. */
+    #[DataProvider('failures_to_ask')]
+    public function test_a_check_that_the_credentials_stopped_says_so(string $problem, string $expected): void {
+        self::held();
+        self::stop_the_question($problem);
+
+        self::assertSame($expected, self::check());
+        self::assertSame(array('held', 'on-hold'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
+    }
+
+    public function test_a_kept_notification_that_our_own_limit_refuses_closes_nothing(): void {
+        self::held_with_a_kept_notification();
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        $asked = count(\supcheckout_test_status_requests());
+        \supcheckout_test_use_up_status_requests(\WC()->payment_gateways()->payment_gateways()['upayments']);
+
+        self::assertSame(RenewalReview::ASK_LATER, self::check());
+        self::assertSame(RenewalReview::ASK_LATER, self::close());
+
+        self::assertCount($asked, \supcheckout_test_status_requests());
+        self::assertSame(array('held', 'on-hold', 'track-1'), array(\supcheckout_test_claim()['state'], self::renewal_status(), self::kept_track()));
+
+        \supcheckout_test_free_status_requests();
+        self::assertSame(RenewalReview::PAID, self::close());
+    }
+
+    /** UPayments confirmed the capture while another process works on the order. */
+    public function test_a_payment_that_another_process_is_recording_is_not_closed(): void {
+        self::held_with_a_kept_notification();
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        $body = $GLOBALS['supcheckout_test_status_answer'];
+        $lock = null;
+        $GLOBALS['supcheckout_test_status_answer'] = static function () use ($body, &$lock) {
+            $lock = \Simplixi\SUPCheckout\Payment\OrderLock::acquire(self::RENEWAL);
+            return $body;
+        };
+
+        self::assertSame(RenewalReview::NOT_SAVED, self::check());
+
+        self::assertNotNull($lock);
+        self::assertSame(array('held', 'result_unknown', 'on-hold'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['hold_reason'], self::renewal_status()));
     }
 
     public static function reasons_not_to_ask(): array {

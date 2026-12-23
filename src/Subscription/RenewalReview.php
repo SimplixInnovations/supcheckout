@@ -25,7 +25,7 @@ final class RenewalReview {
     public const PAID = 'paid';
     public const DECLINED = 'declined';
     public const NOT_FINAL = 'not_final';
-    /** No request was sent: there is no track to ask about, or the settings are not complete. */
+    /** There is no track to ask about, or the saved settings do not let SUPCheckout ask. */
     public const NOT_ASKED = 'not_asked';
     public const OTHER_PAYMENT = 'other_payment';
     public const NOT_SAVED = 'not_saved';

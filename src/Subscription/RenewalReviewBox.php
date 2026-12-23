@@ -212,7 +212,7 @@ final class RenewalReviewBox {
             case RenewalReview::NOT_FINAL:
                 return __('UPayments has no final result for this charge, or did not answer. Nothing was changed.', 'supcheckout');
             case RenewalReview::NOT_ASKED:
-                return __('SUPCheckout could not ask UPayments about this charge: it has no track ID for it, or the UPayments settings are not complete. Nothing was changed. Look for the payment in the UPayments dashboard.', 'supcheckout');
+                return __('SUPCheckout could not ask UPayments about this charge: it has no track ID for it, or the API key or the Secret Key (HMAC) in the UPayments settings is missing or wrong. Nothing was changed. Look for the payment in the UPayments dashboard.', 'supcheckout');
             case RenewalReview::OTHER_PAYMENT:
                 return __('What UPayments says about this charge does not match this renewal. Nothing was changed.', 'supcheckout');
             case RenewalReview::NOT_SAVED:

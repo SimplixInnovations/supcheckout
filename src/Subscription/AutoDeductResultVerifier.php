@@ -91,7 +91,9 @@ final class AutoDeductResultVerifier
      *   the hold, stops while a takeover is running, and follows a claim that changes tables.
      *   What is owed to the merchant and to the orders is written before the claim is closed, so
      *   a process that ends in between loses nothing. A check that this plugin's own request
-     *   limit refused is made later and not counted, for as long as all checks may take.
+     *   limit refused is made later and not counted, for as long as all checks may take. A track
+     *   that only an unchecked notification brought is asked about first, never trusted. After
+     *   the saved keys were corrected, ReconciliationSweep asks about those notifications.
      * - Every charge that was sent ends as paid, declined or held, also without a track or when
      *   its job was lost, so none blocks a takeover for good.
      * - After a payment the last billed date of the parent is the START of the period that was

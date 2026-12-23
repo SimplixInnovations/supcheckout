@@ -985,7 +985,7 @@ final class PaymentLifecycle {
      * the cursor is read from order meta and never grants payment authority itself.
      */
     public static function reconcile_order($order_id) {
-        self::run_reconciliation($order_id);
+        return self::run_reconciliation($order_id);
     }
 
     /**
