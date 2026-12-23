@@ -154,6 +154,17 @@ final class RenewalSettlementTest extends TestCase {
         self::assertSame('processing', self::order_status());
     }
 
+    /** Paid at the counter, for example. There is nothing left to settle on the order. */
+    public function test_a_capture_for_an_order_that_can_no_longer_be_paid_is_recorded_without_the_flag(): void {
+        self::charge();
+        \WC_Order::$saved[self::RENEWAL]['status'] = 'processing';
+        \supcheckout_test_status('CAPTURED', false);
+
+        self::assertSame('captured', self::webhook()['state']);
+
+        self::assertSame('pay-1', \WC_Order::$saved[self::RENEWAL]['transaction']);
+    }
+
     /** A second track of the same charge goes the capture-only way. */
     #[DataProvider('not_strictly_final')]
     public function test_the_capture_only_path_needs_a_final_capture_too($flag, array $change): void {

@@ -402,6 +402,20 @@ final class RenewalReviewTest extends TestCase {
         self::assertNotNull(\Simplixi\SUPCheckout\Payment\OrderLock::acquire(self::RENEWAL), 'the lock is given back');
     }
 
+    /** Another plugin stops the renewal order from being saved. */
+    public function test_a_renewal_order_that_cannot_be_closed_is_reported(): void {
+        self::held();
+        \WC_Order::$before_save = static function ($order) {
+            if ($order->get_id() === self::RENEWAL) {
+                throw new \TypeError('third party');
+            }
+        };
+
+        self::assertSame(RenewalReview::PARTLY_CLOSED_UNCONFIRMED, self::close());
+
+        self::assertSame(array('resolved', 'on-hold'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
+    }
+
     /** The merchant collected it another way: that is no payment of UPayments. */
     public function test_an_order_marked_paid_by_hand_does_not_stop_closing(): void {
         self::held();

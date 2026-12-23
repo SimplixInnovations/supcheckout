@@ -117,6 +117,36 @@ final class RenewalNextPeriodTest extends TestCase {
         self::assertCount(2, \supcheckout_test_auto_deduct_posts());
     }
 
+    /** Nobody asks about the ended one any more; the open claim belongs to another order. */
+    public function test_a_late_capture_on_an_ended_renewal_is_recorded_while_the_next_cycle_is_open(): void {
+        self::renew('FAILED');
+        $first = \supcheckout_test_claim();
+        \supcheckout_test_status('CAPTURED', false);
+        self::at('2026-03-01 00:00:00');
+        self::assertSame('dispatching_or_ambiguous', \supcheckout_test_renew_gate_open(self::PARENT));
+        self::assertSame(array('501', '502'), array($first['renewal_order_id'], \supcheckout_test_claim()['renewal_order_id']));
+        $gateway = \WC()->payment_gateways()->payment_gateways()['upayments'];
+
+        $outcome = \Simplixi\SUPCheckout\Payment\PaymentLifecycle::process_order_status($gateway, wc_get_order(501), $first['track_id'], 'webhook');
+
+        self::assertSame(array('captured', 'processing'), array($outcome['state'], \WC_Order::$saved[501]['status']));
+        self::assertSame(array('dispatching', 'on-hold'), array(\supcheckout_test_claim()['state'], \WC_Order::$saved[502]['status']));
+    }
+
+    /** The merchant collected a period another way: the last claim ends before the date due now. */
+    public function test_a_later_billing_date_of_the_order_is_never_charged_early(): void {
+        self::assertSame('2026-03-01 00:00:00', self::renew()['period_end_gmt']);
+        \WC_Order::$saved[self::PARENT]['meta'][self::BILLED] = array('2026-03-10 00:00:00');
+        self::at('2026-03-15 00:00:00');
+
+        self::assertSame('not_due', \supcheckout_test_renew_gate_open(self::PARENT));
+
+        self::assertCount(1, \supcheckout_test_auto_deduct_posts());
+        self::assertSame('2026-04-10 00:00:00', self::shown('2026-03-15 00:00:00'));
+        self::at('2026-04-10 00:00:00');
+        self::assertSame('2026-04-10 00:00:00', self::renew()['cycle_due_gmt']);
+    }
+
     public function test_a_later_billing_date_is_not_moved_back(): void {
         \supcheckout_test_renew_gate_open(self::PARENT);
         \WC_Order::$saved[self::PARENT]['meta'][self::BILLED] = array('2026-02-09 00:00:00');
@@ -266,6 +296,20 @@ final class RenewalNextPeriodTest extends TestCase {
         \supcheckout_test_change_claim(array('state' => 'held'));
         self::assertNull(self::shown());
         $GLOBALS['wpdb']->fail_reads = true;
+        self::assertNull(self::shown());
+    }
+
+    public static function unclear_histories(): array {
+        return array('an old charge without its period' => array(null), 'a period that cannot be read' => array('soon'));
+    }
+
+    /** The engine holds such a subscription, so no date would be true. */
+    #[DataProvider('unclear_histories')]
+    public function test_no_date_is_shown_while_an_earlier_period_cannot_be_read(?string $period_end): void {
+        self::assertNotNull(self::shown());
+        $GLOBALS['wpdb']->tables[\Simplixi\SUPCheckout\Subscription\Cron\CycleClaim::table_name()]['rows']['old'] = array('cycle_key' => 'old', 'parent_order_id' => (string) self::PARENT, 'state' => 'resolved', 'cycle_due_gmt' => '2025-12-01 00:00:00', 'period_end_gmt' => $period_end, 'payment_id' => 'pay-0', 'created_gmt' => '2025-12-01 00:00:00')
+            + array_fill_keys(\Simplixi\SUPCheckout\Subscription\Cron\CycleClaim::required_columns(), null);
+
         self::assertNull(self::shown());
     }
 
