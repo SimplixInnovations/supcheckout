@@ -9,6 +9,7 @@
 require_once __DIR__ . '/bootstrap.php';
 require_once dirname(__DIR__) . '/support/php-input.php';
 
+use Simplixi\SUPCheckout\Payment\OrderLock;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 use Simplixi\SUPCheckout\Provider\WebhookSignature;
@@ -36,10 +37,13 @@ $refusal = '';
 // The status checks of a minute are counted per key, so each renewal has its own.
 $api_key = 'test-key';
 $status = array();
+// What UPayments says about one track only, and what else happens at that moment.
+$statuses = array();
+$meanwhile = null;
 $answer = static function ($code, array $data) {
     return array('headers' => array(), 'body' => wp_json_encode(array('status' => true, 'data' => $data)), 'response' => array('code' => $code, 'message' => ''), 'cookies' => array(), 'filename' => null);
 };
-$http = static function ($preempt, $args, $url) use (&$posts, &$charges, &$asked, &$refusal, &$status, $answer) {
+$http = static function ($preempt, $args, $url) use (&$posts, &$charges, &$asked, &$refusal, &$status, &$statuses, &$meanwhile, $answer) {
     if (strpos($url, 'retrieve-customer-cards') !== false) {
         return $answer(201, array('customerUniqueToken' => '12345678', 'customerCards' => array(array('token' => 'card-A', 'number' => '4111 11** **** 4242'))));
     }
@@ -53,7 +57,11 @@ $http = static function ($preempt, $args, $url) use (&$posts, &$charges, &$asked
         if ($refusal !== '') {
             return array('body' => wp_json_encode(array('status' => false, 'message' => $refusal)), 'response' => array('code' => 401, 'message' => '')) + $answer(401, array());
         }
-        return $answer(201, array('transaction' => $status));
+        if ($meanwhile !== null) {
+            $meanwhile();
+        }
+        $track = basename((string) wp_parse_url($url, PHP_URL_PATH));
+        return $answer(201, array('transaction' => isset($statuses[$track]) ? $statuses[$track] : $status));
     }
     return new WP_Error('blocked', 'No request leaves this test.');
 };
@@ -336,6 +344,120 @@ try {
     PaymentLifecycle::route_callback($gateway(), $renewal, $row['track_id'], $row['provider_order_id'], 'webhook');
     supcheckout_cert_assert(RenewalReview::check($parent, $row['cycle_key']) === RenewalReview::DECLINED && $claim($parent)['state'] === 'resolved', 'the real notification still ends the cycle');
 
+    // --- Only the kept notification has the track, and it cannot be kept now ---
+    /** A charge whose answer was lost, and whose notification UPayments could not be asked about. */
+    $without_track = static function () use ($charged, $gateway, &$status) {
+        list($parent, $row) = $charged();
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- disposable certification database only
+        $GLOBALS['wpdb']->update(CycleClaim::table_name(), array('track_id' => null, 'next_verify_gmt' => null, 'dispatched_gmt' => gmdate('Y-m-d H:i:s', time() - 700)), array('cycle_key' => $row['cycle_key']));
+        $status = null;
+        PaymentLifecycle::route_callback($gateway(), wc_get_order((int) $row['renewal_order_id']), $row['track_id'], $row['provider_order_id'], 'webhook');
+        wp_clear_scheduled_hook(Keys::cron_hook('simplixpay_upayments_reconcile_order'), array((int) $row['renewal_order_id']));
+        return array($parent, $row);
+    };
+    // Another process has the order while UPayments answers with a capture that is not final.
+    list($parent, $row) = $without_track();
+    $renewal_id = (int) $row['renewal_order_id'];
+    $says($row, 'CAPTURED', 'pay-busy');
+    $status['isTerminalStatus'] = false;
+    $lock = null;
+    $meanwhile = static function () use (&$lock, $renewal_id) { $lock = OrderLock::acquire($renewal_id); };
+    supcheckout_cert_assert(RenewalReview::check($parent, $row['cycle_key']) === RenewalReview::GONE && $lock !== null, 'a check while the order is busy says nothing about a payment');
+    supcheckout_cert_assert($claim($parent)['state'] === 'dispatching' && $claim($parent)['hold_reason'] === null, 'and holds nothing');
+    $meanwhile = null;
+    OrderLock::release($renewal_id, $lock);
+    supcheckout_cert_assert(RenewalReview::check($parent, $row['cycle_key']) === RenewalReview::NOT_FINAL, 'then the capture is not final');
+    CycleClaim::mark_held($row['cycle_key'], $row['owner_token'], null, null, 'result_unknown');
+    supcheckout_cert_assert(RenewalReview::close($parent, $row['cycle_key']) === RenewalReview::CLOSED_UNCONFIRMED, 'and the merchant can close it');
+    // Another plugin stops every save of the order, with an error WooCommerce catches or does not.
+    foreach (array(Exception::class, Error::class) as $kind) {
+        list($parent, $row) = $without_track();
+        $renewal_id = (int) $row['renewal_order_id'];
+        $says($row, 'CAPTURED', 'pay-unsaved-' . $row['track_id']);
+        $stop = static function ($order) use ($renewal_id, $kind) {
+            if ((int) $order->get_id() === $renewal_id) {
+                throw new $kind('another plugin');
+            }
+        };
+        $completed = did_action('woocommerce_payment_complete');
+        add_action('woocommerce_before_order_object_save', $stop);
+        foreach (array('check', 'close', 'close') as $do) {
+            $found = RenewalReview::$do($parent, $row['cycle_key']);
+            supcheckout_cert_assert($found === RenewalReview::NOT_SAVED, $kind . ': a final payment that cannot be saved is told and not closed: ' . $do . ' ' . $found);
+        }
+        $held = $claim($parent);
+        supcheckout_cert_assert($held['state'] === 'held' && $held['hold_reason'] === 'result_unknown' && $held['track_id'] === null, $kind . ': held without a proven track: ' . wp_json_encode($held));
+        supcheckout_cert_assert(did_action('woocommerce_payment_complete') === $completed && !wc_get_order($renewal_id)->is_paid(), $kind . ': no payment is announced that is not saved');
+        remove_action('woocommerce_before_order_object_save', $stop);
+        supcheckout_cert_assert(RenewalReview::close($parent, $row['cycle_key']) === RenewalReview::PAID && wc_get_order($renewal_id)->is_paid() && $claim($parent)['state'] === 'resolved', $kind . ': once it can be saved, closing records it');
+    }
+    // Another amount is told as what it is.
+    list($parent, $row) = $without_track();
+    $says($row, 'CAPTURED', 'pay-amount');
+    $status['total_price'] = '9.000';
+    supcheckout_cert_assert(RenewalReview::check($parent, $row['cycle_key']) === RenewalReview::OTHER_PAYMENT && $claim($parent)['hold_reason'] === 'other_payment', 'another amount does not match this renewal');
+
+    // --- More orders wait than one run after a key correction can ask about ---
+    $renewals = array($without_track(), $without_track());
+    $waiting = array();
+    foreach (range(1, 12) as $number) {
+        $order = wc_create_order(array('status' => $number > 9 ? 'failed' : 'pending'));
+        $order->add_product($product, 1);
+        $order->set_payment_method(Keys::gateway_id());
+        $order->set_currency('KWD');
+        $order->calculate_totals();
+        $order->set_date_created(time() - 7200 + $number);
+        $track = 'track-kept-' . $order->get_id();
+        foreach (array('UPayments_order_id' => 'kept-' . $order->get_id(), '_simplixpay_upayments_unverified_track_v1' => $track, '_simplixpay_upayments_unverified_requested_v1' => 'kept-' . $order->get_id()) as $key => $value) {
+            Keys::update_order_meta($order, $key, $value);
+        }
+        // An hourly run with the wrong API key has counted it already.
+        $order->update_meta_data('_supcheckout_sweep_checked_at_v1', time() - 60);
+        $order->save();
+        $created[] = $order;
+        $waiting[] = $order->get_id();
+        $statuses[$track] = array('result' => 'CAPTURED', 'track_id' => $track, 'merchant_requested_order_id' => 'kept-' . $order->get_id(), 'reference' => (string) $order->get_id(),
+            'total_price' => $order->get_total(), 'currency_type' => 'KWD', 'payment_id' => 'pay-' . $track, 'payment_type' => 'knet', 'isTerminalStatus' => true);
+    }
+    foreach ($renewals as list(, $row)) {
+        $says($row, 'CAPTURED', 'pay-chain-' . $row['track_id']);
+        $statuses[$row['track_id']] = $status;
+        $waiting[] = (int) $row['renewal_order_id'];
+    }
+    $alone = wc_create_order(array('status' => 'on-hold'));
+    $alone->set_payment_method(Keys::gateway_id());
+    Keys::update_order_meta($alone, 'UPayments_order_id', 'alone');
+    Keys::update_order_meta($alone, '_simplixpay_upayments_unverified_track_v1', 'track-alone');
+    Keys::update_order_meta($alone, '_simplixpay_upayments_unverified_requested_v1', 'alone');
+    $alone->save();
+    $created[] = $alone;
+    $runs = static function ($kind) {
+        return count(as_get_scheduled_actions(array('hook' => ReconciliationSweep::HOOK, 'args' => array($kind), 'group' => 'supcheckout', 'status' => 'pending'), 'ids'));
+    };
+    $paid = static function () use ($waiting) {
+        return array_values(array_filter($waiting, static function ($id) { return wc_get_order($id)->is_paid(); }));
+    };
+    $before = $asked;
+    ReconciliationSweep::schedule_credential_check();
+    supcheckout_cert_assert(array($runs('credentials'), $runs('credentials_rest')) === array(1, 0), 'the correction schedules one run');
+    as_unschedule_all_actions(ReconciliationSweep::HOOK, array('credentials'), 'supcheckout');
+    do_action(ReconciliationSweep::HOOK, 'credentials');
+    supcheckout_cert_assert($paid() === array_slice($waiting, 0, 10) && $asked === $before + 10, 'the first run asks about ten: ' . wp_json_encode($paid()));
+    supcheckout_cert_assert(array($runs('credentials'), $runs('credentials_rest')) === array(0, 1), 'and one more run waits');
+    ReconciliationSweep::schedule_credential_check();
+    supcheckout_cert_assert(array($runs('credentials'), $runs('credentials_rest')) === array(1, 0), 'a new change replaces it');
+    as_unschedule_all_actions(ReconciliationSweep::HOOK, array('credentials'), 'supcheckout');
+    do_action(ReconciliationSweep::HOOK, 'credentials_rest');
+    supcheckout_cert_assert($paid() === $waiting && $asked === $before + 14, 'the next one asks about the rest, renewals last, each order once: ' . ($asked - $before));
+    supcheckout_cert_assert(array($runs('credentials'), $runs('credentials_rest')) === array(0, 0), 'and none waits any more');
+    supcheckout_cert_assert(wc_get_order($alone->get_id())->get_status() === 'on-hold', 'an ordinary order on hold is left alone');
+    foreach ($renewals as list($parent, $row)) {
+        do_action(RenewalSettlement::JOB, $row['cycle_key']);
+        supcheckout_cert_assert($claim($parent)['state'] === 'resolved' && $claim($parent)['payment_id'] === 'pay-chain-' . $row['track_id'], 'the cycle of the renewal ends with its payment');
+    }
+    ReconciliationSweep::unschedule();
+    supcheckout_cert_assert(get_option('supcheckout_credentials_checked_since', false) === false, 'a deactivation leaves nothing of it');
+
     // --- A lost check, with automatic charges and subscriptions switched off ---
     list($parent, $row) = $charged();
     $jobs = array('cycle_key' => $row['cycle_key']);
@@ -412,7 +534,7 @@ try {
     supcheckout_cert_assert($screen($parent) === '', 'and the box is gone');
     supcheckout_cert_assert(RenewalReview::close($parent, $row['cycle_key']) === RenewalReview::GONE, 'a second click changes nothing');
 
-    supcheckout_cert_assert(count($posts) === 14, 'fourteen subscriptions, fourteen charges: ' . count($posts));
+    supcheckout_cert_assert(count($posts) === 20, 'twenty subscriptions, twenty charges: ' . count($posts));
 } finally {
     global $wpdb;
     wp_set_current_user($user_before);

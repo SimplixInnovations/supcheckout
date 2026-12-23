@@ -233,6 +233,20 @@ final class CredentialFollowUpTest extends TestCase {
         self::assertSame(range(11, 24), self::asked());
     }
 
+    /** Orders with a check of their own are passed over, however many there are. */
+    public function test_many_orders_with_their_own_check_hide_no_other_order(): void {
+        self::kept(1, 70);
+        self::kept(101, 103);
+        foreach (range(1, 70) as $id) {
+            wp_schedule_single_event(self::START + 1800, 'simplixpay_upayments_reconcile_order', array($id));
+        }
+        self::save_the_keys();
+
+        self::assertSame(1, self::run_all());
+
+        self::assertSame(range(101, 103), self::asked());
+    }
+
     /** The merchant saves other keys while a run waits: one run waits, and it starts from the beginning. */
     public function test_another_change_replaces_the_run_that_waits(): void {
         self::kept(1, 24);

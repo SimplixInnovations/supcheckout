@@ -54,6 +54,8 @@ final class ReconciliationSweep {
     private const UPKEEP_UNTIL_SECONDS = 260;
     // Rows read per query: orders left to their scheduled check take no place in the batch.
     private const SCAN = 50;
+    // Order IDs read to find unchecked notifications: many may have a check of their own.
+    private const UNCHECKED_SCAN = 1000;
     public const LOOKBACK_SECONDS = 172800;
     private const RECHECK_AFTER_SECONDS = 21600;
     private const NO_CALLBACK_AFTER_SECONDS = 1800;
@@ -125,8 +127,9 @@ final class ReconciliationSweep {
     /**
      * Deactivation cleanup (A3-08): cancels the recurring action, its follow-up and the checks
      * after a credential change (exact hook, arguments and group, never group-wide) and
-     * deletes the throttle marker and the time of the last such check, so a reactivation schedules the sweep on its first admin, WP-Cron or WP-CLI request. Before Action Scheduler
-     * initialises only the marker goes; ensure_scheduled() then finds the existing action.
+     * deletes the throttle marker and the time of the last such check, so a reactivation
+     * schedules the sweep on its first admin, WP-Cron or WP-CLI request. Before Action
+     * Scheduler initialises only the options go; ensure_scheduled() then finds the existing action.
      *
      * @return void
      */
@@ -402,7 +405,7 @@ final class ReconciliationSweep {
         $now = time();
         $created = '>' . ($now - self::LOOKBACK_SECONDS);
         foreach (PaymentLifecycle::SWEEP_GROUPS as $group => $status) {
-            $order_ids = self::add($order_ids, $group, array($status), $created, $now - self::RECHECK_AFTER_SECONDS, null);
+            $order_ids = self::add($order_ids, $group, array($status), $created, $now - self::RECHECK_AFTER_SECONDS, self::SCAN);
         }
         return $order_ids;
     }
@@ -422,8 +425,8 @@ final class ReconciliationSweep {
             return array();
         }
         $created = $oldest . '...' . $since;
-        $order_ids = self::add(array(), 'failed_unverified', array('pending', 'failed'), $created, $since, null);
-        return self::add($order_ids, 'failed_unverified', array('on-hold'), $created, $since, RenewalOrder::CREATED_VIA);
+        $order_ids = self::add(array(), 'failed_unverified', array('pending', 'failed'), $created, $since, self::UNCHECKED_SCAN);
+        return self::add($order_ids, 'failed_unverified', array('on-hold'), $created, $since, self::UNCHECKED_SCAN, RenewalOrder::CREATED_VIA);
     }
 
     /**
@@ -432,16 +435,17 @@ final class ReconciliationSweep {
      * @param list<string> $statuses     Order statuses.
      * @param string       $created      See query().
      * @param int          $swept_before Orders swept since then are left out.
+     * @param int          $scan         Order IDs to read.
      * @param string|null  $created_via  See query().
      * @return list<int> At most BATCH.
      */
-    private static function add(array $ids, $group, array $statuses, $created, $swept_before, $created_via) {
+    private static function add(array $ids, $group, array $statuses, $created, $swept_before, $scan, $created_via = null) {
         if (count($ids) >= self::BATCH) {
             return $ids;
         }
         foreach (array(null, $swept_before) as $checked_before) {
             $meta_query = PaymentLifecycle::sweep_candidate_meta_query($group, $checked_before);
-            foreach (self::query($statuses, $created, $meta_query, self::SCAN, $created_via) as $order_id) {
+            foreach (self::query($statuses, $created, $meta_query, $scan, $created_via) as $order_id) {
                 if (in_array($order_id, $ids, true) || PaymentLifecycle::has_live_scheduled_check($order_id)) {
                     continue;
                 }
