@@ -229,6 +229,45 @@ final class InterruptedCheckoutTest extends TestCase {
         }
     }
 
+    /** @return array<string,array{0:array<string,string>,1:string}> Earlier attempts with their plans, plan chosen now. */
+    public static function plans_of_a_cancelled_order(): array {
+        return array(
+            'a plan' => array(array(), 'monthly'),
+            'a plan, then one-time' => array(array('first' => 'monthly'), 'one_time'),
+            'one-time, then a plan' => array(array('first' => 'one_time'), 'monthly'),
+        );
+    }
+
+    /** The order was cancelled while UPayments accepted the Charge: an error at the checkout, and the plan of a late payment is known. */
+    #[DataProvider('plans_of_a_cancelled_order')]
+    public function test_a_payment_request_for_an_order_cancelled_meanwhile(array $earlier, string $plan): void {
+        $this->new_order('old', false, false);
+        foreach ($earlier as $attempt => $attempt_plan) {
+            $this->start_payment($attempt, $attempt_plan);
+        }
+        $GLOBALS['supcheckout_test_subscription_presentation']['notices'] = array();
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['status'] = 'cancelled';
+
+        self::assertSame('failure', $this->start_payment('late', $plan)['result']);
+        self::assertSame(array(array('Your order was cancelled.', 'error')), $GLOBALS['supcheckout_test_subscription_presentation']['notices']);
+        self::assertSame('cancelled', \wc_get_order(self::ID)->get_status());
+        self::assertSame(self::expected('late', $plan), $this->pay('late'));
+    }
+
+    /** A paid or refunded order: no error, because the customer has nothing to pay any more. */
+    public function test_a_payment_request_for_an_order_paid_or_refunded_meanwhile(): void {
+        foreach (array('processing', 'refunded') as $status) {
+            $this->new_order('old', false, false);
+            $this->start_payment('first', 'monthly');
+            $GLOBALS['supcheckout_test_subscription_presentation']['notices'] = array();
+            \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['status'] = $status;
+
+            self::assertSame('success', $this->start_payment('late', 'one_time')['result'], $status);
+            self::assertSame(array(), $GLOBALS['supcheckout_test_subscription_presentation']['notices'], $status);
+            self::assertSame($status, \wc_get_order(self::ID)->get_status());
+        }
+    }
+
     /** Before an order had its first attempt there is nothing to protect, so nothing is saved more. */
     public function test_the_first_attempt_of_an_order_is_one_save(): void {
         $this->new_order('old', false, false);

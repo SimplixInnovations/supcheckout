@@ -1769,7 +1769,16 @@ class CheckoutOrchestrator {
                 if ($order->is_paid() || !$order->needs_payment()) {
                     // Paid meanwhile (for example by a late capture of an earlier
                     // attempt): never rotate a paid order or send the customer to pay again.
+                    if ($keeps_plans && !$order->is_paid()) {
+                        // This Charge can still be captured, and then the order needs its plan.
+                        AttemptPlan::remember($order, $unique_order_id, $subscription_plan, $subscription_interval, $credit_card_token);
+                    }
                     $this->remember_extra_attempt($order, $unique_order_id, $lookup_ids);
+                    if (!$order->is_paid() && $order->has_status('cancelled')) {
+                        // No "Thank you" page, and the customer keeps the cart.
+                        wc_add_notice(__('Your order was cancelled.', 'supcheckout'), 'error');
+                        return ["result" => "failure", "redirect" => wc_get_checkout_url()];
+                    }
                     $paid_redirect = method_exists($this->gateway, 'get_return_url')
                         ? $this->gateway->get_return_url($order)
                         : wc_get_checkout_url();
