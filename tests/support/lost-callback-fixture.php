@@ -54,6 +54,7 @@ final class SUPCheckout_Test_Lost_Callback_Order {
             'status' => 'pending',
             'payment_method' => 'upayments',
             'transaction_id' => '',
+            'total' => '10.000',
             'created' => time() - 3600,
             'meta' => array(),
             'notes' => array(),
@@ -63,13 +64,19 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         $GLOBALS['supcheckout_test_subscription_presentation']['meta'][$id]['_order_total'] = '10.000';
     }
 
+    /** A merchant changes the total of a saved order. */
+    public static function change_total($id, $total) {
+        self::$saved[$id]['total'] = $total;
+        $GLOBALS['supcheckout_test_subscription_presentation']['meta'][$id]['_order_total'] = $total;
+    }
+
     public function __construct($id) { $this->loaded = $this->state = self::$saved[$id]; }
 
     public function get_id() { return $this->state['id']; }
     public function get_status() { return $this->state['status']; }
     public function get_payment_method() { return $this->state['payment_method']; }
     public function get_currency() { return 'KWD'; }
-    public function get_total($context = 'view') { return '10.000'; }
+    public function get_total($context = 'view') { return $this->state['total']; }
     public function get_transaction_id() { return $this->state['transaction_id']; }
     public function get_date_created() { return new DateTime('@' . $this->state['created']); }
     public function has_status($status) { return in_array($this->state['status'], (array) $status, true); }

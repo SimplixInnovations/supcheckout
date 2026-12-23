@@ -490,6 +490,61 @@ foreach ($own_check as $name => list($own_attempt, $prepare)) {
     }
 }
 
+// The order does not fit the answer any more when it comes. The hourly check asked and does not
+// come back in time, so only the scheduled checks run afterwards (AskedTrackTest has every case).
+foreach (array('opens another payment page', 'changes the payment method', 'changes the total') as $event) {
+    foreach (array('CAPTURED', 'no answer', 'pending') as $answer) {
+        $new_request();
+        $order_id = $new_order();
+        $own = $transaction($order_id, "own-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
+        $run = $own_check['the hourly check'][1]($order_id);
+        if ($answer !== 'no answer') {
+            $answers["own-$order_id"] = $answer === 'CAPTURED' ? $own : array('result' => null, 'isTerminalStatus' => false) + $own;
+        }
+        $new_request();
+        $completed = array();
+        $during_request = static function () use ($event, $order_id, $start_payment) {
+            $order = wc_get_order($order_id);
+            if ($event === 'opens another payment page') {
+                $start_payment($order_id, "attempt-3-$order_id", 'one_time');
+            } elseif ($event === 'changes the payment method') {
+                $order->set_payment_method('cod');
+                $order->update_status('processing');
+            } else {
+                foreach ($order->get_fees() as $fee) {
+                    $fee->set_total('12');
+                    $fee->save();
+                }
+                $order->calculate_totals(false);
+            }
+        };
+        $run();
+        supcheckout_cert_assert($during_request === null, 'the hourly check asks UPayments');
+        $answers["own-$order_id"] = $own;
+        for ($i = 0; $i < 3; $i++) {
+            $new_request();
+            $run_events($order_id);
+        }
+        $new_request();
+        $order = wc_get_order($order_id);
+        $notes = implode(' ', wp_list_pluck(wc_get_order_notes(array('order_id' => $order_id)), 'content'));
+        $expected = array(
+            'opens another payment page' => $order->get_transaction_id() === "payment-own-$order_id" && count($completed) === 1,
+            'changes the payment method' => $order->get_payment_method() === 'cod' && $order->get_status() === 'processing' && $order->get_transaction_id() === ''
+                && substr_count($notes, "payment-own-$order_id") === 1,
+            'changes the total' => !$order->is_paid() && substr_count($notes, "(track own-$order_id)") === 1,
+        );
+        $is_open = false;
+        foreach (array('simplixpay_upayments_reconcile_order', 'simplixpay_upayments_reconcile_secondary') as $hook) {
+            foreach (Keys::cron_hook_names($hook) as $name) {
+                $is_open = $is_open || wp_next_scheduled($name, array($order_id)) !== false;
+            }
+        }
+        supcheckout_cert_assert($expected[$event] && !$is_open && !$is_kept_in_queue($order_id), "the hourly check waits while another process $event, $answer: the order is " . $order->get_status() . ', completed ' . count($completed) . ' times, ' . ($is_open ? 'a check is scheduled' : 'no check is scheduled') . ', notes: ' . $notes);
+        $order->delete(true);
+    }
+}
+
 // The customer pays again: the checkout asks for a new payment page while another process works.
 foreach (array('records the earlier payment', 'keeps an earlier notification', 'cancels the order', 'refunds the order') as $event) {
     $new_request();
