@@ -311,7 +311,7 @@ final class RenewalReviewTest extends TestCase {
         self::assertSame(RenewalReview::PAID, self::close());
     }
 
-    /** UPayments confirmed the capture while another process works on the order. */
+    /** Another process works on the order: the track is still unproven, so nothing is said about a payment. */
     public function test_a_payment_that_another_process_is_recording_is_not_closed(): void {
         self::held_with_a_kept_notification();
         \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
@@ -322,7 +322,7 @@ final class RenewalReviewTest extends TestCase {
             return $body;
         };
 
-        self::assertSame(RenewalReview::NOT_SAVED, self::check());
+        self::assertSame(RenewalReview::GONE, self::close());
 
         self::assertNotNull($lock);
         self::assertSame(array('held', 'result_unknown', 'on-hold'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['hold_reason'], self::renewal_status()));

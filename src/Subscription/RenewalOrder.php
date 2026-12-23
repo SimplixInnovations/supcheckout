@@ -226,13 +226,20 @@ final class RenewalOrder {
      *
      * @param \WC_Order $order    Renewal order, read under its lock.
      * @param string    $track_id Track.
-     * @return void
+     * @return bool Whether the saved order has a track now. WooCommerce reports no failed save.
      */
     public static function keep_track($order, $track_id) {
-        if ((string) Keys::read_order_meta($order, 'UPayments_TrackID') === '') {
+        if ((string) Keys::read_order_meta($order, 'UPayments_TrackID') !== '') {
+            return true;
+        }
+        try {
             Keys::update_order_meta($order, 'UPayments_TrackID', $track_id);
             $order->save();
+            $saved = wc_get_order($order->get_id());
+        } catch (\Throwable $e) {
+            return false;
         }
+        return $saved instanceof \WC_Order && (string) Keys::read_order_meta($saved, 'UPayments_TrackID') !== '';
     }
 
     /**

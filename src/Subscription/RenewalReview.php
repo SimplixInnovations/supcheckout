@@ -67,7 +67,7 @@ final class RenewalReview {
         }
         // A payment the merchant overlooked is recorded, not closed.
         $found = self::ask($claim);
-        if (in_array($found, array(self::PAID, self::DECLINED, self::BUSY, self::ASK_LATER), true)) {
+        if (in_array($found, array(self::PAID, self::DECLINED, self::GONE, self::BUSY, self::ASK_LATER), true)) {
             return $found;
         }
         $is_unconfirmed = !OpenCycles::was_never_sent($claim);
@@ -197,7 +197,8 @@ final class RenewalReview {
             $ended = CycleClaim::get((string) $claim['cycle_key']);
             return $ended !== null && !empty($ended['payment_id']) ? self::PAID : self::DECLINED;
         }
-        $results = array(RenewalSettlement::ASK_LATER => self::ASK_LATER, RenewalSettlement::NOT_ASKED => self::NOT_ASKED, OpenCycles::OTHER_PAYMENT => self::OTHER_PAYMENT, OpenCycles::NOT_SAVED => self::NOT_SAVED, OpenCycles::RESULT_UNKNOWN => self::NO_PAYMENT_NOW);
+        // BUSY here is a takeover; GONE says that the renewal is still being checked.
+        $results = array(RenewalSettlement::ASK_LATER => self::ASK_LATER, RenewalSettlement::BUSY => self::GONE, RenewalSettlement::NOT_ASKED => self::NOT_ASKED, OpenCycles::OTHER_PAYMENT => self::OTHER_PAYMENT, OpenCycles::NOT_SAVED => self::NOT_SAVED, OpenCycles::RESULT_UNKNOWN => self::NO_PAYMENT_NOW);
         return isset($results[$found]) ? $results[$found] : self::NOT_FINAL;
     }
 

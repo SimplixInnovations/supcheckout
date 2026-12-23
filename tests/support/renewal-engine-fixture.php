@@ -73,6 +73,10 @@ class WC_Order {
     public static $refuse_notes = false;
     /** @var bool WooCommerce caught an error while it recorded a payment: nothing is saved. */
     public static $refuse_payment = false;
+    /** @var string|null What a plugin makes of every order total that is read for display. */
+    public static $filtered_total = null;
+    /** @var int ID of an order that is not saved: WC_Order::save() caught an exception from a hook. */
+    public static $refuse_save = 0;
     /** @var callable|null function (WC_Order $order): void, before an order that exists is saved. */
     public static $before_save = null;
 
@@ -108,7 +112,7 @@ class WC_Order {
     public function has_status($status) { return in_array($this->state['status'], (array) $status, true); }
     public function is_paid() { return in_array($this->state['status'], array('processing', 'completed'), true); }
     public function get_payment_method() { return $this->state['method']; }
-    public function get_total() { return $this->state['total']; }
+    public function get_total($context = 'view') { return $context === 'view' && self::$filtered_total !== null ? self::$filtered_total : $this->state['total']; }
     public function get_currency() { return $this->state['currency']; }
     public function get_customer_id() { return $this->state['customer']; }
     public function get_user_id() { return $this->state['customer']; }
@@ -205,6 +209,9 @@ class WC_Order {
         if (!$insert && self::$before_save !== null) {
             (self::$before_save)($this);
         }
+        if (!$insert && self::$refuse_save === $this->state['id']) {
+            return $this->state['id'];
+        }
         $notes = isset(self::$saved[$this->state['id']]['notes']) ? self::$saved[$this->state['id']]['notes'] : array();
         self::$saved[$this->state['id']] = array('notes' => $notes) + ($insert && self::$lose_items ? array('items' => array()) : array()) + $this->state;
         // The stored total, read without the request's price decimals.
@@ -297,6 +304,8 @@ function supcheckout_test_reset_renewal_engine() {
     WC_Order::$lose_items = false;
     WC_Order::$refuse_notes = false;
     WC_Order::$refuse_payment = false;
+    WC_Order::$refuse_save = 0;
+    WC_Order::$filtered_total = null;
     WC_Order::$before_save = null;
     $GLOBALS['supcheckout_test_status_orders'] = new SUPCheckout_Test_Engine_Orders();
     $GLOBALS['supcheckout_test_engine_logs'] = array();

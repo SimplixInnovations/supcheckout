@@ -51,6 +51,10 @@ final class RenewalSettlement {
     private const LOST_JOBS_PER_RUN = 25;
     /** After this long all five checks are over. */
     private const ALL_CHECKS_SECONDS = 90000;
+    /** Reasons of a notification that is not about this charge: its track is made up. */
+    private const MADE_UP_TRACK = array('binding_track_id', 'binding_merchant_requested_order_id', 'binding_reference');
+    /** Reasons of an answer about this charge that does not match the renewal. */
+    private const OTHER_PAYMENT = array('renewal_other_payment', 'binding_amount', 'binding_currency', 'binding_total_filtered');
 
     /** What one look at a charge found; a hold reason of OpenCycles otherwise. */
     public const ENDED = 'ended';
@@ -59,6 +63,8 @@ final class RenewalSettlement {
     public const NOT_ASKED = 'not_asked';
     /** UPayments was not asked: this plugin's own limit of requests in a minute was used up. */
     public const ASK_LATER = 'ask_later';
+    /** Another process works on the renewal order, so the answer could not be recorded now. */
+    public const BUSY = 'busy';
 
     /** Set on a claim that a person asked about. Not a column. */
     public const BY_HAND = 'is_checked_by_hand';
@@ -211,7 +217,7 @@ final class RenewalSettlement {
                 self::queue($cycle_key, self::SHORT_DELAY);
                 return;
             }
-            self::hold($claim, OpenCycles::RESULT_UNKNOWN);
+            self::hold($claim, self::reason_without_track($problem));
             return;
         }
         $wait = -self::seconds_since((string) $claim['next_verify_gmt']);
@@ -271,20 +277,33 @@ final class RenewalSettlement {
      * blocking a takeover.
      *
      * @param array<string, mixed> $claim A `dispatching` or `held` claim.
-     * @return string ENDED, NOT_FINAL, NOT_ASKED, ASK_LATER, or why it cannot be settled.
+     * @return string ENDED, NOT_FINAL, NOT_ASKED, ASK_LATER, BUSY, or why it cannot be settled.
      */
     public static function check_now(array $claim): string {
         list($claim['track_id'], $problem) = self::find_track($claim);
         $has_track = $claim['track_id'] !== '';
         $found = $has_track ? self::look($claim) : $problem;
-        if (in_array($found, array(self::ENDED, self::ASK_LATER), true) || (string) $claim['state'] !== CycleClaim::STATE_DISPATCHING) {
+        if (in_array($found, array(self::ENDED, self::ASK_LATER, self::BUSY), true) || (string) $claim['state'] !== CycleClaim::STATE_DISPATCHING) {
             return $found;
         }
         $is_over = self::seconds_since((string) $claim['dispatched_gmt']) > ($has_track ? self::ALL_CHECKS_SECONDS : self::ANSWER_LOST_SECONDS);
-        if ($is_over) {
+        if ($is_over && !$has_track) {
+            self::hold($claim, self::reason_without_track($found));
+        } elseif ($is_over) {
             self::hold($claim, in_array($found, array(self::NOT_FINAL, self::NOT_ASKED), true) ? OpenCycles::RESULT_UNKNOWN : $found);
         }
         return $found;
+    }
+
+    /**
+     * NOT_SAVED says that the renewal was paid, and a cycle held for it can never be closed by
+     * hand. So it is never the reason without a track that is proven to be this charge's.
+     *
+     * @param string $problem From find_track().
+     * @return string Hold reason.
+     */
+    private static function reason_without_track(string $problem): string {
+        return $problem === OpenCycles::OTHER_PAYMENT ? $problem : OpenCycles::RESULT_UNKNOWN;
     }
 
     /**
@@ -590,7 +609,7 @@ final class RenewalSettlement {
      *
      * @param array<string, mixed> $claim Claim.
      * @return array{0: string, 1: string} The track, or an empty text; and what a check
-     *                                     without a track found (see look()).
+     *                                     without a track found (see check_now()).
      */
     private static function find_track(array $claim): array {
         $track_id = self::track($claim);
@@ -598,14 +617,25 @@ final class RenewalSettlement {
             return array($track_id, '');
         }
         $outcome = PaymentLifecycle::reconcile_order((int) $claim['renewal_order_id']);
-        $problem = self::NOT_ASKED;
-        if ($outcome !== null && $outcome['state'] === 'capture_in_progress') {
-            // UPayments confirmed it, and another process is recording it.
-            $problem = OpenCycles::NOT_SAVED;
-        } elseif ($outcome !== null && strpos($outcome['reason'], 'binding_') !== 0) {
-            $problem = self::no_answer($outcome['reason']);
+        return array(self::track($claim), $outcome === null ? self::NOT_ASKED : self::problem_without_track($outcome['reason']));
+    }
+
+    /**
+     * @param string $reason PaymentLifecycle reason of a check that left no track.
+     * @return string See check_now().
+     */
+    private static function problem_without_track(string $reason): string {
+        if (in_array($reason, self::MADE_UP_TRACK, true)) {
+            return self::NOT_ASKED;
         }
-        return array(self::track($claim), $problem);
+        if (in_array($reason, self::OTHER_PAYMENT, true)) {
+            return OpenCycles::OTHER_PAYMENT;
+        }
+        if ($reason === 'renewal_not_saved') {
+            return OpenCycles::NOT_SAVED;
+        }
+        // It does not say whether the answer was final.
+        return $reason === 'order_lock_contention' ? self::BUSY : self::no_answer($reason);
     }
 
     /**
