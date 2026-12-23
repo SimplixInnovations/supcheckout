@@ -8,7 +8,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "POT-Creation-Date: 2026-10-22T16:01:02+00:00\n"
-"PO-Revision-Date: 2026-12-22T22:08:26+00:00\n"
+"PO-Revision-Date: 2026-12-23T00:58:39+00:00\n"
 "Language: ar\n"
 "Plural-Forms: nplurals=6; plural=(n == 0 ? 0 : n == 1 ? 1 : n == 2 ? 2 : n % 100 >= 3 && n % 100 <= 10 ? 3 : n % 100 >= 11 ? 4 : 5);\n"
 "X-Domain: supcheckout\n"
@@ -826,121 +826,127 @@ msgstr "لم يصل إلى SUPCheckout إشعار من UPayments بشأن طلب
 msgid "SUPCheckout received no UPayments callback for a payment request on this order (order ID %s). The automatic lookup found a payment, but the details UPayments returned could not be used, so SUPCheckout left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order."
 msgstr "لم يصل إلى SUPCheckout إشعار من UPayments بشأن طلب دفع على هذا الطلب (رقم الطلب %s). عثر البحث التلقائي على دفعة، لكن تعذر استخدام التفاصيل التي أعادتها UPayments، فأبقى SUPCheckout حالة الطلب دون تغيير. راجع طلب الدفع هذا في لوحة تحكم التاجر في UPayments قبل تنفيذ الطلب."
 
-#: src/Payment/PaymentLifecycle.php:1581
+#: src/Payment/PaymentLifecycle.php:1585
 msgid "SUPCheckout dropped some queued UPayments payment checks for this order; review the UPayments merchant dashboard."
 msgstr "أسقط SUPCheckout بعض عمليات فحص الدفع لدى UPayments التي كانت في قائمة الانتظار لهذا الطلب؛ راجع لوحة تحكم التاجر في UPayments."
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1620
+#: src/Payment/PaymentLifecycle.php:1624
 #, php-format
 msgid "SUPCheckout for UPayments could not verify a callback for another payment attempt on this order (track %s). Check the UPayments merchant dashboard for a captured payment."
 msgstr "تعذّر على SUPCheckout for UPayments التحقق من إشعار دفع (callback) لمحاولة دفع أخرى على هذا الطلب (رقم التتبع %s). تحقق من لوحة تحكم التاجر في UPayments بحثًا عن دفعة محصّلة (captured)."
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1629
+#: src/Payment/PaymentLifecycle.php:1633
 #, php-format
 msgid "UPayments still reports another payment attempt on this order (track %s) as not completed. SUPCheckout stopped checking it automatically; if the UPayments dashboard later shows it captured, review this order."
 msgstr "لا تزال UPayments تفيد بأن محاولة دفع أخرى على هذا الطلب (رقم التتبع %s) لم تكتمل. توقف SUPCheckout عن فحصها تلقائيًا؛ إذا أظهرت لوحة تحكم UPayments لاحقًا أنها محصّلة (captured)، فراجع هذا الطلب."
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1953
+#: src/Payment/PaymentLifecycle.php:1958
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not apply it. Review the order against the UPayments merchant dashboard."
 msgstr "أبلغت UPayments عن معاملة لمحاولة دفع أخرى على هذا الطلب (رقم التتبع %s)، لكن إضافةً تغيّر إجمالي الطلب الذي يعرضه WooCommerce، لذا تعذّر على SUPCheckout تأكيد مبلغ الدفع ولم يطبّق المعاملة. راجع الطلب مقابل لوحة تحكم التاجر في UPayments."
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1956
+#: src/Payment/PaymentLifecycle.php:1961
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s) whose amount or currency no longer matches the order. SUPCheckout did not apply it. Review it in the UPayments merchant dashboard."
 msgstr "أبلغت UPayments عن معاملة لمحاولة دفع أخرى على هذا الطلب (رقم التتبع %s) لم يعد مبلغها أو عملتها مطابقًا للطلب. لم يطبّقها SUPCheckout. راجعها في لوحة تحكم التاجر في UPayments."
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1970
+#: src/Payment/PaymentLifecycle.php:1975
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not mark the order paid. Review the order against the UPayments merchant dashboard before fulfilling it or refunding the payment."
 msgstr "أبلغت UPayments عن معاملة لهذا الطلب (رقم التتبع %s)، لكن إضافةً تغيّر إجمالي الطلب الذي يعرضه WooCommerce، لذا تعذّر على SUPCheckout تأكيد مبلغ الدفع ولم يضع علامة «مدفوع» على الطلب. راجع الطلب مقابل لوحة تحكم التاجر في UPayments قبل تنفيذه أو استرداد المبلغ."
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1973
+#: src/Payment/PaymentLifecycle.php:1978
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose currency does not match the order currency. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr "أبلغت UPayments عن معاملة لهذا الطلب (رقم التتبع %s) لا تطابق عملتها عملة الطلب. لم يضع SUPCheckout علامة «مدفوع» على الطلب. تحقق منها في لوحة تحكم التاجر في UPayments؛ إذا ظهرت محصّلة (captured)، فراجع هذا الطلب قبل تنفيذه أو استرداد المبلغ."
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:1976
+#: src/Payment/PaymentLifecycle.php:1981
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose amount does not match the order total. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr "أبلغت UPayments عن معاملة لهذا الطلب (رقم التتبع %s) لا يطابق مبلغها إجمالي الطلب. لم يضع SUPCheckout علامة «مدفوع» على الطلب. تحقق منها في لوحة تحكم التاجر في UPayments؛ إذا ظهرت محصّلة (captured)، فراجع هذا الطلب قبل تنفيذه أو استرداد المبلغ."
 
-#: src/Payment/PaymentLifecycle.php:2062
+#: src/Payment/PaymentLifecycle.php:2067
 msgid "UPayments confirmed a captured payment for this order, but WooCommerce could not record it. SUPCheckout for UPayments will retry; if the order stays unpaid, review it manually."
 msgstr "أكدت UPayments تحصيل دفعة لهذا الطلب، لكن تعذّر على WooCommerce تسجيلها. سيعيد SUPCheckout for UPayments المحاولة؛ إذا بقي الطلب غير مدفوع، فراجعه يدويًا."
 
 #. translators: %s: UPayments payment ID.
-#: src/Payment/PaymentLifecycle.php:2117
+#: src/Payment/PaymentLifecycle.php:2134
 #, php-format
 msgid "UPayments captured a payment (payment ID %s) for this order after its payment method was changed. SUPCheckout did not mark the order paid. Check whether the customer also paid another way, and refund in the UPayments merchant dashboard if so."
 msgstr "حصّلت UPayments دفعة (معرّف الدفع %s) لهذا الطلب بعد تغيير طريقة الدفع الخاصة به. لم يضع SUPCheckout علامة «مدفوع» على الطلب. تحقق مما إذا كان العميل قد دفع أيضًا بطريقة أخرى، وإن كان كذلك فردّ المبلغ إلى العميل من لوحة تحكم التاجر في UPayments."
 
+#. translators: %s: UPayments payment ID.
+#: src/Payment/PaymentLifecycle.php:2137
+#, php-format
+msgid "UPayments captured a payment (payment ID %s) for this renewal order, but another order already has this payment. SUPCheckout did not mark this renewal order paid. Compare both orders with the UPayments merchant dashboard."
+msgstr "حصّلت UPayments دفعة (معرّف الدفع %s) لطلب التجديد هذا، لكن طلبًا آخر لديه هذه الدفعة بالفعل. لم يضع SUPCheckout علامة مدفوع على طلب التجديد هذا. قارن الطلبين بما يظهر في لوحة تحكم التاجر في UPayments."
+
 #. translators: %s: UPayments payment ID of the extra capture.
-#: src/Payment/PaymentLifecycle.php:2120
+#: src/Payment/PaymentLifecycle.php:2140
 #, php-format
 msgid "UPayments captured an additional payment (payment ID %s) for this already-paid order. The customer may have been charged twice. Refund it in the UPayments merchant dashboard; SUPCheckout does not refund automatically."
 msgstr "حصّلت UPayments دفعة إضافية (معرّف الدفع %s) لهذا الطلب المدفوع بالفعل. ربما خُصم المبلغ من العميل مرتين. ردّ مبلغ الدفعة الإضافية من لوحة تحكم التاجر في UPayments؛ لا يردّ SUPCheckout المبالغ تلقائيًا."
 
-#: src/Payment/PaymentLifecycle.php:2265
+#: src/Payment/PaymentLifecycle.php:2285
 msgid "UPayments took this automatic renewal payment although the order was already failed or cancelled, so the order is now paid. Check whether the customer also paid another way, and refund one of the payments if so."
 msgstr "حصّلت UPayments مبلغ هذا التجديد التلقائي رغم أن الطلب كان فاشلًا أو ملغيًا بالفعل، لذلك أصبح الطلب مدفوعًا الآن. تحقق مما إذا كان العميل قد دفع أيضًا بطريقة أخرى، وإن كان كذلك فردّ إليه مبلغ إحدى الدفعتين."
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2341
+#: src/Payment/PaymentLifecycle.php:2361
 #, php-format
 msgid "UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard."
 msgstr "تفيد UPayments بأن مبلغ هذه الدفعة (رقم التتبع %s) قد استُرد، لكن SUPCheckout لم يسجّلها مدفوعةً قط. أبقى SUPCheckout حالة الطلب دون تغيير وتوقف عن فحص هذه الدفعة. راجعها في لوحة تحكم التاجر في UPayments."
 
-#: src/Payment/PaymentLifecycle.php:2367
+#: src/Payment/PaymentLifecycle.php:2387
 msgid "UPayments reports this payment as cancelled. The result is not final, so the order is marked as failed and SUPCheckout checks it again for a limited time."
 msgstr "تفيد UPayments بأن هذه الدفعة أُلغيت. النتيجة ليست نهائية، لذا وُضعت على الطلب حالة «فشل» وسيعيد SUPCheckout فحص الدفعة لمدة محدودة."
 
-#: src/Payment/PaymentLifecycle.php:2369
+#: src/Payment/PaymentLifecycle.php:2389
 msgid "UPayments reports this payment as not completed. The result is not final, so SUPCheckout checks it again for a limited time."
 msgstr "تفيد UPayments بأن هذه الدفعة لم تكتمل. النتيجة ليست نهائية، لذا سيعيد SUPCheckout فحصها لمدة محدودة."
 
-#: src/Payment/PaymentLifecycle.php:2371
+#: src/Payment/PaymentLifecycle.php:2391
 msgid "UPayments authenticated payment result is terminal failure."
 msgstr "تفيد نتيجة الدفع الموثّقة من UPayments بفشل نهائي."
 
-#: src/Payment/PaymentLifecycle.php:2373
+#: src/Payment/PaymentLifecycle.php:2393
 msgid "UPayments authenticated payment result is cancelled."
 msgstr "تفيد نتيجة الدفع الموثّقة من UPayments بالإلغاء."
 
-#: src/Payment/PaymentLifecycle.php:2456
+#: src/Payment/PaymentLifecycle.php:2476
 msgid "SUPCheckout could not schedule the automatic UPayments payment check for this order. Verify the payment in the UPayments merchant dashboard before fulfilling it."
 msgstr "تعذّر على SUPCheckout جدولة الفحص التلقائي للدفع لدى UPayments لهذا الطلب. تحقق من الدفع في لوحة تحكم التاجر في UPayments قبل تنفيذ الطلب."
 
 #. translators: %s: UPayments payment result, for example Partially Captured.
-#: src/Payment/PaymentLifecycle.php:2483
+#: src/Payment/PaymentLifecycle.php:2503
 #, php-format
 msgid "UPayments reports a final result for this payment (%s) that SUPCheckout does not apply automatically. The order was not marked as paid. Review it in the UPayments merchant dashboard."
 msgstr "تفيد UPayments بنتيجة نهائية لهذه الدفعة (%s) لا يطبّقها SUPCheckout تلقائيًا. لم توضع على الطلب علامة مدفوع. راجعها في لوحة تحكم التاجر في UPayments."
 
-#: src/Payment/PaymentLifecycle.php:2487
+#: src/Payment/PaymentLifecycle.php:2507
 msgid "UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created, but only while the order is still pending or failed. If the order is not paid by then, or its status changes first, review it in the UPayments merchant dashboard."
 msgstr "لم تؤكد UPayments نتيجة نهائية لهذه الدفعة بعد. يواصل SUPCheckout فحصها تلقائيًا حتى مرور 48 ساعة على إنشاء الطلب، ولكن فقط ما دام الطلب قيد الانتظار أو فاشلًا. إذا لم يُدفع الطلب بحلول ذلك الوقت، أو تغيّرت حالته قبل ذلك، فراجعه في لوحة تحكم التاجر في UPayments."
 
-#: src/Payment/PaymentLifecycle.php:2489
+#: src/Payment/PaymentLifecycle.php:2509
 msgid "SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required."
 msgstr "استنفد SUPCheckout for UPayments محاولات مطابقة الدفع دون الحصول على حالة دفع نهائية موثوقة. يلزم إجراء مراجعة يدوية."
 
-#: src/Payment/PaymentLifecycle.php:2757
+#: src/Payment/PaymentLifecycle.php:2777
 msgid "Your payment was cancelled. You can try again when you are ready."
 msgstr "تم إلغاء عملية الدفع. يمكنك المحاولة مرة أخرى متى شئت."
 
-#: src/Payment/PaymentLifecycle.php:2766
+#: src/Payment/PaymentLifecycle.php:2786
 msgid "We are confirming your payment with UPayments. You will receive your order confirmation once it is verified."
 msgstr "نؤكد عملية الدفع مع UPayments. ستصلك رسالة تأكيد الطلب فور التحقق منها."
 
-#: src/Payment/PaymentLifecycle.php:2781
+#: src/Payment/PaymentLifecycle.php:2801
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr "لم تكتمل عملية الدفع. يرجى المحاولة مرة أخرى أو اختيار طريقة دفع أخرى."
 
@@ -1234,7 +1240,7 @@ msgstr "تفاصيل الاشتراك"
 
 #: src/Subscription/Presentation.php:330
 #: src/Subscription/Presentation.php:473
-#: src/Subscription/RenewalReviewBox.php:131
+#: src/Subscription/RenewalReviewBox.php:135
 msgid "Subscription Status"
 msgstr "حالة الاشتراك"
 
@@ -1415,157 +1421,161 @@ msgid "Card needed: %s"
 msgstr "البطاقة مطلوبة: %s"
 
 #. translators: 1: start of the billing period, 2: date before which there is no automatic charge.
-#: src/Subscription/RenewalReview.php:132
+#: src/Subscription/RenewalReview.php:134
 #, php-format
 msgid "An automatic renewal (billing period from %1$s) was closed by hand without a payment, after a check of the UPayments dashboard. SUPCheckout sends no automatic charge before %2$s."
 msgstr "أُغلق تجديد تلقائي (فترة الفوترة من %1$s) يدويًا دون دفعة، بعد التحقق من لوحة تحكم UPayments. لن يرسل SUPCheckout أي عملية خصم تلقائي قبل %2$s."
 
-#: src/Subscription/RenewalReview.php:217
+#: src/Subscription/RenewalReview.php:219
 msgid "Closed by hand without a payment."
 msgstr "أُغلق يدويًا دون دفعة."
 
-#: src/Subscription/RenewalReviewBox.php:80
+#: src/Subscription/RenewalReviewBox.php:84
 msgid "Automatic renewal on hold"
 msgstr "تجديد تلقائي قيد الانتظار"
 
-#: src/Subscription/RenewalReviewBox.php:80
+#: src/Subscription/RenewalReviewBox.php:84
 msgid "Automatic renewal in progress"
 msgstr "تجديد تلقائي قيد التنفيذ"
 
 #. translators: %s: date.
-#: src/Subscription/RenewalReviewBox.php:82
+#: src/Subscription/RenewalReviewBox.php:86
 #, php-format
 msgid "Billing period from %s."
 msgstr "فترة الفوترة من %s."
 
-#: src/Subscription/RenewalReviewBox.php:85
+#: src/Subscription/RenewalReviewBox.php:89
 msgid "An automatic renewal charge was sent and UPayments has no final result yet. SUPCheckout asks again by itself."
 msgstr "أُرسلت عملية خصم تلقائي للتجديد ولا توجد لدى UPayments نتيجة نهائية بعد. سيسأل SUPCheckout عنها مرة أخرى تلقائيًا."
 
-#: src/Subscription/RenewalReviewBox.php:91
+#: src/Subscription/RenewalReviewBox.php:95
 msgid "Check the payment again"
 msgstr "فحص الدفعة مرة أخرى"
 
 #. translators: %s: date.
-#: src/Subscription/RenewalReviewBox.php:108
+#: src/Subscription/RenewalReviewBox.php:112
 #, php-format
 msgid "If you close this renewal, SUPCheckout does not charge it any more and sends no automatic charge before %s. Collect what is still owed until then yourself."
 msgstr "إذا أغلقت هذا التجديد، فلن يخصم SUPCheckout مبلغه بعد ذلك ولن يرسل أي عملية خصم تلقائي قبل %s. حصّل بنفسك ما يبقى مستحقًا حتى ذلك التاريخ."
 
-#: src/Subscription/RenewalReviewBox.php:110
+#: src/Subscription/RenewalReviewBox.php:114
 msgid "I checked the UPayments dashboard, and the customer did not cancel this subscription."
 msgstr "تحققت من لوحة تحكم UPayments، ولم يلغِ العميل هذا الاشتراك."
 
-#: src/Subscription/RenewalReviewBox.php:112
+#: src/Subscription/RenewalReviewBox.php:116
 msgid "I checked the UPayments dashboard for payments of this subscription."
 msgstr "تحققت من لوحة تحكم UPayments بحثًا عن دفعات لهذا الاشتراك."
 
-#: src/Subscription/RenewalReviewBox.php:114
+#: src/Subscription/RenewalReviewBox.php:118
 msgid "I checked the UPayments dashboard: this renewal was not paid, or I refunded the payment."
 msgstr "تحققت من لوحة تحكم UPayments: لم يُدفع هذا التجديد، أو رددت مبلغ الدفعة."
 
-#: src/Subscription/RenewalReviewBox.php:118
+#: src/Subscription/RenewalReviewBox.php:122
 msgid "Close without a payment"
 msgstr "الإغلاق دون دفعة"
 
-#: src/Subscription/RenewalReviewBox.php:129
+#: src/Subscription/RenewalReviewBox.php:133
 msgid "Last billing date"
 msgstr "تاريخ آخر فوترة"
 
-#: src/Subscription/RenewalReviewBox.php:130
+#: src/Subscription/RenewalReviewBox.php:134
 msgid "Last attempt"
 msgstr "آخر محاولة"
 
 #. translators: 1: name of a saved value, 2 and 3: the value.
-#: src/Subscription/RenewalReviewBox.php:137
+#: src/Subscription/RenewalReviewBox.php:141
 #, php-format
 msgid "%1$s: %2$s (official UPayments plugin), %3$s (SUPCheckout)"
 msgstr "%1$s: %2$s (إضافة UPayments الرسمية)، %3$s (SUPCheckout)"
 
-#: src/Subscription/RenewalReviewBox.php:167
+#: src/Subscription/RenewalReviewBox.php:171
 msgid "You cannot change this renewal."
 msgstr "لا يمكنك تغيير هذا التجديد."
 
-#: src/Subscription/RenewalReviewBox.php:205
-msgid "UPayments confirms this payment. The renewal order is paid."
-msgstr "تؤكد UPayments هذه الدفعة. طلب التجديد مدفوع."
+#: src/Subscription/RenewalReviewBox.php:209
+msgid "UPayments confirms this payment. The renewal is paid."
+msgstr "تؤكد UPayments هذه الدفعة. التجديد مدفوع."
 
-#: src/Subscription/RenewalReviewBox.php:207
+#: src/Subscription/RenewalReviewBox.php:211
 msgid "UPayments confirms that this renewal was not paid. It is closed."
 msgstr "تؤكد UPayments أن هذا التجديد لم يُدفع. تم إغلاقه."
 
-#: src/Subscription/RenewalReviewBox.php:209
+#: src/Subscription/RenewalReviewBox.php:213
 msgid "UPayments has no final result for this charge, or did not answer. Nothing was changed."
 msgstr "لا توجد لدى UPayments نتيجة نهائية لعملية الخصم هذه، أو أنها لم تُجب. لم يتغيّر أي شيء."
 
-#: src/Subscription/RenewalReviewBox.php:211
+#: src/Subscription/RenewalReviewBox.php:215
+msgid "SUPCheckout could not ask UPayments about this charge: it has no track ID for it, or the UPayments settings are not complete. Nothing was changed. Look for the payment in the UPayments dashboard."
+msgstr "لم يتمكن SUPCheckout من سؤال UPayments عن عملية الخصم هذه: ليس لديه رقم تتبع لها، أو أن إعدادات UPayments غير مكتملة. لم يتغير شيء. ابحث عن الدفعة في لوحة تحكم UPayments."
+
+#: src/Subscription/RenewalReviewBox.php:217
 msgid "What UPayments says about this charge does not match this renewal. Nothing was changed."
 msgstr "ما تفيد به UPayments عن عملية الخصم هذه لا يطابق هذا التجديد. لم يتغيّر أي شيء."
 
-#: src/Subscription/RenewalReviewBox.php:213
+#: src/Subscription/RenewalReviewBox.php:219
 msgid "UPayments confirms this payment, but it could not be saved. Another plugin may have stopped it. The renewal stays on hold."
 msgstr "تؤكد UPayments هذه الدفعة، لكن تعذّر حفظها. ربما منعت إضافة أخرى ذلك. يبقى التجديد قيد الانتظار."
 
-#: src/Subscription/RenewalReviewBox.php:215
+#: src/Subscription/RenewalReviewBox.php:221
 msgid "UPayments gives a final result that is neither a payment nor a decline, for example because the money was given back. Nothing was changed."
 msgstr "تفيد UPayments بنتيجة نهائية ليست دفعة ولا رفضًا، مثلًا لأن المبلغ أُعيد إلى العميل. لم يتغيّر أي شيء."
 
-#: src/Subscription/RenewalReviewBox.php:217
+#: src/Subscription/RenewalReviewBox.php:223
 msgid "SUPCheckout has already asked UPayments about many payments in this minute, so it did not ask about this one. Nothing was changed. Try again in a minute."
 msgstr "سأل SUPCheckout منصة UPayments عن دفعات كثيرة خلال هذه الدقيقة، لذلك لم يسأل عن هذه الدفعة. لم يتغيّر أي شيء. حاول مرة أخرى بعد دقيقة."
 
-#: src/Subscription/RenewalReviewBox.php:219
+#: src/Subscription/RenewalReviewBox.php:225
 msgid "The renewal is closed without a payment."
 msgstr "أُغلق التجديد دون دفعة."
 
-#: src/Subscription/RenewalReviewBox.php:225
+#: src/Subscription/RenewalReviewBox.php:231
 msgid "The renewal is closed without a payment, but not everything could be saved, so the next one can be on hold too. Another plugin may have stopped an order from being saved."
 msgstr "أُغلق التجديد دون دفعة، لكن تعذّر حفظ كل شيء، لذا قد يكون التجديد التالي قيد الانتظار أيضًا. ربما منعت إضافة أخرى حفظ أحد الطلبات."
 
-#: src/Subscription/RenewalReviewBox.php:227
+#: src/Subscription/RenewalReviewBox.php:233
 msgid "This renewal was settled in the meantime, or is still being checked. Nothing was changed."
 msgstr "تمت تسوية هذا التجديد في هذه الأثناء، أو لا يزال قيد الفحص. لم يتغيّر أي شيء."
 
-#: src/Subscription/RenewalReviewBox.php:229
+#: src/Subscription/RenewalReviewBox.php:235
 msgid "A switch or a rollback is running. Try again when it is finished."
 msgstr "يجري الآن انتقال أو تراجع. حاول مرة أخرى عند انتهائه."
 
-#: src/Subscription/RenewalReviewBox.php:231
+#: src/Subscription/RenewalReviewBox.php:237
 msgid "The rollback has not finished this order yet. Finish the rollback first."
 msgstr "لم يكتمل التراجع لهذا الطلب بعد. أكمل التراجع أولًا."
 
-#: src/Subscription/RenewalReviewBox.php:233
+#: src/Subscription/RenewalReviewBox.php:239
 msgid "The plan or the interval of this subscription cannot be read, so the renewal was not closed."
 msgstr "تتعذّر قراءة خطة هذا الاشتراك أو فترته، لذلك لم يُغلق التجديد."
 
-#: src/Subscription/RenewalReviewBox.php:235
+#: src/Subscription/RenewalReviewBox.php:241
 msgid "Confirm first that you checked the UPayments dashboard. Nothing was changed."
 msgstr "أكّد أولًا أنك تحققت من لوحة تحكم UPayments. لم يتغيّر أي شيء."
 
-#: src/Subscription/RenewalReviewBox.php:242
+#: src/Subscription/RenewalReviewBox.php:248
 msgid "UPayments did not confirm this: it gave no clear answer about the charge, or none at all. If the UPayments dashboard shows a payment later, refund it or create an order for it."
 msgstr "لم تؤكد UPayments ذلك: لم تقدّم إجابة واضحة عن عملية الخصم، أو لم تُجب إطلاقًا. إذا ظهرت دفعة لها لاحقًا في لوحة تحكم UPayments، فردّ مبلغها أو أنشئ طلبًا لها."
 
 #. translators: 1: amount, 2: currency code, 3: UPayments payment ID, 4: UPayments track ID, 5: order ID.
-#: src/Subscription/RenewalSettlement.php:348
+#: src/Subscription/RenewalSettlement.php:357
 #, php-format
-msgid "UPayments took an automatic renewal payment of %1$s %2$s (payment ID %3$s, track ID %4$s), but its renewal order #%5$s was deleted or can no longer be paid. The period counts as paid and is not charged again. Create an order for it yourself, or refund the payment in the UPayments dashboard."
-msgstr "حصّلت UPayments دفعة تجديد تلقائي بمبلغ %1$s %2$s (معرّف الدفع %3$s، رقم التتبع %4$s)، لكن طلب التجديد الخاص بها #%5$s حُذف أو لم يعد من الممكن دفعه. تُعد الفترة مدفوعة ولن يُخصم مبلغها مرة أخرى. أنشئ طلبًا لها بنفسك، أو ردّ مبلغ الدفعة من لوحة تحكم UPayments."
+msgid "UPayments took an automatic renewal payment of %1$s %2$s (payment ID %3$s, track ID %4$s), but SUPCheckout could not record it completely on renewal order #%5$s. The period counts as paid and is not charged again. If that order still exists, check it and do not create a second one. If it was deleted, create an order for it yourself, or refund the payment in the UPayments dashboard."
+msgstr "حصّلت UPayments دفعة تجديد تلقائي بمبلغ %1$s %2$s (معرّف الدفع %3$s، رقم التتبع %4$s)، لكن SUPCheckout لم يتمكن من تسجيلها كاملة على طلب التجديد #%5$s. تُعد الفترة مدفوعة ولن يُخصم مبلغها مرة أخرى. إذا كان ذلك الطلب لا يزال موجودًا، فراجعه ولا تنشئ طلبًا ثانيًا. وإذا كان قد حُذف، فأنشئ طلبًا لها بنفسك، أو أعد المبلغ من لوحة تحكم UPayments."
 
 #. translators: %s: UPayments track ID.
-#: src/Subscription/RenewalSettlement.php:416
+#: src/Subscription/RenewalSettlement.php:425
 #, php-format
 msgid "UPayments did not take an automatic renewal payment (track ID %s), so this period is not paid. SUPCheckout does not charge it again. Collect it manually or send the customer a payment link. The next automatic renewal is for the next period."
 msgstr "لم تحصّل UPayments دفعة تجديد تلقائي (رقم التتبع %s)، لذا فهذه الفترة غير مدفوعة. لن يخصم SUPCheckout مبلغها مرة أخرى. حصّله يدويًا أو أرسل إلى العميل رابط دفع. سيكون التجديد التلقائي التالي للفترة التالية."
 
 #. translators: %s: order ID.
-#: src/Subscription/RenewalSettlement.php:536
+#: src/Subscription/RenewalSettlement.php:545
 #, php-format
 msgid "An automatic renewal charge was checked by hand (renewal order #%s). UPayments confirms that it was paid."
 msgstr "فُحصت إحدى عمليات الخصم التلقائي للتجديد يدويًا (طلب التجديد #%s). تؤكد UPayments أنه دُفع."
 
 #. translators: %s: order ID.
-#: src/Subscription/RenewalSettlement.php:538
+#: src/Subscription/RenewalSettlement.php:547
 #, php-format
 msgid "An automatic renewal charge was checked by hand (renewal order #%s). UPayments confirms that it was not paid."
 msgstr "فُحصت إحدى عمليات الخصم التلقائي للتجديد يدويًا (طلب التجديد #%s). تؤكد UPayments أنه لم يُدفع."
