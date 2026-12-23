@@ -50,6 +50,9 @@ final class AskedTrackTest extends TestCase {
     /** @var int */
     private $calls_until_answer = 0;
 
+    /** @var array<int,string> */
+    private $scheduled_after_answer = array();
+
     public static function paths(): array {
         $names = array(
             'notification', 'return of the customer', '60-second check', '60-second check of an answered track',
@@ -145,6 +148,25 @@ final class AskedTrackTest extends TestCase {
             }
         }
         self::assertSame(array(), $wrong);
+    }
+
+    /** Another process has settled the track during the request, so nothing is left to check. */
+    public function test_a_track_that_was_settled_meanwhile_gets_no_new_check(): void {
+        foreach (array('its check ended', 'refunded, and payment method changed') as $event) {
+            $this->run_cell('notification', $event, 'no answer', 1, false);
+            self::assertSame(array(), $this->scheduled_after_answer, $event);
+        }
+    }
+
+    /** The server stopped right after it recorded another payment, so this track is still a cursor of the paid order. */
+    public function test_a_track_on_an_order_that_another_payment_has_paid_moves_to_the_queue(): void {
+        foreach (array('no answer', 'CAPTURED') as $answer) {
+            $this->run_cell('notification', 'another payment recorded, not cleaned up', $answer, 1);
+            $saved = $this->saved();
+            self::assertSame(array('processing', 'payment-track-2'), array($saved['status'], $saved['transaction_id']), $answer);
+            self::assertSame(1, substr_count(implode(' | ', $saved['notes']), 'payment ID payment-track-1'), $answer);
+            self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $saved['meta'], $answer);
+        }
     }
 
     /** Another process has settled the track, so an amount that does not match is no news for the merchant. */
@@ -282,6 +304,7 @@ final class AskedTrackTest extends TestCase {
             self::assertSame('a hook failed', $e->getMessage());
         }
         self::assertTrue($is_asked, "$path, $event, $answer: UPayments was asked");
+        $this->scheduled_after_answer = array_keys($GLOBALS['supcheckout_test_cron']);
         $was_thrown = $event === 'exception while saving'
             && \SUPCheckout_Test_Lost_Callback_Order::$saves >= \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save;
         \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = null;
@@ -328,8 +351,18 @@ final class AskedTrackTest extends TestCase {
             case 'refunded':
                 $saved['status'] = $event;
                 return;
+            case 'another payment recorded, not cleaned up':
+                $saved = array('status' => 'processing', 'transaction_id' => 'payment-track-2') + $saved;
+                $saved['meta'] = array('_upay_verified_capture' => '1', 'UPayments_TrackID' => 'track-2') + $saved['meta'];
+                return;
+            case 'refunded, and payment method changed':
+                $saved['status'] = 'refunded';
+                $saved['payment_method'] = 'cod';
+                return;
             case 'refunded, and its check ended':
                 $saved['status'] = 'refunded';
+                // No break.
+            case 'its check ended':
                 unset($saved['meta']['_simplixpay_upayments_unverified_track_v1'], $saved['meta']['_simplixpay_upayments_unverified_requested_v1']);
                 return;
             case 'deleted':

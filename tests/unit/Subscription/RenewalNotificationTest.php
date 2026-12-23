@@ -100,6 +100,24 @@ final class RenewalNotificationTest extends TestCase {
         return $state;
     }
 
+    /**
+     * RenewalSettlement asks about a renewal by itself. So the rule that no track of an ordinary
+     * order is dropped adds no check to a renewal order: only a pending answer has one, as ever.
+     */
+    public function test_a_notification_adds_no_check_to_the_order_of_a_renewal(): void {
+        $answers = array('captured, not final' => array('CAPTURED', 0), 'pending' => array(null, 1), 'declined, not final' => array('NOT CAPTURED', 0));
+        foreach ($answers as $name => list($result, $checks)) {
+            self::charged(true);
+            $GLOBALS['supcheckout_test_cron'] = array();
+            \supcheckout_test_status($result, false);
+
+            self::notify('valid');
+
+            self::assertCount(1, \supcheckout_test_status_requests(), $name);
+            self::assertCount($checks, $GLOBALS['supcheckout_test_cron'], $name);
+        }
+    }
+
     /** @return array<string, array{0: bool, 1: string}> */
     public static function answers(): array {
         return array('final' => array(true, 'processing'), 'not final' => array(false, 'on-hold'));
