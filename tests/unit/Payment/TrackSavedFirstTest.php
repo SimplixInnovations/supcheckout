@@ -395,6 +395,19 @@ final class TrackSavedFirstTest extends TestCase {
         self::assertSame(array(), $this->saved()['notes']);
     }
 
+    public function test_only_the_recorded_track_leaves_the_queue(): void {
+        $this->fresh_store(false);
+        $this->charge_again('attempt-2');
+        $this->notify('track-7', 'attempt-1');
+        $queue = $this->saved()['meta'][self::QUEUE];
+        self::assertSame('track-7', $queue[0]['track']);
+        $this->captured('track-1', 'attempt-1');
+        $this->notify('track-1', 'attempt-1');
+
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+        self::assertSame($queue, $this->saved()['meta'][self::QUEUE]);
+    }
+
     /** The check of the queue ends its own entry, together with the count of its runs. */
     public function test_a_track_that_was_queued_before_is_left_to_its_own_check(): void {
         $this->fresh_store(false);
