@@ -17,6 +17,8 @@ if (!class_exists(\Simplixi\SUPCheckout\Subscription\LegacyProductType::class)) 
 RenewalOrder::register();
 
 $seen = array('emails' => array(), 'hooks' => array());
+// WooCommerce remembers a New order email only when it was sent, and a CI runner has no mail program.
+add_filter('pre_wp_mail', '__return_true', PHP_INT_MAX);
 add_filter('woocommerce_email_enabled_new_order', '__return_true');
 add_filter('woocommerce_email_enabled_customer_on_hold_order', '__return_true');
 add_filter('woocommerce_email_enabled_customer_processing_order', '__return_true');

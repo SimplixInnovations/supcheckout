@@ -67,6 +67,8 @@ $http = static function ($preempt, $args, $url) use (&$posts, &$charges, &$asked
 };
 add_filter('pre_http_request', $http, 10, 3);
 $emails = array();
+// WooCommerce remembers a New order email only when it was sent, and a CI runner has no mail program.
+add_filter('pre_wp_mail', '__return_true', PHP_INT_MAX);
 add_filter('woocommerce_email_enabled_new_order', '__return_true');
 add_filter('woocommerce_email_enabled_customer_processing_order', '__return_true');
 add_filter('woocommerce_email_enabled_customer_completed_order', '__return_true');
