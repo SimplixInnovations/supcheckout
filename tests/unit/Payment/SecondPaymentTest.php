@@ -599,7 +599,7 @@ final class SecondPaymentTest extends TestCase {
         self::assertSame(array(), $this->saved()['notes']);
     }
 
-    /** @return array<string,array{0:bool,1:bool}> Whether the other notification comes during the check; HPOS. */
+    /** @return array<string,array{0:bool,1:bool}> Whether the notification of the last try comes during the check; HPOS. */
     public static function current_attempt_in_a_full_queue(): array {
         return array(
             'before it, posts' => array(false, false), 'before it, HPOS' => array(false, true),
@@ -609,7 +609,7 @@ final class SecondPaymentTest extends TestCase {
 
     /**
      * Four tries on the current payment page. The first one is queued, was paid, and its
-     * notification comes again while the one of the last try is kept.
+     * notification comes again. The one of the last try is kept before, or arrives during the check.
      */
     #[DataProvider('current_attempt_in_a_full_queue')]
     public function test_a_full_queue_never_drops_the_current_payment_that_is_recorded(bool $is_during_check, bool $hpos): void {
@@ -627,11 +627,18 @@ final class SecondPaymentTest extends TestCase {
             self::assertSame(array('track-1', 'track-8', 'track-9'), $this->queued());
             $this->at(1);
             $this->captured('track-1', 'attempt-1');
+            $has_arrived = !$is_during_check;
             if ($is_during_check) {
-                $this->during_the_check_of('track-1', function () use ($write) {
+                // Another process, so its writes are not among those of this one.
+                $this->during_the_check_of('track-1', function () use (&$has_arrived) {
+                    if (\SUPCheckout_Test_Lost_Callback_Order::$writes_left === 0) {
+                        return; // This one stopped before.
+                    }
+                    $left = \SUPCheckout_Test_Lost_Callback_Order::$writes_left;
                     \SUPCheckout_Test_Lost_Callback_Order::$writes_left = null;
                     $this->notify('track-2', 'attempt-1');
-                    \SUPCheckout_Test_Lost_Callback_Order::$writes_left = $write;
+                    \SUPCheckout_Test_Lost_Callback_Order::$writes_left = $left;
+                    $has_arrived = true;
                 });
             }
             \SUPCheckout_Test_Lost_Callback_Order::$writes_left = $write;
@@ -645,10 +652,39 @@ final class SecondPaymentTest extends TestCase {
             preg_match_all('/payment ID (payment-track-[12])/', implode(' ', $this->second_payment_notes()), $found);
             $known = array_merge(array($this->saved()['transaction_id']), $found[1]);
             sort($known);
-            self::assertSame(array('payment-track-1', 'payment-track-2'), $known, 'stopped after write ' . $write);
+            self::assertSame($has_arrived ? array('payment-track-1', 'payment-track-2') : array('payment-track-1'), $known, 'stopped after write ' . $write);
             $write++;
         } while ($was_stopped);
+        self::assertTrue($has_arrived);
         self::assertGreaterThan(5, $write);
+    }
+
+    /** The same, and the notification of the last try takes the place of the first one while that is saved. */
+    #[DataProvider('storages')]
+    public function test_a_full_queue_drops_nothing_for_a_try_on_the_same_page_that_arrives_meanwhile(bool $hpos): void {
+        $kept = 0;
+        for ($write = 1; $write < 30; $write++) {
+            $this->fresh_store($hpos);
+            foreach (array('track-1', 'track-8', 'track-9') as $track) {
+                $this->notify($track, 'attempt-1');
+            }
+            $this->queue_again('track-1', 'track-8', 'track-9');
+            $this->at(1);
+            $this->captured('track-1', 'attempt-1');
+            $is_kept = false;
+            \SUPCheckout_Test_Lost_Callback_Order::$meanwhile = array($write, function () use (&$is_kept) {
+                $this->notify('track-2', 'attempt-1');
+                $is_kept = ($this->saved()['meta'][self::UNVERIFIED] ?? '') === 'track-2';
+            });
+            $this->notify('track-1', 'attempt-1');
+            \SUPCheckout_Test_Lost_Callback_Order::$meanwhile = null;
+            if ($is_kept) {
+                $kept++;
+                self::assertContains('track-2', $this->queued(), 'before write ' . $write);
+                self::assertSame(array(), preg_grep('/dropped some queued/', $this->saved()['notes']), 'before write ' . $write);
+            }
+        }
+        self::assertGreaterThan(2, $kept);
     }
 
     private function queue_again(string ...$tracks): void {
