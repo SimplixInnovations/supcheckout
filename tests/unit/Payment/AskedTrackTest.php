@@ -182,6 +182,8 @@ final class AskedTrackTest extends TestCase {
             $ask();
             $this->start_attempt('attempt-3', 'one_time');
             $this->notify('track-3', 'attempt-3');
+            // A full queue drops this track last.
+            self::assertSame($notes === 0 ? array() : array('retry'), array_column($this->saved()['meta'][self::QUEUE] ?? array(), 'kind'), $result);
             for ($round = 1; $round <= 20; $round++) {
                 $this->at(10 * $round);
                 $this->run_due_events();
@@ -189,6 +191,14 @@ final class AskedTrackTest extends TestCase {
             self::assertSame($notes, substr_count(implode(' | ', $this->saved()['notes']), "(track track-1): $result."), $result);
             self::assertSame(array(), $this->queued_tracks(), $result);
         }
+    }
+
+    /** The final result comes after the note that there was none yet: it is noted, and the hourly check ends. */
+    public function test_a_late_final_result_ends_the_hourly_check(): void {
+        $this->run_cell(self::AFTER_FOUR_CHECKS, 'nothing', 'partially captured', 1);
+
+        self::assertSame('track-1', $this->meta_after_answer['_supcheckout_sweep_parked_v1'] ?? '');
+        self::assertSame(array(), $this->scheduled_after_answer);
     }
 
     /** A second notification of the same payment brings no second note. */
@@ -370,6 +380,10 @@ final class AskedTrackTest extends TestCase {
             self::assertSame(array('processing', 'payment-track-2'), array($saved['status'], $saved['transaction_id']), $answer);
             self::assertSame(1, substr_count(implode(' | ', $saved['notes']), 'payment ID payment-track-1'), $answer);
             self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $saved['meta'], $answer);
+        }
+        foreach (self::MONEY_MOVED as $answer) {
+            $this->run_cell('notification', 'another payment recorded, not cleaned up', $answer, 1);
+            self::assertSame(1, substr_count(implode(' | ', $this->saved()['notes']), '(track track-1)'), $answer);
         }
         // This one is no payment of the order, so nothing is left to check.
         $this->run_cell('notification', 'another payment recorded, not cleaned up', 'another payment request', 1);
