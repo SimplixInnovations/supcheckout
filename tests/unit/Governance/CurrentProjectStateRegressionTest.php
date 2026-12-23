@@ -796,7 +796,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         }
         self::assertStringNotContainsString('| GHSA-gfr2-rv44-r23c |', $release, 'markdown-it was adopted in #208');
         self::assertStringNotContainsString('| GHSA-vfj7-8cjw-p6xm |', $release, 'the braces allow-list entry was removed');        foreach (array(
-            'Playwright 1.65.2',
+            'Playwright 1.66.1',
             'WP 6.9.12 / WC 10.8.2',
             'WP 7.2 / WC 11.4.1',
             'React 18.3.1',
@@ -1268,7 +1268,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringNotContainsString('WordPress 7.1 / WooCommerce 11.1.0 / PHP 8.3', $release);
         self::assertStringContainsString('2027-03-04', $release);
         self::assertStringNotContainsString('expiring 2026-11-15', $release);
-        self::assertStringContainsString('`@wordpress/scripts` 37.3.0', $release);
+        self::assertStringContainsString('`@wordpress/scripts` 38.0.1', $release);
         // The aged cross-spawn 7.1.2 and minimatch 11.0.10 fixes removed their entries, npm audit no longer reports GHSA-c6wh-w8c3-cv3g; css-what is allow-listed.
         $allowlist = json_decode(self::read_repository_file('tools/admin-ui/audit/audit-allowlist.json'), true);
         self::assertIsArray($allowlist);

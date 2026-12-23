@@ -481,10 +481,17 @@ test( 'a success toast that arrives while the window is in the background waits 
 		advance( TOAST_TIMEOUT_MS + 500 );
 		expect( screen.queryByText( 'Settings saved' ) ).toBeNull();
 
-		// The focus listener was only there while a toast was held.
-		const focusCalls = ( spy: jest.SpyInstance ) =>
-			spy.mock.calls.filter( ( [ type ] ) => type === 'focus' ).length;
-		expect( focusCalls( removed ) ).toBe( focusCalls( added ) );
+		// The hold's focus listener was only there while a toast was held.
+		// Base UI's own listeners are capture listeners and stay attached
+		// while its viewport is mounted (since 1.10.0), so leave them out.
+		const holdListeners = ( spy: jest.SpyInstance ) =>
+			spy.mock.calls
+				.filter(
+					( [ type, , capture ] ) => type === 'focus' && ! capture
+				)
+				.map( ( [ , listener ] ) => listener );
+		expect( holdListeners( added ) ).toHaveLength( 1 );
+		expect( holdListeners( removed ) ).toEqual( holdListeners( added ) );
 		unmount();
 	} finally {
 		added.mockRestore();

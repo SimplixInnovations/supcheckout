@@ -350,7 +350,9 @@ interface BackgroundHold {
 }
 
 /**
- * Works around mui/base-ui#5955 (Base UI 1.8.0): a toast created while the
+ * Works around mui/base-ui#5955 (seen in Base UI 1.8.0; 1.10.0 keeps its
+ * window listeners attached while the viewport is mounted, so this hold may
+ * no longer be needed, which is not yet verified): a toast created while the
  * window is unfocused and no toast exists starts its auto-dismiss timer at
  * once, so it can vanish before anyone sees it. Base UI attaches its window
  * blur and focus listeners only while toasts exist, so it misses a blur
