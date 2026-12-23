@@ -178,6 +178,72 @@ final class AskedTrackTest extends TestCase {
         self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
     }
 
+    /** Only a final result of this very track that is no payment settles it. */
+    public function test_a_stored_result_settles_only_its_own_track_and_never_a_payment(): void {
+        foreach (array('another try was declined, finally', 'new attempt, and a payment that was not recorded') as $event) {
+            $this->run_cell('notification', $event, 'no answer', 1);
+            self::assertContains('track-1', array_column($this->meta_after_answer[self::QUEUE] ?? array(), 'track'), $event);
+        }
+    }
+
+    /** WooCommerce completes no refunded order, so the queue must not try again or tell the merchant that it failed. */
+    public function test_the_queue_leaves_an_order_alone_that_was_refunded_meanwhile(): void {
+        $this->run_cell('queue check', 'refunded', 'CAPTURED', 1);
+
+        self::assertSame(array(), $this->scheduled_after_answer);
+        self::assertSame(array('refunded', array()), array($this->saved()['status'], $this->saved()['notes']));
+    }
+
+    /** The order names five earlier attempts. A track that waits while a sixth one is started ends with the usual note. */
+    public function test_a_queued_track_of_a_forgotten_attempt_is_not_dropped_silently(): void {
+        $ask = $this->prepare('queue check');
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta']['_simplixpay_upayments_prior_requested_v1'] = array('attempt-3');
+        $ask();
+        for ($round = 1; $round <= 10; $round++) {
+            $this->at(60 + 10 * $round);
+            $this->run_due_events();
+        }
+
+        self::assertSame(array(), $this->queued_tracks());
+        self::assertStringContainsString('track-1', implode(' | ', $this->saved()['notes']));
+
+        // The same when it is forgotten during the request.
+        $this->run_cell('queue check', 'its attempt is forgotten', 'CAPTURED', 1);
+        self::assertSame(array('track-1'), array_column($this->meta_after_answer[self::QUEUE] ?? array(), 'track'));
+        self::assertSame(array(), $this->queued_tracks());
+        self::assertStringContainsString('track-1', implode(' | ', $this->saved()['notes']));
+    }
+
+    /** HTTP 403 comes without an answer about the payment, so it settles nothing. */
+    public function test_a_refused_status_check_settles_nothing(): void {
+        foreach (array('nothing' => 'simplixpay_upayments_reconcile_order[42]', 'new attempt' => 'simplixpay_upayments_reconcile_secondary[42]') as $event => $check) {
+            $ask = $this->prepare('notification');
+            $GLOBALS['supcheckout_test_http_response'] = function () use ($event) {
+                $this->meanwhile('notification', $event, 1);
+                return array('response' => array('code' => 403), 'body' => '');
+            };
+            $ask();
+            self::assertSame(array($check), array_keys($GLOBALS['supcheckout_test_cron']), $event);
+        }
+    }
+
+    /** The order was deleted while the queue asked about its first track: the next one is not asked about. */
+    public function test_the_queue_stops_when_the_order_is_deleted(): void {
+        $ask = $this->prepare('queue check');
+        $queue = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'][self::QUEUE];
+        $queue[] = array('track' => 'track-2') + $queue[0];
+        unset($queue);
+        $asked = array();
+        $GLOBALS['supcheckout_test_http_response'] = function ($url) use (&$asked) {
+            $asked[] = basename($url);
+            $this->meanwhile('queue check', 'deleted', 1);
+            return array('response' => array('code' => 500), 'body' => '');
+        };
+        $ask();
+
+        self::assertSame(array('track-1'), $asked);
+    }
+
     /** A stored total that cannot be read for a moment says nothing about the payment. */
     public function test_an_unreadable_total_does_not_settle_a_track(): void {
         $this->run_cell('notification', 'new attempt, and the stored total cannot be read', 'CAPTURED', 1);
@@ -382,6 +448,22 @@ final class AskedTrackTest extends TestCase {
         $current = self::is_queue($path) ? 'attempt-2' : 'attempt-1';
         switch ($event) {
             case 'new attempt':
+                $this->start_attempt('attempt-3', 'one_time');
+                return;
+            case 'its attempt is forgotten':
+                $saved['meta']['_simplixpay_upayments_prior_requested_v1'] = array('attempt-3');
+                return;
+            case 'another try was declined, finally':
+                $saved['meta'] = array(
+                    '_simplixpay_upayments_status_track_v1' => 'track-2', '_simplixpay_upayments_status_requested_v1' => 'attempt-1',
+                    '_simplixpay_upayments_provider_result_v1' => 'NOT CAPTURED', '_supcheckout_provider_terminal_v1' => 'track-2',
+                ) + $saved['meta'];
+                return;
+            case 'new attempt, and a payment that was not recorded':
+                $saved['meta'] = array(
+                    '_simplixpay_upayments_status_track_v1' => 'track-1', '_simplixpay_upayments_status_requested_v1' => 'attempt-1',
+                    '_simplixpay_upayments_provider_result_v1' => 'CAPTURED', '_supcheckout_provider_terminal_v1' => 'track-1',
+                ) + $saved['meta'];
                 $this->start_attempt('attempt-3', 'one_time');
                 return;
             case 'new attempt, and the stored total cannot be read':
