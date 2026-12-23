@@ -444,6 +444,20 @@ final class CredentialFollowUpTest extends TestCase {
         self::assertSame(array('since' => self::START + 60, 'blocked' => array(1)), $at_that_moment, 'it is kept before the question');
     }
 
+    /** Whether it was saved is unknown, so the chain must not ask about it again. */
+    public function test_an_order_that_cannot_be_read_after_the_question_counts_as_not_saved(): void {
+        self::kept(1, 14);
+        $answer = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = static function ($url) use ($answer) {
+            unset($GLOBALS['supcheckout_test_status_orders'][1]);
+            return $answer($url);
+        };
+        self::save_the_keys();
+        self::next_run();
+
+        self::assertSame(array(1), $GLOBALS['supcheckout_test_options'][self::CHAIN]['blocked']);
+    }
+
     /** @return array<string, array{0: bool}> */
     public static function ends_of_the_old_run(): array {
         return array('nothing is left for it' => array(false), 'its keys are refused' => array(true));
