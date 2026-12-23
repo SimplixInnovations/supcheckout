@@ -176,6 +176,7 @@ final class RenewalReviewTest extends TestCase {
         \supcheckout_test_status($result, $flag, $change + array('track_id' => 'track-1'));
         self::assertSame('renewal_not_final', self::webhook()['reason']);
         self::assertSame(RenewalReview::NOT_FINAL, self::check());
+        self::assertCount(2, \supcheckout_test_status_requests(), 'one for the notification, one for the check');
         self::assertSame(array('held', 'on-hold'), array(\supcheckout_test_claim()['state'], self::renewal_status()));
 
         \supcheckout_test_status($result, true, array('track_id' => 'track-1'));

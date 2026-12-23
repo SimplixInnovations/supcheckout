@@ -367,10 +367,12 @@ final class ReconciliationSweep {
      * @return list<int>
      */
     private static function query(array $statuses, $date_created, array $meta_query, $limit, $created_via = null) {
-        return self::positive_ids(wc_get_orders(($created_via === null ? array() : array('created_via' => $created_via)) + array(
+        return self::positive_ids(wc_get_orders(array(
             'limit' => (int) $limit,
             'return' => 'ids',
             'status' => $statuses,
+            // WooCommerce leaves a null out of the query.
+            'created_via' => $created_via,
             'payment_method' => Keys::payment_method_query(),
             'date_created' => $date_created,
             'orderby' => 'date',
