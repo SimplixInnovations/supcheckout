@@ -89,5 +89,12 @@
 		"severity": "moderate",
 		"expires": "2027-03-20",
 		"reason": "Dev-only tooling (domutils 3.2.2 via css-select 5.2.2, which requires domutils ^3.0.1, for svgo in the @wordpress/scripts toolchain; it reads only this repository's own SVG files), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in domutils 4.1.0, an ES-module-only major outside the dependent's ^3.0.1 range (the Dependabot security update failed 2026-12-22); owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
+	},
+	{
+		"id": "GHSA-67qx-9g9r-35qr",
+		"package": "domutils",
+		"severity": "high",
+		"expires": "2027-03-20",
+		"reason": "Dev-only tooling (domutils 3.2.2 via css-select 5.2.2, which requires domutils ^3.0.1, for svgo in the @wordpress/scripts toolchain; it reads only this repository's own SVG files), not shipped in the plugin package (the bundled audit, npm audit --omit=dev, is clean); the fix exists only in domutils 4.1.0, an ES-module-only major outside the dependent's ^3.0.1 range (the Dependabot security update failed 2026-12-22); owner decision 2026-10-24: allow-list dev-only advisories until a fix ages, then upgrade and remove this entry."
 	}
 ]

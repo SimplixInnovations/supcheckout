@@ -159,7 +159,7 @@ final class Preflight {
     public static function run_with(Environment $env) {
         $official_plugins = OfficialFootprint::plugins($env);
         list($settings_finding, $settings) = self::settings_source($env);
-        $credential = self::credential_findings($env, $settings);
+        $credential = self::credential_findings($env, $settings, in_array(true, array_column($official_plugins, 'active'), true));
         $probe = self::callback_probe($env);
         $official_names = OfficialFootprint::names($env);
 
@@ -217,13 +217,14 @@ final class Preflight {
      *
      * @param Environment          $env      Environment.
      * @param array<string, mixed> $settings Gateway settings (the API key is read, never returned).
+     * @param bool                 $official_active Whether an official UPayments plugin is active.
      * @return list<array{severity:string, code:string, message:string, data:array<string,mixed>}>
      */
-    public static function credential_findings(Environment $env, array $settings) {
+    public static function credential_findings(Environment $env, array $settings, $official_active = false) {
         $findings = array();
         $signable = SigningSecret::source_for_settings($settings) !== SigningSecret::MISSING;
         if (!$signable) {
-            $findings[] = self::hmac_secret_missing($settings);
+            $findings[] = self::hmac_secret_missing($settings, $official_active);
         }
         $availability = $signable ? self::probe_credential($env, $settings) : null;
         $unverified = self::credential_unverified($settings, $availability, $signable);
@@ -414,12 +415,19 @@ final class Preflight {
     }
 
     /**
-     * @param array<string, mixed> $settings Source settings.
+     * While an official plugin is active, SUPCheckout's own settings screen is not there, and
+     * older official versions have no field for the key.
+     *
+     * @param array<string, mixed> $settings        Source settings.
+     * @param bool                 $official_active Whether an official UPayments plugin is active.
      * @return array{severity:string, code:string, message:string, data:array<string,mixed>}
      */
-    private static function hmac_secret_missing(array $settings) {
-        return self::finding(self::BLOCKING, self::HMAC_SECRET_MISSING,
-            __('No Secret Key (HMAC) is saved. UPayments rejects requests that are not signed with it, so SUPCheckout sends none and checkout cannot work. Enter your Secret Key (HMAC) from the UPayments dashboard → Payment Gateway Details → Merchant API Detail in the gateway settings before switching.', 'supcheckout'),
+    private static function hmac_secret_missing(array $settings, $official_active) {
+        $message = __('No Secret Key (HMAC) is saved. UPayments rejects requests that are not signed with it, so SUPCheckout sends none and checkout cannot work. Enter your Secret Key (HMAC) from the UPayments dashboard → Payment Gateway Details → Merchant API Detail in the gateway settings before switching.', 'supcheckout');
+        if ($official_active) {
+            $message .= ' ' . __('If the UPayments plugin has no field for this key, deactivate that plugin and enter the key in the SUPCheckout gateway settings.', 'supcheckout');
+        }
+        return self::finding(self::BLOCKING, self::HMAC_SECRET_MISSING, $message,
             array('test_mode' => isset($settings['test_mode']) && $settings['test_mode'] === 'yes'));
     }
 

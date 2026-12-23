@@ -58,6 +58,10 @@ namespace {
         return new T1WooRuntime();
     }
 
+    function add_filter($hook, $callback, $priority = 10, $accepted_args = 1) {
+        return true;
+    }
+
     function wc_get_logger() {
         return new T1Logger();
     }

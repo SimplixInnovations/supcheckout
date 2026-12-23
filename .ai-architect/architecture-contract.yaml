@@ -308,8 +308,14 @@ tranches:
     rollback_safety_package_files: 156
     rollback_safety_package_sha256: 47a8a9fe824d6ca49cff47398c2c1f34d8997a683a208b5294094c1e104d2fd1
     renewal_verification_branch: feat/renewal-verification
-    current_package_files: 162
-    current_package_sha256: 2ee2994bb22b588f194342be566e08b013973f8dad623698e8c4e875ed4760bc
+    renewal_verification_merged_main: d96e7f4832c407bd13f6177ee609a870f77a75fc
+    renewal_verification_package_files: 162
+    renewal_verification_package_sha256: 2ee2994bb22b588f194342be566e08b013973f8dad623698e8c4e875ed4760bc
+    dependency_change_merged_main: 0385332c77f45198801e9dff7e0699b80240d144
+    release_age_days: 3
+    kept_notification_branch: test/live-switch-path
+    current_package_files: 164
+    current_package_sha256: 22d0e912daf8f2d6efa817cf2eebe4c14767fed7e564031eb0c21680e0824f5f
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

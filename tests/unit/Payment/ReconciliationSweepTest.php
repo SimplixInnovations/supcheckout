@@ -126,7 +126,8 @@ final class ReconciliationSweepTest extends TestCase {
         self::assertSame(array(
             array(ReconciliationSweep::HOOK, array(), 'supcheckout'),
             array(ReconciliationSweep::HOOK, array('lookups'), 'supcheckout'),
-        ), $GLOBALS['supcheckout_sweep_test']['unschedule_calls'], 'exact hook, arguments and group: the sweep and its follow-up');
+            array(ReconciliationSweep::HOOK, array('credentials'), 'supcheckout'),
+        ), $GLOBALS['supcheckout_sweep_test']['unschedule_calls'], 'exact hook, arguments and group: the sweep, its follow-up and the check after a credential change');
         self::assertArrayNotHasKey(self::MARKER, $GLOBALS['supcheckout_test_options']);
         ReconciliationSweep::ensure_scheduled();
         self::assertCount(1, $GLOBALS['supcheckout_sweep_test']['schedule_calls'], 'the next admin request inside the old throttle window schedules again');
@@ -319,12 +320,16 @@ final class ReconciliationSweepTest extends TestCase {
         ReconciliationSweep::run();
         self::assertCount(1, $GLOBALS['supcheckout_sweep_test']['follow_ups'], 'one follow-up at a time');
 
+        // The follow-up starts: Action Scheduler now has it in progress, and none waits.
+        $GLOBALS['supcheckout_sweep_test']['follow_ups'] = array();
+        $GLOBALS['supcheckout_sweep_test']['running'] = array('lookups');
         ReconciliationSweep::run('lookups');
-        self::assertCount(2, $GLOBALS['supcheckout_sweep_test']['follow_ups'], 'a follow-up that is still running schedules the next one');
+        self::assertCount(1, $GLOBALS['supcheckout_sweep_test']['follow_ups'], 'a follow-up that is still running schedules the next one');
 
+        $GLOBALS['supcheckout_sweep_test']['follow_ups'] = array();
         $GLOBALS['supcheckout_sweep_test']['single_throws'] = true;
         ReconciliationSweep::run('lookups');
-        self::assertCount(2, $GLOBALS['supcheckout_sweep_test']['follow_ups'], 'a refused follow-up never fails the run');
+        self::assertSame(array(), $GLOBALS['supcheckout_sweep_test']['follow_ups'], 'a refused follow-up never fails the run');
     }
 
     /** Review H1: only a request counts, so closing old entries never keeps an order from its lookup. */
@@ -481,6 +486,7 @@ final class ReconciliationSweepTest extends TestCase {
         foreach (array(false, true) as $cut_over) {
             if ($cut_over) {
                 self::cut_over();
+                \supcheckout_test_load_own_gateway();
             }
             $GLOBALS['supcheckout_test_order_queries'] = array();
             ReconciliationSweep::run();

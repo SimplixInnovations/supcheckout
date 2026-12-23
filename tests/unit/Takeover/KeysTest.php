@@ -56,7 +56,7 @@ final class KeysTest extends TestCase {
         foreach (array('_supcheckout_reconcile_schedule_failed_v1', '_supcheckout_charge_amount_v1', '_supcheckout_secondary_schedule_failed_v1',
             '_supcheckout_secondary_exhausted_noted_v1', '_supcheckout_secondary_evicted_noted_v1',
             '_supcheckout_sweep_checked_at_v1', '_supcheckout_sweep_parked_v1', '_supcheckout_no_callback_noted_v1',
-            '_supcheckout_minor_unit_noted_v1',
+            '_supcheckout_minor_unit_noted_v1', '_supcheckout_notice_unanswered_v1', '_supcheckout_hold_noted_v1',
             '_supcheckout_billing_copies_differed_v1',
             '_supcheckout_provider_terminal_v1', '_supcheckout_provider_negative_since_v1',
             '_supcheckout_charge_lookup_v1', '_supcheckout_charge_lookup_due_v1', '_supcheckout_charge_lookup_upkeep_v1',

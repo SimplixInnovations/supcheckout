@@ -21,6 +21,8 @@ require_once __DIR__ . '/StatusVerifier.php';
 require_once __DIR__ . '/ChargeLookup.php';
 require_once __DIR__ . '/AttemptPlan.php';
 require_once __DIR__ . '/ReconciliationSweep.php';
+require_once __DIR__ . '/CredentialRecheck.php';
+require_once __DIR__ . '/UnpaidOrderHold.php';
 
 /**
  * Payment callback + reconciliation strangler for the historical wc_upayments route.
@@ -209,25 +211,28 @@ final class PaymentLifecycle {
      * One hourly-sweep candidate. The sweep time is recorded before the check, so a
      * candidate that keeps failing still rotates out of the batch, and any failure is
      * isolated so one order cannot abort the run (A6-04). An order left to its scheduled
-     * check keeps its slot: if WP-Cron loses that check, the next sweep takes over.
+     * check keeps its slot: if WP-Cron loses that check, the next sweep takes over. A check
+     * the credentials made impossible was none, so the earlier sweep time comes back.
      *
      * @param int $order_id WooCommerce order ID.
-     * @return void
+     * @return bool False when no other order can be checked now either.
      */
     public static function sweep_order($order_id) {
         $order_id = self::parse_order_id($order_id);
         if ($order_id === null) {
-            return;
+            return true;
         }
         try {
             $order = wc_get_order($order_id);
             if (!is_object($order) || !method_exists($order, 'update_meta_data') || !method_exists($order, 'save')) {
-                return;
+                return true;
             }
             if (self::has_live_scheduled_check($order_id)) {
-                return;
+                return true;
             }
-            $order->update_meta_data(self::SWEEP_CHECKED_META, time());
+            $earlier = $order->get_meta(self::SWEEP_CHECKED_META);
+            $now = time();
+            $order->update_meta_data(self::SWEEP_CHECKED_META, $now);
             $order->save();
             if (self::has_scheduled_reconciliation($order_id)) {
                 // U2 N-1: a lost event left scheduled makes schedule_reconciliation() answer
@@ -235,10 +240,48 @@ final class PaymentLifecycle {
                 // order's normal bounded scheduling resumes from its stored attempt count.
                 self::unschedule_lost_reconciliation($order_id);
             }
-            self::park_settled_negative($order_id, self::run_reconciliation($order_id));
+            $outcome = self::run_reconciliation($order_id);
+            if (CredentialRecheck::is_blocked($outcome)) {
+                CredentialRecheck::restore_sweep_time($order_id, self::SWEEP_CHECKED_META, $now, $earlier);
+                return false;
+            }
+            self::park_settled_negative($order_id, $outcome);
         } catch (\Throwable $e) {
             self::log('sweep_order_exception', 'warning');
         }
+        return true;
+    }
+
+    /**
+     * Whether a payment can be checked at all now. WooCommerce loads every plugin's gateway for
+     * this, and a broken one must not fail the scheduled action.
+     *
+     * @return bool
+     */
+    public static function can_ask() {
+        try {
+            return CredentialRecheck::gateway_can_ask(self::gateway());
+        } catch (\Throwable $e) {
+            self::log('sweep_gateway_exception', 'warning');
+            return false;
+        }
+    }
+
+    /**
+     * The order's current payment attempt, when its notification is kept and UPayments has
+     * given no answer bound to it (UnpaidOrderHold).
+     *
+     * @param mixed $order Order.
+     * @return string|null Provider order identity.
+     */
+    public static function unanswered_attempt($order) {
+        if (!self::basic_order_preflight($order, self::gateway())
+            || self::is_verified_capture($order) || self::is_refunded($order) || self::trusted_cursor_present($order)
+            || !self::unverified_cursor_matches($order, Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META))
+        ) {
+            return null;
+        }
+        return Keys::read_order_meta($order, 'UPayments_order_id');
     }
 
     /**
@@ -509,10 +552,7 @@ final class PaymentLifecycle {
         if ($reason === 'status_rate_limited') {
             return self::LOOKUP_LIMITED;
         }
-        $down = array(
-            'network_error', 'unexpected_http_429', 'unexpected_http_401', 'signature_rejected',
-            'credentials_missing', 'signing_secret_missing', 'signing_unsignable',
-        );
+        $down = array_merge(array('network_error', 'unexpected_http_429', 'unexpected_http_401'), CredentialRecheck::REASONS);
         return in_array($reason, $down, true) ? self::LOOKUP_DOWN : self::LOOKUP_SENT;
     }
 
@@ -568,7 +608,7 @@ final class PaymentLifecycle {
         ) {
             return 'found';
         }
-        $unavailable = array('callback_cursor_conflict', 'credentials_missing', 'signature_rejected', 'signing_secret_missing', 'signing_unsignable', 'status_url_invalid');
+        $unavailable = array_merge(array('callback_cursor_conflict', 'status_url_invalid'), CredentialRecheck::REASONS);
         if (in_array($reason, $unavailable, true) || strpos($reason, 'unexpected_http_') === 0) {
             return 'unavailable';
         }
@@ -633,8 +673,8 @@ final class PaymentLifecycle {
         if (in_array($state, array('found', 'closed', 'unusable', 'mismatch'), true)) {
             return null;
         }
-        if ($reason === 'status_rate_limited') {
-            // Nothing was sent, so nothing is used up.
+        if ($reason === 'status_rate_limited' || in_array($reason, CredentialRecheck::REASONS, true)) {
+            // Nothing was asked, so nothing is used up.
             $entry = $claimed;
         } elseif ($state === 'awaiting') {
             $entry = ChargeLookup::answered_empty($entry, $now);
@@ -905,7 +945,7 @@ final class PaymentLifecycle {
         // it separately lets a bounded reconciliation survive a transient failure
         // of the first authenticated status lookup. A provider-bound cursor, once
         // established, cannot be replaced by unverified callback input.
-        if (!self::remember_unverified_cursor($order, $track_id, $requested_order_id)) {
+        if (!self::remember_unverified_cursor($order, $track_id, $requested_order_id, CredentialRecheck::gateway_can_ask($gateway))) {
             // A different track for an attempt that already has a trusted cursor
             // may still be a capture: a retry inside the same hosted session.
             // Only CAPTURED is ever applied on that path.
@@ -1081,6 +1121,7 @@ final class PaymentLifecycle {
                 self::clear_reconciliation($order);
             }
 
+            UnpaidOrderHold::record($order, $reason);
             self::log('status_' . self::safe_code($reason), 'warning');
             return self::outcome('unchanged', $reason);
         }
@@ -1313,7 +1354,7 @@ final class PaymentLifecycle {
         return is_string($local_requested) && $local_requested !== '';
     }
 
-    private static function remember_unverified_cursor($order, $track_id, $requested_order_id) {
+    private static function remember_unverified_cursor($order, $track_id, $requested_order_id, $can_ask = true) {
         if (!is_object($order)
             || !method_exists($order, 'get_meta')
             || !method_exists($order, 'update_meta_data')
@@ -1364,6 +1405,9 @@ final class PaymentLifecycle {
         // A callback has arrived for this order: the sweep's "no callback received"
         // note must never be added later, even after the cursor is reset or cleared.
         self::settle_callback_note($order);
+        if (!$can_ask) {
+            UnpaidOrderHold::mark($order, $current_requested);
+        }
         $saved = $order->save();
         if ($saved === false || $saved === null || $saved === 0) {
             return false;
@@ -1390,7 +1434,7 @@ final class PaymentLifecycle {
         $outcome = self::attempt_secondary_capture($gateway, $order, $track_id, $requested_order_id, $source);
         // Webhooks are always acknowledged with HTTP 200, so the provider will
         // not resend. A deferred or transiently failed lookup is retried here.
-        if ($source !== 'reconcile' && self::is_secondary_retryable($outcome)) {
+        if ($source !== 'reconcile' && (self::is_secondary_retryable($outcome) || CredentialRecheck::is_blocked($outcome))) {
             self::enqueue_secondary($order, $track_id, $requested_order_id, self::secondary_kind($outcome));
         }
         return $outcome;
@@ -1434,11 +1478,13 @@ final class PaymentLifecycle {
         foreach ($pending as $entry) {
             $current = wc_get_order($order_id);
             $outcome = self::attempt_secondary_capture($gateway, is_object($current) ? $current : $order, $entry['track'], $entry['requested'], 'reconcile');
-            if (!self::is_secondary_retryable($outcome)) {
+            $blocked = CredentialRecheck::is_blocked($outcome);
+            if (!$blocked && !self::is_secondary_retryable($outcome)) {
                 continue;
             }
-            // A check the local rate gate refused asked nothing; the cycle cap still ends it.
-            if ($outcome['reason'] !== 'status_rate_limited') {
+            // A check that the local rate gate or the credentials stopped asked nothing; the
+            // cycle cap still ends it.
+            if (!$blocked && $outcome['reason'] !== 'status_rate_limited') {
                 $entry['runs'] = $entry['runs'] + 1;
             }
             $entry['kind'] = self::secondary_kind($outcome);

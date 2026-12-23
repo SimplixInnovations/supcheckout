@@ -326,6 +326,45 @@ function supcheckout_matrix_seed_official($version, $wcml) {
 }
 
 /**
+ * The live store before its switch: official 3.1.1 in live mode. That version has no Secret
+ * Key (HMAC) field, so the stored settings have no such key. The title, the two-line
+ * description and debug logging differ from SUPCheckout's defaults, so a save that
+ * fell back to a default would show. The texts are stored as WooCommerce's own settings form
+ * leaves them (`&` as `&amp;`, line breaks as LF).
+ *
+ * @return array<string, string>
+ */
+function supcheckout_matrix_live_settings() {
+    return array_merge(supcheckout_matrix_official_settings('3.1.1'), array(
+        'test_mode' => 'no',
+        'title' => 'KNET &amp; cards "online"',
+        'description' => "Pay with KNET or a card.\nYour bank's page opens next.",
+        'debug' => 'yes',
+    ));
+}
+
+/**
+ * The live-path store: the official 3.1.1 seed with the live settings, and a second pending
+ * order with an open payment link, whose notification arrives while no Secret Key is saved
+ * (the first one is notified after the switch, as in every other cell).
+ *
+ * @return array<string, mixed> The manifest, also stored as an option.
+ */
+function supcheckout_matrix_seed_live() {
+    $manifest = supcheckout_matrix_seed_official('3.1.1', false);
+    update_option('woocommerce_upayments_settings', supcheckout_matrix_live_settings());
+    $item = current(wc_get_order((int) $manifest['roles']['pending_open_link'])->get_items());
+    $pending = supcheckout_matrix_order(array('customer_id' => (int) $manifest['user_id']), 'pending', array('UPayments_order_id' => md5('matrix-no-key-link')), array($item->get_product()));
+    // As at checkout: WooCommerce cancels only such orders as unpaid.
+    $pending->set_created_via('checkout');
+    $pending->save();
+    $manifest['roles']['pending_no_key'] = $pending->get_id();
+    $manifest['orders'][] = $pending->get_id();
+    update_option(SUPCHECKOUT_MATRIX_MANIFEST, $manifest, false);
+    return $manifest;
+}
+
+/**
  * Official 3.1.2 and later: the update-checker state and the KFAST customer token the real
  * plugin writes at runtime (see the file docblock).
  *

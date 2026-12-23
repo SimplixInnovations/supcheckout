@@ -253,6 +253,21 @@ For authenticated unresolved states or retryable status-query failures with a sa
 
 The hourly sweep looks up at most 10 orders per run, each at most once every 6 hours, for 48 hours after the order was created: pending orders first, then failed orders whose callback was never verified, then declines whose payment link has settled. An order whose re-check is still scheduled is left to it and keeps its place. The conditions reach the order query on both WooCommerce order storages (`OrderMetaQuery`): as the `meta_query` argument with HPOS, and through `woocommerce_order_data_store_cpt_get_orders_query` on the legacy post storage, which ignores that argument.
 
+### Missing or refused credentials
+
+`credentials_missing`, `signing_secret_missing`, `signing_unsignable` and `signature_rejected` (`CredentialRecheck::REASONS`) say nothing about the payment, so such a check is not a check:
+
+- The sweep writes its time first, as always (a crash still rotates the order out), and puts the earlier value back after such an outcome, unless a later sweep has written its own. The run then ends: at most one refused request per run, and no lookup.
+- With no API key or no resolvable Secret Key (HMAC), or without the loaded gateway, a run makes no re-check and no lookup and writes no sweep time.
+- A queued track of an earlier attempt stays queued without using up a run; the cycle cap still ends it with its note. A lookup gives its run back.
+- A real change of the API key, the Secret Key or the mode to a usable set, in the settings option the gateway reads now, schedules one sweep 60 seconds later (Action Scheduler argument `credentials`). It takes orders with an unverified cursor first, pending and failed, however recently they were swept.
+
+`UnpaidOrderHold` answers WooCommerce's `woocommerce_cancel_unpaid_order` with false only for a pending UPayments order younger than 48 hours whose current attempt has an unverified cursor, no trusted cursor, and `_supcheckout_notice_unanswered_v1` equal to that attempt. That mark is set when a check ends with one of the reasons above, `network_error` or `unexpected_http_401`, and removed by any other outcome except a rate limit or an HTTP 408, 425, 429 or 5xx answer. Without usable credentials it is written in the same save that keeps the notification. A callback is not authenticated, so the reasons that set the mark are only those that stop new Charges too: an order gets its provider order identity only from an accepted Charge, so nobody can create orders to hold while they last. `_supcheckout_hold_noted_v1` keeps the merchant note to one per order.
+
+`unexpected_http_401` is not in `CredentialRecheck::REASONS`: one track that UPayments always answers with it would end every sweep. Such a check counts as a sweep, and the run after a change of the credentials takes the order whatever its sweep time.
+
+Not held: HTTP 403, a 404 (also the possible answer to a check in the wrong mode; it cannot be told apart from a made-up track) and a long run of 5xx answers. A process killed during the request with a wrong key leaves the notification without the mark.
+
 A binding mismatch clears the unverified cursor and does not schedule blind retries.
 
 A re-check that the local rate gate refused asked UPayments nothing, so it is scheduled again on the same attempt. This happens at most once in a row: a gate that stays full still ends after eight runs. In the capture-only queue such a refusal does not count as a run; the queue still ends at its cycle cap.
@@ -273,7 +288,8 @@ When neither the notification nor the browser return arrives, the order has no t
 |---|---|---|
 | `track_id` null, or HTTP 404 | a try | after 6 hours; two tries at most |
 | HTTP 5xx, unusable lookup answer | a run | next hourly sweep; six runs at most |
-| Network error, HTTP 401 or 429, missing or refused credentials | a run | next hourly sweep; the batch stops without a follow-up |
+| Network error, HTTP 401 or 429 | a run | next hourly sweep; the batch stops without a follow-up |
+| Missing Secret Key, or a refused signature | nothing | next hourly sweep; the batch stops without a follow-up |
 | Refused by the local rate gate | nothing | the follow-up; the batch stops |
 | The `trackId` of the Charge response is unknown (404) or another payment's | a try | next run asks for the session, if the Charge named one |
 | Older than 48 hours | the end | removed without a request |
