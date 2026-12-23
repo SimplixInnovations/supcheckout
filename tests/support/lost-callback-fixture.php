@@ -19,6 +19,8 @@ final class SUPCheckout_Test_Lost_Callback_Order {
      * the database before the process is killed; null for all.
      */
     public static $writes_left = null;
+    /** @var array{0:int,1:callable}|null After how many more single writes another process does its work. */
+    public static $meanwhile = null;
     /** @var bool Whether WooCommerce keeps orders in its own tables. */
     public static $hpos = false;
     /**
@@ -40,6 +42,8 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     public static $notes_throw = false;
 
     private $state;
+    /** @var array<string,mixed> As it was loaded or last saved: WooCommerce writes only what differs. */
+    private $loaded;
     private $changed = array();
     /** @var array<string,true> Keys deleted and then added: WooCommerce deletes the row and inserts another. */
     private $added = array();
@@ -59,7 +63,7 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         $GLOBALS['supcheckout_test_subscription_presentation']['meta'][$id]['_order_total'] = '10.000';
     }
 
-    public function __construct($id) { $this->state = self::$saved[$id]; }
+    public function __construct($id) { $this->loaded = $this->state = self::$saved[$id]; }
 
     public function get_id() { return $this->state['id']; }
     public function get_status() { return $this->state['status']; }
@@ -92,6 +96,11 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     }
     /** Whether the next single write still reaches the database. */
     public static function write() {
+        if (self::$meanwhile !== null && self::$meanwhile[0]-- === 0) {
+            $other_process = self::$meanwhile[1];
+            self::$meanwhile = null;
+            $other_process();
+        }
         if (self::$writes_left === null) {
             return true;
         }
@@ -161,7 +170,7 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     private function save_fields($id) {
         foreach (array(array('status', 'completed_with'), array('transaction_id')) as $row) {
             foreach ($row as $i => $field) {
-                if (self::$saved[$id][$field] === $this->state[$field]) {
+                if ($this->loaded[$field] === $this->state[$field]) {
                     continue;
                 }
                 if ($i === 0 && !self::write()) {
@@ -170,6 +179,7 @@ final class SUPCheckout_Test_Lost_Callback_Order {
                 self::$saved[$id][$field] = $this->state[$field];
             }
         }
+        $this->loaded = $this->state;
     }
     public function add_order_note($note, $customer = 0) {
         if (self::$notes_throw) {
@@ -255,6 +265,7 @@ function supcheckout_test_reset_lost_callback() {
     SUPCheckout_Test_Lost_Callback_Order::$notes_throw = false;
     SUPCheckout_Test_Lost_Callback_Order::$saves_left = null;
     SUPCheckout_Test_Lost_Callback_Order::$writes_left = null;
+    SUPCheckout_Test_Lost_Callback_Order::$meanwhile = null;
     SUPCheckout_Test_Lost_Callback_Order::$hpos = false;
     SUPCheckout_Test_Lost_Callback_Order::$reverse_rows = false;
     SUPCheckout_Test_Lost_Callback_Order::$saves = 0;

@@ -226,6 +226,11 @@ class WC_Order {
         return $this->state['id'];
     }
 
+    /** Only the meta rows, as WooCommerce does. */
+    public function save_meta_data() {
+        self::$saved[$this->state['id']]['meta'] = $this->state['meta'];
+    }
+
     public function delete($force = false) {
         if (self::$refuse_delete) {
             return false;

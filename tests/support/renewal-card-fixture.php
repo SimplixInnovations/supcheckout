@@ -119,6 +119,9 @@ namespace {
             }
             return $this->state['id'];
         }
+        public function save_meta_data() {
+            self::$saved[$this->state['id']]['meta'] = $this->state['meta'];
+        }
         public function add_order_note($note, $customer = 0) {
             self::$saved[$this->state['id']]['notes'][] = array((string) $note, $customer);
             return 1;

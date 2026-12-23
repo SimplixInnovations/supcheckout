@@ -289,6 +289,163 @@ final class SecondPaymentTest extends TestCase {
         self::assertCount(1, preg_grep('/dropped some queued/', $this->saved()['notes']));
     }
 
+    /** The queue is full and already holds the payment that is recorded. Name => who records it. */
+    public static function recorded_from_a_full_queue(): array {
+        return array(
+            'by its check, posts' => array(false, false), 'by its check, HPOS' => array(false, true),
+            'by its notification, posts' => array(true, false), 'by its notification, HPOS' => array(true, true),
+        );
+    }
+
+    private function full_queue(bool $by_notification): callable {
+        $this->charge_again('attempt-2');
+        foreach (array('track-1', 'track-8', 'track-9') as $track) {
+            $this->notify($track, 'attempt-1');
+        }
+        $this->at(1);
+        $this->notify('track-2', 'attempt-2');
+        $this->captured('track-1', 'attempt-1');
+        $this->at(2);
+        return function () use ($by_notification) {
+            if ($by_notification) {
+                $this->notify('track-1', 'attempt-1');
+            } else {
+                PaymentLifecycle::reconcile_secondary(self::ID);
+            }
+        };
+    }
+
+    private function queued(): array {
+        return array_column($this->saved()['meta'][self::QUEUE] ?? array(), 'track');
+    }
+
+    /** The recorded payment leaves the queue in the same run, so there is room and nothing is dropped. */
+    #[DataProvider('recorded_from_a_full_queue')]
+    public function test_a_full_queue_drops_nothing_when_its_own_payment_is_recorded(bool $by_notification, bool $hpos): void {
+        $this->fresh_store($hpos);
+        $record = $this->full_queue($by_notification);
+        $record();
+
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+        self::assertSame(array('track-8', 'track-9', 'track-2'), $this->queued());
+        self::assertSame(array(), preg_grep('/dropped some queued/', $this->saved()['notes']));
+    }
+
+    #[DataProvider('recorded_from_a_full_queue')]
+    public function test_a_full_queue_never_drops_the_payment_that_is_recorded(bool $by_notification, bool $hpos): void {
+        $wrong = array();
+        $write = 0;
+        do {
+            $this->fresh_store($hpos);
+            $record = $this->full_queue($by_notification);
+            \SUPCheckout_Test_Lost_Callback_Order::$writes_left = $write;
+            $record();
+            $was_stopped = \SUPCheckout_Test_Lost_Callback_Order::$writes_left === 0;
+            \SUPCheckout_Test_Lost_Callback_Order::$writes_left = null;
+            $queued = $this->queued();
+            $is_safe = in_array('track-1', $queued, true) || $this->saved()['status'] === 'processing';
+            $this->captured('track-2', 'attempt-2');
+            $this->nine_hours_pass();
+            preg_match_all('/payment ID (payment-track-[12])/', implode(' ', $this->second_payment_notes()), $found);
+            $known = array_filter(array_merge(array($this->saved()['transaction_id']), $found[1]));
+            sort($known);
+            if (!$is_safe || count($queued) > 4 || $known !== array('payment-track-1', 'payment-track-2')
+                || preg_grep('/dropped some queued/', $this->saved()['notes']) !== array()
+            ) {
+                $wrong[$write] = array($queued, $known);
+            }
+            $write++;
+        } while ($was_stopped);
+
+        self::assertGreaterThan(5, $write);
+        self::assertSame(array(), $wrong, 'stopped after write => queued, known');
+    }
+
+    /** The queue is full of other tracks: the oldest of them leaves, with the note, and never the payment. */
+    #[DataProvider('storages')]
+    public function test_a_payment_is_kept_beside_a_full_queue_while_it_is_recorded(bool $hpos): void {
+        $write = 0;
+        $kept_at = null;
+        do {
+            $this->fresh_store($hpos);
+            $this->charge_again('attempt-2');
+            foreach (array('track-7', 'track-8', 'track-9') as $track) {
+                $this->notify($track, 'attempt-1');
+            }
+            $this->at(1);
+            $this->captured('track-1', 'attempt-1');
+            \SUPCheckout_Test_Lost_Callback_Order::$writes_left = $write;
+            $this->notify('track-1', 'attempt-1');
+            $was_stopped = \SUPCheckout_Test_Lost_Callback_Order::$writes_left === 0;
+            \SUPCheckout_Test_Lost_Callback_Order::$writes_left = null;
+            if ($kept_at === null && in_array('track-1', $this->queued(), true)) {
+                $kept_at = $write;
+            }
+            $this->nine_hours_pass();
+            if ($kept_at !== null) {
+                self::assertSame(array('payment-track-1'), $this->saved()['completed_with'], 'stopped after write ' . $write);
+            }
+            $write++;
+        } while ($was_stopped);
+        self::assertSame(2, $kept_at, 'the first write counts the check, the second keeps the track');
+        self::assertGreaterThan(5, $write);
+    }
+
+    /** Which attempt the second notification belongs to, whether UPayments answers it, and the storage. */
+    public static function second_notifications(): array {
+        $cases = array();
+        foreach (array('same attempt' => 'attempt-1', 'newer attempt' => 'attempt-2') as $name => $requested) {
+            foreach (array('posts' => false, 'HPOS' => true) as $storage => $hpos) {
+                $cases["$name, paid, $storage"] = array($requested, true, $hpos);
+                $cases["$name, UPayments does not answer, $storage"] = array($requested, false, $hpos);
+            }
+        }
+        return $cases;
+    }
+
+    /**
+     * Another process handles the second notification between any two writes of the first payment.
+     * One gap is left, and the changelog names it: an earlier attempt's payment leaves the queue
+     * with its last write, and a track queued between the read before it and this write is lost.
+     */
+    #[DataProvider('second_notifications')]
+    public function test_a_second_notification_is_never_lost_while_the_first_payment_is_saved(string $requested, bool $is_answered, bool $hpos): void {
+        $wrong = array();
+        // This store has one row per key, so the very first write is left to InterruptedPaymentRuntimeTest.
+        $write = 1;
+        do {
+            $this->fresh_store($hpos);
+            if ($requested !== 'attempt-1') {
+                $this->charge_again($requested);
+            }
+            $this->captured('track-1', 'attempt-1');
+            \SUPCheckout_Test_Lost_Callback_Order::$meanwhile = array($write, function () use ($requested, $is_answered) {
+                if ($is_answered) {
+                    $this->captured('track-2', $requested);
+                }
+                $this->notify('track-2', $requested);
+            });
+            $this->notify('track-1', 'attempt-1');
+            $was_early_enough = \SUPCheckout_Test_Lost_Callback_Order::$meanwhile === null;
+            \SUPCheckout_Test_Lost_Callback_Order::$meanwhile = null;
+            if (!$was_early_enough) {
+                break;
+            }
+            $this->captured('track-2', $requested);
+            $this->nine_hours_pass();
+            preg_match_all('/payment ID (payment-track-[12])/', implode(' ', $this->second_payment_notes()), $found);
+            $known = array_merge($this->saved()['completed_with'], $found[1]);
+            sort($known);
+            if ($known !== array('payment-track-1', 'payment-track-2') || count($this->saved()['completed_with']) !== 1 || $this->queued() !== array()) {
+                $wrong[$write] = $known;
+            }
+            $write++;
+        } while (true);
+
+        self::assertGreaterThan(5, $write);
+        self::assertSame($requested === 'attempt-1' ? array() : array($write - 1 => array('payment-track-1')), $wrong, 'before write => known');
+    }
+
     public function test_the_track_that_is_recorded_is_not_queued(): void {
         $this->fresh_store(false);
         $this->notify('track-1', 'attempt-1');

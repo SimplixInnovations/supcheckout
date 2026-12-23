@@ -323,6 +323,7 @@ namespace Simplixi\SUPCheckout\Payment {
         public function update_meta_data($key, $value) { $this->meta[$key] = $value; }
         public function delete_meta_data($key) { unset($this->meta[$key]); }
         public function save() { $this->save_calls++; return $this->id; }
+        public function save_meta_data() { $this->save_calls++; }
         public function has_status($status) { return $this->status === $status; }
         public function is_paid() { return in_array($this->status, array('processing', 'completed'), true); }
         public function get_transaction_id() { return $this->transaction_id; }

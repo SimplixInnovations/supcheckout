@@ -1170,7 +1170,9 @@ final class PaymentLifecycle {
         $capture_attempted = false;
         try {
             // Re-read under the mutation lock to prevent a TOCTOU change between
-            // provider verification and local state mutation.
+            // provider verification and local state mutation. Not from the object cache:
+            // another process may have recorded a payment just before this lock.
+            StoredObject::forget($order);
             $fresh_order = wc_get_order($order_id);
             if (!self::basic_order_preflight($fresh_order, $gateway)) {
                 return self::outcome('unchanged', 'fresh_order_preflight_failed');
@@ -1294,6 +1296,9 @@ final class PaymentLifecycle {
                 $fresh_order->delete_meta_data(self::SWEEP_PARKED_META);
                 $captured = self::apply_captured($gateway, $fresh_order, $transaction);
                 if ($captured) {
+                    // A second notification can have taken the place of the kept one while the
+                    // payment was recorded. This copy of the order does not know it.
+                    self::queue_other_notification(self::stored_order($fresh_order), $track_id);
                     self::clear_reconciliation($fresh_order, $track_id);
                     self::log('captured');
                     return self::outcome('captured', 'captured');
@@ -1603,16 +1608,26 @@ final class PaymentLifecycle {
 
     /**
      * Hard queue cap. Evicts the oldest provider-pending entry first, then the
-     * oldest entry of unknown state.
+     * oldest entry of unknown state. The track whose payment is being recorded is
+     * never evicted and does not count: it leaves the queue once that is done.
      *
+     * @param array      $entries   Queue.
+     * @param array|null $recording The entry whose payment is being recorded.
      * @return array{0: array, 1: array} [kept entries, evicted entries]
      */
-    private static function trim_secondary_queue(array $entries) {
+    private static function trim_secondary_queue(array $entries, $recording = null) {
         $entries = array_values($entries);
         $evicted = array();
-        while (count($entries) > self::MAX_SECONDARY_PENDING) {
-            $victim = 0;
+        $is_recording = static function (array $entry) use ($recording) {
+            return $recording !== null && self::secondary_entry_in($entry, array($recording));
+        };
+        while (count($entries) - count(array_filter($entries, $is_recording)) > self::MAX_SECONDARY_PENDING) {
+            $victim = null;
             foreach ($entries as $index => $entry) {
+                if ($is_recording($entry)) {
+                    continue;
+                }
+                $victim = $victim === null ? $index : $victim;
                 if ($entry['kind'] === 'pending') {
                     $victim = $index;
                     break;
@@ -1786,9 +1801,12 @@ final class PaymentLifecycle {
             $existing_payment_id = (string) $fresh_order->get_transaction_id();
             $is_payable = !$gateway_switched && !self::is_verified_capture($fresh_order)
                 && ($existing_payment_id === '' || hash_equals($existing_payment_id, $payment_id));
-            $was_queued = $is_payable && self::queue_proven_track($fresh_order, $track_id, $requested_order_id);
-            if ($is_payable && self::queue_current_attempt($fresh_order, $track_id)) {
-                $fresh_order = wc_get_order($order_id);
+            $entry = array('track' => $track_id, 'requested' => $requested_order_id, 'runs' => 0, 'kind' => 'retry');
+            if ($is_payable) {
+                self::queue_proven_track($fresh_order, $entry);
+                if (self::queue_current_attempt($fresh_order, $entry)) {
+                    $fresh_order = wc_get_order($order_id);
+                }
             }
             // Saved together with the capture that is recorded below.
             ChargeLookup::resolve($fresh_order, $requested_order_id);
@@ -1820,17 +1838,9 @@ final class PaymentLifecycle {
             Keys::update_order_meta($fresh_order, self::TRUSTED_REQUESTED_META, $requested_order_id);
             Keys::update_order_meta($fresh_order, self::PROVIDER_RESULT_META, 'CAPTURED');
             // A notification of the current attempt can have arrived while the payment was recorded.
-            $stored = self::stored_order($fresh_order);
-            if (self::queue_other_notification($stored, $track_id)) {
-                $stored = self::stored_order($fresh_order);
-            }
-            if ($was_queued) {
-                self::unqueue_track($fresh_order, self::secondary_pending($stored), $track_id, $requested_order_id);
-            }
+            self::queue_other_notification(self::stored_order($fresh_order), $track_id, $entry);
             self::clear_reconciliation($fresh_order, $track_id);
-            if ($was_queued) {
-                self::unqueue_unsaved_payment($fresh_order, $track_id, $requested_order_id);
-            }
+            self::unqueue_track($fresh_order, $entry);
             self::log('secondary_captured');
             return self::outcome('captured', 'secondary_captured');
         } catch (\Throwable $e) {
@@ -1844,16 +1854,14 @@ final class PaymentLifecycle {
     /**
      * Nothing on the order names a track of the capture-only path before its payment is
      * recorded, so a server that stops while it is recorded would lose it. The proven track is
-     * saved in the queue first; the hourly sweep resumes a queue that has no check scheduled.
+     * saved in the queue first, also in a full one (trim_secondary_queue()); the hourly sweep
+     * resumes a queue that has no check scheduled. unqueue_track() takes it out again.
      * Runs under the order lock on a fresh read.
-     *
-     * @return bool Whether the track is new in the queue: unqueue_track() takes it out again.
      */
-    private static function queue_proven_track($order, $track_id, $requested_order_id) {
-        $entry = array('track' => $track_id, 'requested' => $requested_order_id, 'runs' => 0, 'kind' => 'retry');
+    private static function queue_proven_track($order, array $entry) {
         $pending = self::secondary_pending($order);
-        if (count($pending) >= self::MAX_SECONDARY_PENDING || self::secondary_entry_in($entry, $pending)) {
-            return false;
+        if (self::secondary_entry_in($entry, $pending)) {
+            return;
         }
         $pending[] = $entry;
         Keys::update_order_meta($order, self::SECONDARY_PENDING_META, $pending);
@@ -1863,33 +1871,30 @@ final class PaymentLifecycle {
             // Another plugin's hook failed. The payment is recorded all the same.
             self::log('proven_track_not_saved', 'warning');
         }
-        return true;
-    }
-
-    /** Stores the queue $pending without this track. The caller saves the order. */
-    private static function unqueue_track($order, array $pending, $track_id, $requested_order_id) {
-        $own = array(array('track' => $track_id, 'requested' => $requested_order_id));
-        $left = array_values(array_filter($pending, static function ($entry) use ($own) {
-            return !self::secondary_entry_in($entry, $own);
-        }));
-        if ($left === array()) {
-            Keys::delete_order_meta($order, self::SECONDARY_PENDING_META);
-        } else {
-            Keys::update_order_meta($order, self::SECONDARY_PENDING_META, $left);
-        }
     }
 
     /**
-     * Another plugin let every save through except the one with the paid status. WooCommerce
-     * has sent its emails all the same, so the payment is not run a second time.
+     * Takes a recorded payment out of the queue. Another process can queue a track at any time,
+     * so the queue is read again and nothing else is written before it. The payment also
+     * leaves when another plugin refused only the save with the paid status: WooCommerce has
+     * sent its emails all the same, so the payment is not run a second time.
      */
-    private static function unqueue_unsaved_payment($order, $track_id, $requested_order_id) {
+    private static function unqueue_track($order, array $entry) {
         $stored = self::stored_order($order);
         $pending = self::secondary_pending($stored);
-        if (self::secondary_entry_in(array('track' => $track_id, 'requested' => $requested_order_id), $pending)) {
-            self::unqueue_track($stored, $pending, $track_id, $requested_order_id);
-            $stored->save();
+        if (!self::secondary_entry_in($entry, $pending)) {
+            return;
         }
+        $left = array_values(array_filter($pending, static function (array $queued) use ($entry) {
+            return !self::secondary_entry_in($queued, array($entry));
+        }));
+        if ($left === array()) {
+            Keys::delete_order_meta($stored, self::SECONDARY_PENDING_META);
+            Keys::delete_order_meta($stored, self::SECONDARY_ATTEMPT_META);
+        } else {
+            Keys::update_order_meta($stored, self::SECONDARY_PENDING_META, $left);
+        }
+        $stored->save_meta_data();
     }
 
     /**
@@ -1908,7 +1913,7 @@ final class PaymentLifecycle {
      * The lost check counts as a run of the queue's cycle and must be stored first. So checks
      * that are always cut off end at the cycle cap, and an order that another plugin stops from
      * being saved gets none: its payment may send its emails although it is not recorded. When
-     * only the paid status is refused, unqueue_unsaved_payment() has emptied the queue.
+     * only the paid status is refused, unqueue_track() has emptied the queue.
      *
      * @param int $order_id WooCommerce order ID.
      * @return void
@@ -2012,12 +2017,12 @@ final class PaymentLifecycle {
      * may still capture, so its track moves to the bounded capture-only queue, unless
      * UPayments has already given it a final result that is not a capture.
      */
-    private static function enqueue_replaced_attempt($order, $track_id, $requested_order_id) {
+    private static function enqueue_replaced_attempt($order, $track_id, $requested_order_id, $recording = null) {
         $captured = Keys::read_order_meta($order, self::PROVIDER_RESULT_META) === 'CAPTURED';
         if (!$captured && self::stored_result_is_final($order)) {
             return;
         }
-        self::enqueue_secondary($order, $track_id, $requested_order_id, $captured ? 'retry' : 'pending');
+        self::enqueue_secondary($order, $track_id, $requested_order_id, $captured ? 'retry' : 'pending', $recording);
     }
 
     /**
@@ -2025,20 +2030,22 @@ final class PaymentLifecycle {
      * customer may have paid the current attempt too, so its tracks go to the queue first.
      * Runs under the order lock.
      *
+     * @param object $order     Order.
+     * @param array  $recording The queue entry of the payment.
      * @return bool Whether the queue changed. It was saved on another copy of the order.
      */
-    private static function queue_current_attempt($order, $paid_track) {
+    private static function queue_current_attempt($order, array $recording) {
         $trusted = self::parse_track_id(Keys::read_order_meta($order, self::TRUSTED_TRACK_META));
-        $has_trusted = $trusted !== null && !hash_equals($paid_track, $trusted);
+        $has_trusted = $trusted !== null && !hash_equals($recording['track'], $trusted);
         if ($has_trusted) {
             try {
-                self::enqueue_replaced_attempt($order, $trusted, Keys::read_order_meta($order, self::TRUSTED_REQUESTED_META));
+                self::enqueue_replaced_attempt($order, $trusted, Keys::read_order_meta($order, self::TRUSTED_REQUESTED_META), $recording);
             } catch (\Throwable $e) {
                 // Another plugin's hook failed. The payment is recorded all the same.
                 self::log('current_attempt_not_queued', 'warning');
             }
         }
-        return self::queue_other_notification($order, $paid_track) || $has_trusted;
+        return self::queue_other_notification($order, $recording['track'], $recording) || $has_trusted;
     }
 
     /**
@@ -2049,9 +2056,10 @@ final class PaymentLifecycle {
      *
      * @param object      $order         Order.
      * @param string|null $settled_track The track that is being settled, which needs no check.
+     * @param array|null  $recording     The queue entry whose payment is being recorded.
      * @return bool Whether there was such a track.
      */
-    private static function queue_other_notification($order, $settled_track) {
+    private static function queue_other_notification($order, $settled_track, $recording = null) {
         $track_id = self::parse_track_id(Keys::read_order_meta($order, self::UNVERIFIED_TRACK_META));
         if ($track_id === null || $track_id === $settled_track || self::is_refunded($order)
             || (self::is_verified_capture($order) && self::is_paid_track($order, $track_id))
@@ -2062,7 +2070,7 @@ final class PaymentLifecycle {
         // A server that stopped between the two rows: only one of the current attempt is kept.
         $requested = $requested === null ? Keys::read_order_meta($order, 'UPayments_order_id') : $requested;
         try {
-            self::enqueue_secondary($order, $track_id, $requested);
+            self::enqueue_secondary($order, $track_id, $requested, 'retry', $recording);
         } catch (\Throwable $e) {
             // Another plugin's hook failed. What the caller records is recorded all the same.
             self::log('notification_not_queued', 'warning');
@@ -2087,7 +2095,7 @@ final class PaymentLifecycle {
         return false;
     }
 
-    private static function enqueue_secondary($order, $track_id, $requested_order_id, $kind = 'retry') {
+    private static function enqueue_secondary($order, $track_id, $requested_order_id, $kind = 'retry', $recording = null) {
         $track_id = self::parse_track_id($track_id);
         $requested_order_id = self::parse_generic_identifier($requested_order_id, 255);
         if ($track_id === null || $requested_order_id === null
@@ -2115,7 +2123,7 @@ final class PaymentLifecycle {
                 'runs' => 0,
                 'kind' => $kind === 'pending' ? 'pending' : 'retry',
             );
-            list($pending, $evicted) = self::trim_secondary_queue($pending);
+            list($pending, $evicted) = self::trim_secondary_queue($pending, $recording);
             self::notify_evicted_secondary($order, $evicted);
             Keys::update_order_meta($order, self::SECONDARY_PENDING_META, $pending);
             $order->save();

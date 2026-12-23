@@ -414,7 +414,7 @@ final class TrackSavedFirstTest extends TestCase {
         self::assertSame(array('payment-track-2'), $this->saved()['completed_with']);
     }
 
-    /** A full queue keeps its tracks: the proven one is recorded without a place in it. */
+    /** A full queue keeps its tracks: the proven one stands beside them while it is recorded. */
     public function test_a_proven_track_never_drops_a_queued_one(): void {
         $this->fresh_store(false);
         $this->charge_again('attempt-2');
@@ -427,7 +427,7 @@ final class TrackSavedFirstTest extends TestCase {
         $saves = \SUPCheckout_Test_Lost_Callback_Order::$saves;
         $this->notify('track-1', 'attempt-1');
 
-        self::assertSame(4, \SUPCheckout_Test_Lost_Callback_Order::$saves - $saves, 'one less: the queue is not saved');
+        self::assertSame(6, \SUPCheckout_Test_Lost_Callback_Order::$saves - $saves, 'as with an empty queue');
         self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
         self::assertSame($queue, $this->saved()['meta'][self::QUEUE]);
         self::assertSame(array(), $this->saved()['notes']);
@@ -446,15 +446,19 @@ final class TrackSavedFirstTest extends TestCase {
         self::assertSame($queue, $this->saved()['meta'][self::QUEUE]);
     }
 
-    /** The check of the queue ends its own entry, together with the count of its runs. */
-    public function test_a_track_that_was_queued_before_is_left_to_its_own_check(): void {
+    /** A payment leaves the queue once it is recorded, whoever records it, and the last one takes the count of the runs with it. */
+    public function test_a_track_that_was_queued_before_leaves_when_its_notification_records_it(): void {
         $this->fresh_store(false);
         $this->charge_again('attempt-2');
         $this->notify('track-1', 'attempt-1');
-        $queue = $this->saved()['meta'][self::QUEUE];
+        $this->at(2);
+        $this->run_due_events();
+        $runs = '_simplixpay_upayments_secondary_attempt_v1';
+        self::assertSame(1, $this->saved()['meta'][$runs]);
         $this->captured('track-1', 'attempt-1');
         $this->notify('track-1', 'attempt-1');
-        self::assertSame($queue, $this->saved()['meta'][self::QUEUE]);
+        self::assertArrayNotHasKey(self::QUEUE, $this->saved()['meta']);
+        self::assertArrayNotHasKey($runs, $this->saved()['meta']);
 
         $this->at(60);
         $this->run_due_events();
