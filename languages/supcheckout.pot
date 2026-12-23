@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-23T04:38:57+00:00\n"
+"POT-Creation-Date: 2026-12-23T20:28:19+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -425,6 +425,7 @@ msgid "Your payment was not completed with UPayments."
 msgstr ""
 
 #: src/Gateway/Gateway.php:369
+#: src/Payment/CheckoutOrchestrator.php:1779
 msgid "Your order was cancelled."
 msgstr ""
 
@@ -730,7 +731,7 @@ msgstr ""
 #: src/Payment/CheckoutOrchestrator.php:1725
 #: src/Payment/CheckoutOrchestrator.php:1755
 #: src/Payment/CheckoutOrchestrator.php:1762
-#: src/Payment/CheckoutOrchestrator.php:1899
+#: src/Payment/CheckoutOrchestrator.php:1919
 msgid "Payment request could not be completed. Please try again."
 msgstr ""
 
@@ -797,158 +798,158 @@ msgid "Create payment response received."
 msgstr ""
 
 #. translators: %s: UPayments order ID of the payment request.
-#: src/Payment/CheckoutOrchestrator.php:1782
+#: src/Payment/CheckoutOrchestrator.php:1791
 #, php-format
 msgid "UPayments accepted a payment request (order ID %s) but returned no usable payment link, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment."
 msgstr ""
 
 #. translators: %s: UPayments order ID of the payment request.
-#: src/Payment/CheckoutOrchestrator.php:1892
+#: src/Payment/CheckoutOrchestrator.php:1912
 #, php-format
 msgid "UPayments accepted a payment request (order ID %s), but SUPCheckout could not record it because another process was updating the order, so the customer was asked to try again. Check the UPayments dashboard for a payment with this ID before you take another payment."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:408
+#: src/Payment/PaymentLifecycle.php:409
 msgid "SUPCheckout has not received a UPayments callback for this order. This is usual for an abandoned payment; if the customer reports paying, check the UPayments merchant dashboard before fulfilling the order."
-msgstr ""
-
-#. translators: %s: UPayments order ID of the payment request.
-#: src/Payment/PaymentLifecycle.php:720
-#, php-format
-msgid "SUPCheckout received no UPayments callback for a payment request on this order (order ID %s), and the automatic lookup returned a different payment. SUPCheckout did not use it and left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order."
 msgstr ""
 
 #. translators: %s: UPayments order ID of the payment request.
 #: src/Payment/PaymentLifecycle.php:723
 #, php-format
+msgid "SUPCheckout received no UPayments callback for a payment request on this order (order ID %s), and the automatic lookup returned a different payment. SUPCheckout did not use it and left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order."
+msgstr ""
+
+#. translators: %s: UPayments order ID of the payment request.
+#: src/Payment/PaymentLifecycle.php:726
+#, php-format
 msgid "SUPCheckout received no UPayments callback for a payment request on this order (order ID %s). The automatic lookup found a payment, but the details UPayments returned could not be used, so SUPCheckout left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1646
+#: src/Payment/PaymentLifecycle.php:1834
 msgid "SUPCheckout dropped some queued UPayments payment checks for this order; review the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1685
+#: src/Payment/PaymentLifecycle.php:1873
 #, php-format
 msgid "SUPCheckout for UPayments could not verify a callback for another payment attempt on this order (track %s). Check the UPayments merchant dashboard for a captured payment."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1694
+#: src/Payment/PaymentLifecycle.php:1882
 #, php-format
 msgid "UPayments still reports another payment attempt on this order (track %s) as not completed. SUPCheckout stopped checking it automatically; if the UPayments dashboard later shows it captured, review this order."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2019
+#: src/Payment/PaymentLifecycle.php:2413
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not apply it. Review the order against the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2022
+#: src/Payment/PaymentLifecycle.php:2416
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s) whose amount or currency no longer matches the order. SUPCheckout did not apply it. Review it in the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2036
+#: src/Payment/PaymentLifecycle.php:2430
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not mark the order paid. Review the order against the UPayments merchant dashboard before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2039
+#: src/Payment/PaymentLifecycle.php:2433
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose currency does not match the order currency. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2042
+#: src/Payment/PaymentLifecycle.php:2436
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose amount does not match the order total. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2128
+#: src/Payment/PaymentLifecycle.php:2522
 msgid "UPayments confirmed a captured payment for this order, but WooCommerce could not record it. SUPCheckout for UPayments will retry; if the order stays unpaid, review it manually."
 msgstr ""
 
 #. translators: %s: UPayments payment ID.
-#: src/Payment/PaymentLifecycle.php:2195
+#: src/Payment/PaymentLifecycle.php:2589
 #, php-format
 msgid "UPayments captured a payment (payment ID %s) for this order after its payment method was changed. SUPCheckout did not mark the order paid. Check whether the customer also paid another way, and refund in the UPayments merchant dashboard if so."
 msgstr ""
 
 #. translators: %s: UPayments payment ID.
-#: src/Payment/PaymentLifecycle.php:2198
+#: src/Payment/PaymentLifecycle.php:2592
 #, php-format
 msgid "UPayments captured a payment (payment ID %s) for this renewal order, but another order already has this payment. SUPCheckout did not mark this renewal order paid. Compare both orders with the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments payment ID of the extra capture.
-#: src/Payment/PaymentLifecycle.php:2201
+#: src/Payment/PaymentLifecycle.php:2595
 #, php-format
 msgid "UPayments captured an additional payment (payment ID %s) for this already-paid order. The customer may have been charged twice. Refund it in the UPayments merchant dashboard; SUPCheckout does not refund automatically."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2346
+#: src/Payment/PaymentLifecycle.php:2740
 msgid "UPayments took this automatic renewal payment although the order was already failed or cancelled, so the order is now paid. Check whether the customer also paid another way, and refund one of the payments if so."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2422
+#: src/Payment/PaymentLifecycle.php:2816
 #, php-format
 msgid "UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2448
+#: src/Payment/PaymentLifecycle.php:2842
 msgid "UPayments reports this payment as cancelled. The result is not final, so the order is marked as failed and SUPCheckout checks it again for a limited time."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2450
+#: src/Payment/PaymentLifecycle.php:2844
 msgid "UPayments reports this payment as not completed. The result is not final, so SUPCheckout checks it again for a limited time."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2452
+#: src/Payment/PaymentLifecycle.php:2846
 msgid "UPayments authenticated payment result is terminal failure."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2454
+#: src/Payment/PaymentLifecycle.php:2848
 msgid "UPayments authenticated payment result is cancelled."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2537
+#: src/Payment/PaymentLifecycle.php:2949
 msgid "SUPCheckout could not schedule the automatic UPayments payment check for this order. Verify the payment in the UPayments merchant dashboard before fulfilling it."
 msgstr ""
 
 #. translators: %s: UPayments payment result, for example Partially Captured.
-#: src/Payment/PaymentLifecycle.php:2564
+#: src/Payment/PaymentLifecycle.php:2976
 #, php-format
 msgid "UPayments reports a final result for this payment (%s) that SUPCheckout does not apply automatically. The order was not marked as paid. Review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2568
+#: src/Payment/PaymentLifecycle.php:2980
 msgid "UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created, but only while the order is still pending or failed. If the order is not paid by then, or its status changes first, review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2570
+#: src/Payment/PaymentLifecycle.php:2982
 msgid "SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2838
+#: src/Payment/PaymentLifecycle.php:3267
 msgid "Your payment was cancelled. You can try again when you are ready."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2847
+#: src/Payment/PaymentLifecycle.php:3276
 msgid "We are confirming your payment with UPayments. You will receive your order confirmation once it is verified."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2862
+#: src/Payment/PaymentLifecycle.php:3291
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr ""
 
-#: src/Payment/UnpaidOrderHold.php:122
+#: src/Payment/UnpaidOrderHold.php:123
 msgid "UPayments sent a notification for this order, but SUPCheckout could not check it with UPayments yet, so the customer may have paid. The order stays pending instead of being cancelled as unpaid, until UPayments answers or for at most 48 hours after the order was created. Check the API key and the Secret Key (HMAC) in the gateway settings, and look up this payment in the UPayments merchant dashboard."
 msgstr ""
 
