@@ -185,6 +185,7 @@ final class CredentialFollowUpTest extends TestCase {
         self::kept(52, 52, array('status' => 'cancelled'));
         // Its notification comes after the change, so it was asked about with the new keys.
         self::kept(53, 53, array('created' => self::START + 100), array(self::SWEPT => self::START + 200));
+        \SUPCheckout_Test_Lost_Callback_Order::create(54, 'attempt-54', array('created' => self::START + 100, 'meta' => array(self::TRACK => 'track-54', self::REQUESTED => 'attempt-54')));
         self::save_the_keys();
 
         self::assertSame(2, self::run_all());
@@ -203,7 +204,8 @@ final class CredentialFollowUpTest extends TestCase {
 
     #[DataProvider('refusals')]
     public function test_the_chain_ends_when_the_keys_are_still_wrong(int $code, string $message, int $requests, int $runs): void {
-        self::kept(1, 24);
+        self::kept(1, 12);
+        self::renewals(13, 24);
         self::answer($code, $message);
         self::save_the_keys();
 
