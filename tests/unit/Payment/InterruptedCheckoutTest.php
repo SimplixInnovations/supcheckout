@@ -266,6 +266,22 @@ final class InterruptedCheckoutTest extends TestCase {
             self::assertSame(array(), $GLOBALS['supcheckout_test_subscription_presentation']['notices'], $status);
             self::assertSame($status, \wc_get_order(self::ID)->get_status());
         }
+
+        // The payment that is recorded has its plan already; a second one is only noted.
+        $this->new_order('old', false, false);
+        $this->start_payment('first', 'monthly');
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['status'] = 'processing';
+        $this->start_payment('late', 'one_time');
+        self::assertNull(AttemptPlan::of(\wc_get_order(self::ID), 'late'));
+    }
+
+    /** A store without subscriptions never needs the plan of an attempt. */
+    public function test_an_order_without_a_plan_that_is_cancelled_meanwhile_stores_none(): void {
+        $this->new_order('old', false, false);
+        \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['status'] = 'cancelled';
+
+        self::assertSame('failure', $this->start_payment('late', null)['result']);
+        self::assertSame('', \wc_get_order(self::ID)->get_meta(AttemptPlan::META));
     }
 
     /** Before an order had its first attempt there is nothing to protect, so nothing is saved more. */

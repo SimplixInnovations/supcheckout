@@ -244,6 +244,67 @@ final class AskedTrackTest extends TestCase {
         self::assertSame(array('track-1'), $asked);
     }
 
+    /** Another plugin deletes the order while its payment is recorded, and fails. */
+    public function test_an_order_that_is_deleted_while_it_is_paid_stays_deleted(): void {
+        $ask = $this->prepare('notification');
+        $this->captured('track-1', 'attempt-1');
+        \SUPCheckout_Test_Lost_Callback_Order::$on_complete = function () {
+            $this->meanwhile('notification', 'deleted', 1);
+            \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = \SUPCheckout_Test_Lost_Callback_Order::$saves + 1;
+            throw new \RuntimeException('a hook failed');
+        };
+        $ask();
+
+        self::assertArrayNotHasKey(self::ID, \SUPCheckout_Test_Lost_Callback_Order::$saved);
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** What keeps a track in the queue: everything that is no word of UPayments about the payment. */
+    public function test_a_queued_track_stays_until_upayments_has_settled_it(): void {
+        $is_open = new \ReflectionMethod(PaymentLifecycle::class, 'is_secondary_open');
+        foreach (array('unexpected_http_403', 'unexpected_http_500', 'unexpected_http_401', 'credentials_missing', 'status_url_invalid', 'local_preflight_failed', 'unknown_attempt', 'secondary_pending', 'binding_changed_under_lock') as $reason) {
+            self::assertTrue($is_open->invoke(null, array('state' => 'unchanged', 'reason' => $reason)), $reason);
+        }
+        foreach (array('captured', 'refunded', 'gateway_changed', 'duplicate_capture', 'secondary_not_captured', 'binding_amount', 'binding_track_id', 'invalid_request') as $reason) {
+            self::assertFalse($is_open->invoke(null, array('state' => 'unchanged', 'reason' => $reason)), $reason);
+        }
+
+        // And the queue asks that question: HTTP 403 leaves the track and its next check.
+        $ask = $this->prepare('queue check');
+        $GLOBALS['supcheckout_test_http_response'] = array('response' => array('code' => 403), 'body' => '');
+        $ask();
+        self::assertSame(array('track-1'), $this->queued_tracks());
+        self::assertCount(1, $GLOBALS['supcheckout_test_cron']);
+    }
+
+    /** The customer pays a second page while the lookup of the payment session finds the first payment. */
+    public function test_a_notification_that_comes_during_the_lookup_is_not_lost(): void {
+        $ask = $this->prepare('session lookup');
+        $this->captured('track-1', 'attempt-1');
+        $upayments = $GLOBALS['supcheckout_test_http_response'];
+        $GLOBALS['supcheckout_test_http_response'] = function ($url) use ($upayments) {
+            $response = $upayments($url);
+            if (strpos($url, '?session_id=') !== false) {
+                $before = $this->saved();
+                $this->notify('track-2', 'attempt-1');
+                self::assertSame('track-2', $this->saved()['meta'][self::UNVERIFIED]);
+                \SUPCheckout_Test_Lost_Callback_Order::remember(self::ID, $before);
+            }
+            return $response;
+        };
+        $ask();
+        \SUPCheckout_Test_Lost_Callback_Order::end_process();
+        $this->captured('track-2', 'attempt-1');
+        for ($round = 1; $round <= 10; $round++) {
+            $this->at(60 + 10 * $round);
+            $this->run_due_events();
+        }
+
+        $saved = $this->saved();
+        self::assertCount(1, $saved['completed_with']);
+        self::assertSame(1, substr_count(implode(' | ', $saved['notes']), 'payment ID payment-track-'));
+    }
+
     /** A stored total that cannot be read for a moment says nothing about the payment. */
     public function test_an_unreadable_total_does_not_settle_a_track(): void {
         $this->run_cell('notification', 'new attempt, and the stored total cannot be read', 'CAPTURED', 1);
@@ -407,7 +468,9 @@ final class AskedTrackTest extends TestCase {
             if ($answer === 'another amount') {
                 $response['body'] = str_replace('10.000', '9.000', $response['body']);
             }
+            $before = $this->saved();
             $this->meanwhile($path, $event, $save);
+            \SUPCheckout_Test_Lost_Callback_Order::remember(self::ID, $before);
             return $response;
         };
         try {
@@ -416,6 +479,7 @@ final class AskedTrackTest extends TestCase {
             // WP-Cron: the process ends, and its event is gone.
             self::assertSame('a hook failed', $e->getMessage());
         }
+        \SUPCheckout_Test_Lost_Callback_Order::end_process();
         self::assertTrue($is_asked, "$path, $event, $answer: UPayments was asked");
         $this->scheduled_after_answer = array_keys($GLOBALS['supcheckout_test_cron']);
         $this->meta_after_answer = \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'] ?? array();

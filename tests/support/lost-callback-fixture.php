@@ -38,6 +38,8 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     public static $refuse_save = array();
     /** @var bool Whether another plugin stops every save that would change the status of an order. */
     public static $refuse_status = false;
+    /** @var array{id:int,state:array<string,mixed>,saves:int}|null An order as this process has read it before. */
+    private static $memory = null;
     /** @var bool Whether add_order_note() throws, as a failing comment hook does. */
     public static $notes_throw = false;
 
@@ -64,13 +66,34 @@ final class SUPCheckout_Test_Lost_Callback_Order {
         $GLOBALS['supcheckout_test_subscription_presentation']['meta'][$id]['_order_total'] = '10.000';
     }
 
+    /** Another process has changed the order, but WooCommerce remembers it as it was. */
+    public static function remember($id, array $state) {
+        $GLOBALS['supcheckout_test_cache_deletes'] = array();
+        self::$memory = array('id' => $id, 'state' => $state, 'saves' => self::$saves);
+    }
+
+    /** The next process remembers nothing. */
+    public static function end_process() { self::$memory = null; }
+
+    /** What WooCommerce remembers until this process forgets the order or saves it. */
+    public static function remembered($id) {
+        if (self::$memory === null || self::$memory['id'] !== (int) $id) {
+            return null;
+        }
+        if (self::$memory['saves'] !== self::$saves || in_array(array((int) $id, 'posts'), $GLOBALS['supcheckout_test_cache_deletes'], true)) {
+            self::$memory = null;
+            return null;
+        }
+        return self::$memory['state'];
+    }
+
     /** A merchant changes the total of a saved order. */
     public static function change_total($id, $total) {
         self::$saved[$id]['total'] = $total;
         $GLOBALS['supcheckout_test_subscription_presentation']['meta'][$id]['_order_total'] = $total;
     }
 
-    public function __construct($id) { $this->loaded = $this->state = self::$saved[$id]; }
+    public function __construct($id) { $this->loaded = $this->state = self::remembered($id) ?? self::$saved[$id]; }
 
     public function get_id() { return $this->state['id']; }
     public function get_status() { return $this->state['status']; }
@@ -213,9 +236,9 @@ final class SUPCheckout_Test_Lost_Callback_Order {
     }
 }
 
-/** The order list wc_get_order() reads (supcheckout_test_status_orders), always a fresh object. */
+/** The order list wc_get_order() reads (supcheckout_test_status_orders), a fresh object unless the order is remembered. */
 final class SUPCheckout_Test_Lost_Callback_Store implements ArrayAccess {
-    public function offsetExists($id): bool { return isset(SUPCheckout_Test_Lost_Callback_Order::$saved[$id]); }
+    public function offsetExists($id): bool { return SUPCheckout_Test_Lost_Callback_Order::remembered($id) !== null || isset(SUPCheckout_Test_Lost_Callback_Order::$saved[$id]); }
     public function offsetGet($id): mixed { return new SUPCheckout_Test_Lost_Callback_Order($id); }
     public function offsetSet($id, $order): void { throw new LogicException('use create()'); }
     public function offsetUnset($id): void { unset(SUPCheckout_Test_Lost_Callback_Order::$saved[$id]); }
@@ -268,6 +291,7 @@ function supcheckout_test_reset_lost_callback() {
     supcheckout_test_reset_wp_options();
     supcheckout_test_reset_wp_http();
     SUPCheckout_Test_Lost_Callback_Order::$saved = array();
+    SUPCheckout_Test_Lost_Callback_Order::end_process();
     SUPCheckout_Test_Lost_Callback_Order::$on_complete = null;
     SUPCheckout_Test_Lost_Callback_Order::$notes_throw = false;
     SUPCheckout_Test_Lost_Callback_Order::$saves_left = null;
