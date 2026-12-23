@@ -9,7 +9,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-23T03:07:57+00:00\n"
+"POT-Creation-Date: 2026-12-23T04:38:57+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: supcheckout\n"
@@ -824,127 +824,127 @@ msgstr ""
 msgid "SUPCheckout received no UPayments callback for a payment request on this order (order ID %s). The automatic lookup found a payment, but the details UPayments returned could not be used, so SUPCheckout left the order status unchanged. Review this payment request in the UPayments merchant dashboard before fulfilling the order."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:1640
+#: src/Payment/PaymentLifecycle.php:1646
 msgid "SUPCheckout dropped some queued UPayments payment checks for this order; review the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1679
+#: src/Payment/PaymentLifecycle.php:1685
 #, php-format
 msgid "SUPCheckout for UPayments could not verify a callback for another payment attempt on this order (track %s). Check the UPayments merchant dashboard for a captured payment."
 msgstr ""
 
 #. translators: %s: comma-separated UPayments track IDs.
-#: src/Payment/PaymentLifecycle.php:1688
+#: src/Payment/PaymentLifecycle.php:1694
 #, php-format
 msgid "UPayments still reports another payment attempt on this order (track %s) as not completed. SUPCheckout stopped checking it automatically; if the UPayments dashboard later shows it captured, review this order."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2013
+#: src/Payment/PaymentLifecycle.php:2019
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not apply it. Review the order against the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2016
+#: src/Payment/PaymentLifecycle.php:2022
 #, php-format
 msgid "UPayments reported a transaction for another payment attempt on this order (track %s) whose amount or currency no longer matches the order. SUPCheckout did not apply it. Review it in the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2030
+#: src/Payment/PaymentLifecycle.php:2036
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s), but a plugin changes the order total WooCommerce reports, so SUPCheckout could not confirm the payment amount and did not mark the order paid. Review the order against the UPayments merchant dashboard before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2033
+#: src/Payment/PaymentLifecycle.php:2039
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose currency does not match the order currency. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2036
+#: src/Payment/PaymentLifecycle.php:2042
 #, php-format
 msgid "UPayments reported a transaction for this order (track %s) whose amount does not match the order total. SUPCheckout did not mark the order paid. Check it in the UPayments merchant dashboard; if it shows as captured, review this order before fulfilling it or refunding the payment."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2122
+#: src/Payment/PaymentLifecycle.php:2128
 msgid "UPayments confirmed a captured payment for this order, but WooCommerce could not record it. SUPCheckout for UPayments will retry; if the order stays unpaid, review it manually."
 msgstr ""
 
 #. translators: %s: UPayments payment ID.
-#: src/Payment/PaymentLifecycle.php:2189
+#: src/Payment/PaymentLifecycle.php:2195
 #, php-format
 msgid "UPayments captured a payment (payment ID %s) for this order after its payment method was changed. SUPCheckout did not mark the order paid. Check whether the customer also paid another way, and refund in the UPayments merchant dashboard if so."
 msgstr ""
 
 #. translators: %s: UPayments payment ID.
-#: src/Payment/PaymentLifecycle.php:2192
+#: src/Payment/PaymentLifecycle.php:2198
 #, php-format
 msgid "UPayments captured a payment (payment ID %s) for this renewal order, but another order already has this payment. SUPCheckout did not mark this renewal order paid. Compare both orders with the UPayments merchant dashboard."
 msgstr ""
 
 #. translators: %s: UPayments payment ID of the extra capture.
-#: src/Payment/PaymentLifecycle.php:2195
+#: src/Payment/PaymentLifecycle.php:2201
 #, php-format
 msgid "UPayments captured an additional payment (payment ID %s) for this already-paid order. The customer may have been charged twice. Refund it in the UPayments merchant dashboard; SUPCheckout does not refund automatically."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2340
+#: src/Payment/PaymentLifecycle.php:2346
 msgid "UPayments took this automatic renewal payment although the order was already failed or cancelled, so the order is now paid. Check whether the customer also paid another way, and refund one of the payments if so."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Payment/PaymentLifecycle.php:2416
+#: src/Payment/PaymentLifecycle.php:2422
 #, php-format
 msgid "UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2442
+#: src/Payment/PaymentLifecycle.php:2448
 msgid "UPayments reports this payment as cancelled. The result is not final, so the order is marked as failed and SUPCheckout checks it again for a limited time."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2444
+#: src/Payment/PaymentLifecycle.php:2450
 msgid "UPayments reports this payment as not completed. The result is not final, so SUPCheckout checks it again for a limited time."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2446
+#: src/Payment/PaymentLifecycle.php:2452
 msgid "UPayments authenticated payment result is terminal failure."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2448
+#: src/Payment/PaymentLifecycle.php:2454
 msgid "UPayments authenticated payment result is cancelled."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2531
+#: src/Payment/PaymentLifecycle.php:2537
 msgid "SUPCheckout could not schedule the automatic UPayments payment check for this order. Verify the payment in the UPayments merchant dashboard before fulfilling it."
 msgstr ""
 
 #. translators: %s: UPayments payment result, for example Partially Captured.
-#: src/Payment/PaymentLifecycle.php:2558
+#: src/Payment/PaymentLifecycle.php:2564
 #, php-format
 msgid "UPayments reports a final result for this payment (%s) that SUPCheckout does not apply automatically. The order was not marked as paid. Review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2562
+#: src/Payment/PaymentLifecycle.php:2568
 msgid "UPayments has not confirmed a final result for this payment yet. SUPCheckout keeps checking it automatically until 48 hours after the order was created, but only while the order is still pending or failed. If the order is not paid by then, or its status changes first, review it in the UPayments merchant dashboard."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2564
+#: src/Payment/PaymentLifecycle.php:2570
 msgid "SUPCheckout for UPayments reconciliation exhausted without authoritative terminal payment state. Manual review is required."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2832
+#: src/Payment/PaymentLifecycle.php:2838
 msgid "Your payment was cancelled. You can try again when you are ready."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2841
+#: src/Payment/PaymentLifecycle.php:2847
 msgid "We are confirming your payment with UPayments. You will receive your order confirmation once it is verified."
 msgstr ""
 
-#: src/Payment/PaymentLifecycle.php:2856
+#: src/Payment/PaymentLifecycle.php:2862
 msgid "Your payment was not completed. Please try again or choose another payment method."
 msgstr ""
 
@@ -1424,7 +1424,7 @@ msgstr ""
 msgid "An automatic renewal (billing period from %1$s) was closed by hand without a payment, after a check of the UPayments dashboard. SUPCheckout sends no automatic charge before %2$s."
 msgstr ""
 
-#: src/Subscription/RenewalReview.php:219
+#: src/Subscription/RenewalReview.php:220
 msgid "Closed by hand without a payment."
 msgstr ""
 
@@ -1555,25 +1555,25 @@ msgid "UPayments did not confirm this: it gave no clear answer about the charge,
 msgstr ""
 
 #. translators: 1: amount, 2: currency code, 3: UPayments payment ID, 4: UPayments track ID, 5: order ID.
-#: src/Subscription/RenewalSettlement.php:358
+#: src/Subscription/RenewalSettlement.php:377
 #, php-format
 msgid "UPayments took an automatic renewal payment of %1$s %2$s (payment ID %3$s, track ID %4$s), but SUPCheckout could not record it completely on renewal order #%5$s. The period counts as paid and is not charged again. If that order still exists, check it and do not create a second one. If it was deleted, create an order for it yourself, or refund the payment in the UPayments dashboard."
 msgstr ""
 
 #. translators: %s: UPayments track ID.
-#: src/Subscription/RenewalSettlement.php:426
+#: src/Subscription/RenewalSettlement.php:445
 #, php-format
 msgid "UPayments did not take an automatic renewal payment (track ID %s), so this period is not paid. SUPCheckout does not charge it again. Collect it manually or send the customer a payment link. The next automatic renewal is for the next period."
 msgstr ""
 
 #. translators: %s: order ID.
-#: src/Subscription/RenewalSettlement.php:546
+#: src/Subscription/RenewalSettlement.php:565
 #, php-format
 msgid "An automatic renewal charge was checked by hand (renewal order #%s). UPayments confirms that it was paid."
 msgstr ""
 
 #. translators: %s: order ID.
-#: src/Subscription/RenewalSettlement.php:548
+#: src/Subscription/RenewalSettlement.php:567
 #, php-format
 msgid "An automatic renewal charge was checked by hand (renewal order #%s). UPayments confirms that it was not paid."
 msgstr ""
@@ -1672,70 +1672,76 @@ msgstr ""
 msgid "No cache answered the payment callback test request."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:241
-msgid "Notification signatures can be judged only while UPayments accepts the requests SUPCheckout sends. See the Secret Key (HMAC) check and any notice about a rejected signature."
-msgstr ""
-
-#: src/Takeover/Onboarding/Checks.php:245
-msgid "The signature of recent payment notifications could not be confirmed. The Secret Key (HMAC) SUPCheckout uses works: UPayments accepted it when SUPCheckout checked these payments. This warning alone needs no change for payments to work. A proxy or firewall that changes the address or content of a request can be the cause."
+#. translators: %s: date and time in UTC, for example 2026-12-23 14:05.
+#: src/Takeover/Onboarding/Checks.php:243
+#, php-format
+msgid "UPayments refused the signature of a request from SUPCheckout on %s UTC, and this check does not know whether it accepts them now. Notification signatures can be judged once it does."
 msgstr ""
 
 #: src/Takeover/Onboarding/Checks.php:249
+msgid "Notification signatures can be judged only while UPayments accepts the requests SUPCheckout sends. See the Secret Key (HMAC) check and any notice about a rejected signature."
+msgstr ""
+
+#: src/Takeover/Onboarding/Checks.php:253
+msgid "The signature of recent payment notifications could not be confirmed. The Secret Key (HMAC) SUPCheckout uses works: UPayments accepted it when SUPCheckout checked these payments. This warning alone needs no change for payments to work. A proxy or firewall that changes the address or content of a request can be the cause."
+msgstr ""
+
+#: src/Takeover/Onboarding/Checks.php:257
 msgid "A notification arrived with a signature in a format SUPCheckout does not know yet. This does not affect payments."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:256
+#: src/Takeover/Onboarding/Checks.php:264
 msgid "No UPayments notification with a confirmed signature has been seen yet. This is only information; there is nothing to do."
 msgstr ""
 
 #. translators: %s: date and time in UTC, for example 2026-12-23 14:05.
-#: src/Takeover/Onboarding/Checks.php:259
+#: src/Takeover/Onboarding/Checks.php:267
 #, php-format
 msgid "The last UPayments notification with a valid signature arrived on %s UTC."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:303
+#: src/Takeover/Onboarding/Checks.php:312
 msgid "The store currency is supported by UPayments."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:307
+#: src/Takeover/Onboarding/Checks.php:316
 #: src/Takeover/Preflight.php:535
 msgid "The store currency is not supported by UPayments. Switch the store to a supported currency first."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:338
+#: src/Takeover/Onboarding/Checks.php:347
 msgid "A WooCommerce Multilingual secondary currency is not supported by UPayments. Orders in it cannot be paid with SUPCheckout; SUPCheckout does not change the multicurrency settings."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:348
+#: src/Takeover/Onboarding/Checks.php:357
 msgid "A multi-merchant charge is a fixed amount and WooCommerce Multilingual multi-currency is on. The fixed amount is sent in the currency of each order, without conversion, so the commission differs by the exchange rate in another currency. Use a percentage charge, or check the amounts for each currency; SUPCheckout does not change the settings."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:434
+#: src/Takeover/Onboarding/Checks.php:443
 msgid "Every supported currency shows no more decimals than it allows."
 msgstr ""
 
 #. translators: 1: ISO 4217 currency code, 2: configured price decimals, 3: decimals the currency allows.
-#: src/Takeover/Onboarding/Checks.php:442
+#: src/Takeover/Onboarding/Checks.php:451
 #, php-format
 msgid "%1$s is set to %2$d price decimals but allows only %3$d. SUPCheckout refuses a payment whose total uses the extra decimals, before UPayments is called. Set each listed currency to its allowed decimals in the WooCommerce or WooCommerce Multilingual currency settings; SUPCheckout does not change them."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:491
+#: src/Takeover/Onboarding/Checks.php:500
 msgid "The WooCommerce Multilingual gateway settings do not have the shape SUPCheckout knows, so they were not checked. Review the payment gateway settings for each currency by hand."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:503
+#: src/Takeover/Onboarding/Checks.php:512
 msgid "WooCommerce Multilingual gateway settings name only the previous UPayments gateway ID. Review the per-currency and location settings and add SUPCheckout; SUPCheckout does not change them."
 msgstr ""
 
 #. translators: 1: a WPML string name such as supcheckout_gateway_description, 2: a language code, 3: the WPML string domain admin_texts_woocommerce_gateways.
-#: src/Takeover/Onboarding/Checks.php:510
+#: src/Takeover/Onboarding/Checks.php:519
 #, php-format
 msgid "WPML String Translation has translations of the previous UPayments gateway text that the SUPCheckout gateway text lacks, for example %1$s in %2$s. Once the gateway uses the SUPCheckout ID, shoppers in those languages see the untranslated text. Translate each listed string in WPML > String Translation, domain %3$s; SUPCheckout does not copy translations."
 msgstr ""
 
-#: src/Takeover/Onboarding/Checks.php:519
+#: src/Takeover/Onboarding/Checks.php:528
 msgid "No multilingual gateway setting needs attention."
 msgstr ""
 
