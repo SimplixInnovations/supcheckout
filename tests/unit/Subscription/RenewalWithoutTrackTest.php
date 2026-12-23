@@ -118,6 +118,26 @@ final class RenewalWithoutTrackTest extends TestCase {
         self::assertSame(RenewalReview::CLOSED_UNCONFIRMED, self::close());
     }
 
+    /** The answer was not recorded, so closing stops also when the other process has ended by then. */
+    public function test_closing_stops_when_the_other_process_ends_right_after_the_check(): void {
+        self::charged('held');
+        self::answer_while_another_process_has_the_order('CAPTURED', true);
+        $GLOBALS['supcheckout_test_get_option_filter'] = static function ($name, $value) {
+            if (strpos((string) $name, 'lock') !== false && $value !== false && $value !== null) {
+                unset($GLOBALS['supcheckout_test_options'][$name]);
+                $GLOBALS['supcheckout_test_get_option_filter'] = null;
+            }
+            return $value;
+        };
+
+        self::assertSame(RenewalReview::GONE, self::close());
+        self::assertNull($GLOBALS['supcheckout_test_get_option_filter'], 'the order is free again');
+        self::assertSame(array('held', 'result_unknown', 'on-hold'), self::now());
+
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        self::assertSame(RenewalReview::PAID, self::close());
+    }
+
     /** The automatic job holds it as unknown, as it always did. */
     public function test_the_job_never_holds_an_unproven_payment_as_paid(): void {
         self::charged('dispatching');
@@ -127,6 +147,20 @@ final class RenewalWithoutTrackTest extends TestCase {
 
         self::assertSame(array('held', 'result_unknown', 'on-hold'), self::now());
         self::assertStringNotContainsString('was paid', implode(' ', \supcheckout_test_notes(self::PARENT)));
+    }
+
+    /** Nor when the payment is final and the order cannot be saved: the merchant is told, and can check again. */
+    public function test_the_job_holds_a_final_payment_without_a_track_as_unknown(): void {
+        self::charged('dispatching');
+        \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
+        \WC_Order::$refuse_save = self::RENEWAL;
+
+        \supcheckout_test_settle();
+
+        self::assertSame(array('held', 'result_unknown', 'on-hold'), self::now());
+        self::assertSame(RenewalReview::NOT_SAVED, self::close());
+        self::save_the_order_again();
+        self::assertSame(RenewalReview::PAID, self::close());
     }
 
     /** @param bool $throws An Error, which WooCommerce does not catch, instead of an Exception, which it does. */
@@ -188,6 +222,23 @@ final class RenewalWithoutTrackTest extends TestCase {
         self::assertSame(RenewalReview::NOT_FINAL, self::check());
         self::assertSame(array('held', 'result_unknown', 'on-hold'), self::now());
         self::assertSame(RenewalReview::PARTLY_CLOSED_UNCONFIRMED, self::close());
+    }
+
+    /** @return array<string, array{0: string, 1: bool, 2: string}> Result, final, and the order's status. */
+    public static function no_final_payments(): array {
+        return array('a final decline' => array('NOT CAPTURED', true, 'on-hold'), 'a capture that is not final, on an order set to Processing by hand' => array('CAPTURED', false, 'processing'));
+    }
+
+    /** Only a final capture that cannot be saved is told as a payment. */
+    #[DataProvider('no_final_payments')]
+    public function test_nothing_else_is_told_as_a_payment_that_could_not_be_saved(string $result, bool $final, string $status): void {
+        self::charged('held');
+        \WC_Order::$saved[self::RENEWAL]['status'] = $status;
+        \supcheckout_test_status($result, $final, array('track_id' => 'track-1'));
+        self::refuse_to_save_the_order(false);
+
+        self::assertSame(RenewalReview::NOT_FINAL, self::check());
+        self::assertSame(array('held', 'result_unknown', $status), self::now());
     }
 
     /** A notification of an ordinary order goes on as before when nothing can be saved on it. */

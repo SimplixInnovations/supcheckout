@@ -2048,7 +2048,23 @@
         "function": "as_unschedule_all_actions",
         "hook": "supcheckout_reconciliation_sweep",
         "group": "supcheckout",
+        "args": "[0:expr(self::CREDENTIALS_REST)]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_unschedule_all_actions",
+        "hook": "supcheckout_reconciliation_sweep",
+        "group": "supcheckout",
         "args": "[0:expr(self::LOOKUPS_ONLY)]",
+        "contexts": "static"
+    },
+    {
+        "kind": "schedule_reference",
+        "function": "as_unschedule_all_actions",
+        "hook": "supcheckout_reconciliation_sweep",
+        "group": "supcheckout",
+        "args": "[0:mixed]",
         "contexts": "static"
     },
     {
