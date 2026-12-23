@@ -569,7 +569,7 @@ final class KeptNotificationTest extends TestCase {
         return $cases;
     }
 
-    /** Every step is an hour after the last, so WP-Cron's few re-checks are over by then. */
+    /** Every step is an hour after the last. */
     #[DataProvider('wrong_credentials')]
     public function test_a_payment_whose_check_was_refused_with_401_is_paid_once_after_the_correction(string $wrong, array $steps): void {
         \SUPCheckout_Test_Lost_Callback_Order::create(42, 'attempt-42', array('created' => self::START - 600));

@@ -427,8 +427,6 @@ function supcheckout_matrix_live_wrong_api_key() {
     supcheckout_cert_assert(supcheckout_matrix_live_callback($order, $track)['code'] === 200, 'the notification is answered although UPayments refuses the API key');
     supcheckout_cert_assert(supcheckout_matrix_counter(SUPCHECKOUT_MATRIX_CALLS, $route) === 1, 'UPayments was asked once and refused the key');
     supcheckout_matrix_flush();
-    // The few re-checks after a refusal end within minutes, long before the unpaid-order job.
-    wp_clear_scheduled_hook(Keys::cron_hook('simplixpay_upayments_reconcile_order'), array($id));
     supcheckout_matrix_live_assert_held($id);
 
     supcheckout_matrix_fixtures(array($route => supcheckout_matrix_captured_status(wc_get_order($id), $track, 'matrix-wrong-key-pay')));

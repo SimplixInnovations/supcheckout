@@ -35,11 +35,13 @@
  *                     `run --yes` refuses and changes nothing;
  *   live_no_key       after the administrator deactivated the official plugin: SUPCheckout
  *                     runs under the old names, is not offered, and keeps a notification;
+ *                     WooCommerce's unpaid-order job leaves that order pending;
  *   live_save_key     the key saved through the WooCommerce settings form, in which nothing
  *                     else changes but what the form normalizes;
  *   live_key_saved    the check that the save scheduled settles the kept notification although
- *                     an hourly check ran without the key, and a new order gets a signed Charge
- *                     under the old names;
+ *                     an hourly check ran without the key; the same for a payment whose check
+ *                     was refused because of a wrong API key; and a new order gets a signed
+ *                     Charge under the old names;
  *   live_reactivated  the administrator changed their mind: the official plugin is back;
  *   live_ready        official plugin inactive again: preflight blocks nothing.
  *   Then the official cells' own run, verify, webhook, rollback and rolled_back, and
