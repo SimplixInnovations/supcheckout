@@ -20,16 +20,35 @@ if (is_string($requested_storage) && $requested_storage !== '') {
     supcheckout_cert_assert(($requested_storage === 'hpos') === $is_hpos, 'the active order storage is ' . $requested_storage);
 }
 
-// Writes that still reach the database; null for all of them.
+// Writes that still reach the database; null for all of them. Locks, rate limits, cache versions,
+// the date of the last change and the details of a note are not counted: a stop before or after
+// one of them leaves the same payment behind. After the stop they are dropped like all others.
 $writes_left = null;
-add_filter('query', static function ($query) use (&$writes_left) {
-    if ($writes_left === null || !preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $query)) {
+// After how many of these writes another process does its work, and the work; null for never.
+// The order lock counts here: before it is taken, the other process can record its payment.
+$meanwhile = null;
+$uncounted = '/commentmeta`|`comment_count`|_transient_|order_lock_v1_|upay_status_v1_|status_gate_v1_|reserved_stock|^\s*INSERT INTO \S+ \( `date_updated_gmt`, `id`, `type` \)/';
+add_filter('query', static function ($query) use (&$writes_left, &$meanwhile, $uncounted) {
+    if (($writes_left === null && $meanwhile === null) || !preg_match('/^\s*(INSERT|UPDATE|DELETE|REPLACE)\b/i', $query)) {
         return $query;
     }
     if ($writes_left === 0) {
         return 'SELECT 1';
     }
-    $writes_left--;
+    if (preg_match($uncounted, $query) && ($meanwhile === null || strpos($query, 'order_lock_v1_') === false)) {
+        return $query;
+    }
+    if ($writes_left !== null) {
+        $writes_left--;
+    } elseif ($meanwhile[0]-- === 0) {
+        $other_process = $meanwhile[1];
+        $meanwhile = null;
+        // Its own memory. What this process has read before stays as it was.
+        $memory = clone $GLOBALS['wp_object_cache'];
+        wp_cache_flush();
+        $other_process();
+        $GLOBALS['wp_object_cache'] = $memory;
+    }
     return $query;
 }, PHP_INT_MAX);
 
@@ -69,7 +88,8 @@ $new_request = static function () use (&$writes_left) {
     TakeoverState::flush_cache();
 };
 $new_order = static function () use ($gateway) {
-    $order = wc_create_order(array('status' => 'pending', 'created_via' => 'checkout'));
+    $order = new WC_Order();
+    $order->set_created_via('checkout');
     $fee = new WC_Order_Item_Fee();
     $fee->set_name('Interrupted payment');
     $fee->set_total('10');
@@ -197,7 +217,7 @@ foreach ($cases as $name => $prepare) {
             break;
         }
     }
-    supcheckout_cert_assert($kept_at !== null && $stops > $kept_at + 5, $name . ': recorded once after a stop at any of ' . ($stops - (int) $kept_at) . ' points');
+    supcheckout_cert_assert($kept_at !== null && $stops >= $kept_at + 2, $name . ': recorded once after a stop at any of ' . ($stops - (int) $kept_at) . ' points');
 }
 
 // The customer starts another payment, and the server stops while the order stores it. The page
@@ -270,8 +290,26 @@ foreach (array(array('monthly', 'one_time'), array('one_time', 'monthly'), array
         }
         $order->delete(true);
     }
-    supcheckout_cert_assert(!$was_stopped && $write > 10, $name . ': the earlier page can be paid after a stop at any of ' . $write . ' points');
+    supcheckout_cert_assert(!$was_stopped && $write > 7, $name . ': the earlier page can be paid after a stop at any of ' . $write . ' points');
 }
+
+/** The payment IDs that are recorded or noted once the checks without any person have run. */
+$known_later = static function ($order_id) use ($new_request, $run_events) {
+    for ($i = 0; $i < 2; $i++) {
+        $new_request();
+        $run_events($order_id);
+        $new_request();
+        ReconciliationSweep::run();
+        $new_request();
+        $run_events($order_id);
+    }
+    $new_request();
+    $notes = implode(' ', wp_list_pluck(wc_get_order_notes(array('order_id' => $order_id)), 'content'));
+    preg_match_all('/additional payment \(payment ID (\S+)\)/', $notes, $noted);
+    $known = array_filter(array_merge(array(wc_get_order($order_id)->get_transaction_id()), $noted[1]));
+    sort($known);
+    return $known;
+};
 
 // The customer paid two pages. The notification of the current attempt is kept, because UPayments
 // could not be asked about it, and then the payment of the earlier attempt is recorded. Wherever
@@ -294,20 +332,9 @@ for ($write = 0; $was_stopped && $write < 200; $write++) {
         $kept_at = $write;
     }
     $answers["current-$order_id"] = $transaction($order_id, "current-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
-    for ($i = 0; $i < 2; $i++) {
-        $run_events($order_id);
-        $new_request();
-        ReconciliationSweep::run();
-        $new_request();
-        $run_events($order_id);
-        $new_request();
-    }
-    $order = wc_get_order($order_id);
-    $notes = implode(' ', wp_list_pluck(wc_get_order_notes(array('order_id' => $order_id)), 'content'));
-    preg_match_all('/additional payment \(payment ID (\S+)\)/', $notes, $noted);
     // A stop before the earlier payment is kept leaves only the one of the current attempt.
-    $known = array_filter(array_merge(array($order->get_transaction_id()), $noted[1]));
-    sort($known);
+    $known = $known_later($order_id);
+    $order = wc_get_order($order_id);
     $both = array("payment-current-$order_id", "payment-earlier-$order_id");
     $is_right = $known === $both || ($kept_at === null && $known === array($both[0]));
     if (!$is_right || !$order->is_paid() || count($completed) > 1 || $is_kept_in_queue($order_id)
@@ -318,6 +345,57 @@ for ($write = 0; $was_stopped && $write < 200; $write++) {
     $order->delete(true);
 }
 supcheckout_cert_assert(!$was_stopped && $kept_at !== null && $write > $kept_at + 10, 'two payments: one recorded and the other noted once after a stop at any of ' . ($write - (int) $kept_at) . ' points');
+
+// Two payments on one page: another process handles the second notification between any two
+// writes of the first payment. UPayments answers it, but the order is locked.
+for ($write = 0; $write < 200; $write++) {
+    $new_request();
+    $order_id = $new_order();
+    $answers["first-$order_id"] = $transaction($order_id, "first-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
+    $second = $transaction($order_id, "second-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
+    $new_request();
+    $completed = array();
+    $meanwhile = array($write, static function () use ($order_id, $second, &$answers, $notify) {
+        $answers["second-$order_id"] = $second;
+        $notify($order_id, "second-$order_id", "attempt-2-$order_id");
+    });
+    $notify($order_id, "first-$order_id", "attempt-2-$order_id");
+    $was_too_late = $meanwhile !== null;
+    $meanwhile = null;
+    $known = $was_too_late ? array() : $known_later($order_id);
+    if (!$was_too_late && ($known !== array("payment-first-$order_id", "payment-second-$order_id") || count($completed) !== 1 || $is_kept_in_queue($order_id))) {
+        supcheckout_cert_assert(false, 'a second notification before write ' . $write . ': known ' . implode('/', $known) . ', completed ' . count($completed) . ' times');
+    }
+    wc_get_order($order_id)->delete(true);
+    if ($was_too_late) {
+        break;
+    }
+}
+supcheckout_cert_assert($write > 10 && $write < 200, 'a second notification before any of ' . $write . ' writes: one recorded and the other noted once');
+
+// The process of the second notification read the order before the payment was recorded and
+// writes only now, while WooCommerce still holds the order as this process saved it.
+$new_request();
+$order_id = $new_order();
+$answers["first-$order_id"] = $transaction($order_id, "first-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
+$write_late = static function ($order) use ($order_id, $is_hpos) {
+    global $wpdb;
+    if ($order->get_id() !== $order_id || !Keys::read_order_meta($order, '_upay_verified_capture')) {
+        return;
+    }
+    Keys::read_order_meta(wc_get_order($order_id), 'UPayments_order_id');
+    foreach (Keys::write_keys('_simplixpay_upayments_unverified_track_v1') as $key) {
+        // phpcs:ignore WordPress.DB -- another process, so no cache of this one is cleared; disposable certification database only
+        $wpdb->update($is_hpos ? $wpdb->prefix . 'wc_orders_meta' : $wpdb->postmeta, array('meta_value' => "second-$order_id"), array($is_hpos ? 'order_id' : 'post_id' => $order_id, 'meta_key' => $key));
+    }
+};
+$new_request();
+add_action('woocommerce_after_order_object_save', $write_late);
+$notify($order_id, "first-$order_id", "attempt-2-$order_id");
+remove_action('woocommerce_after_order_object_save', $write_late);
+$answers["second-$order_id"] = $transaction($order_id, "second-$order_id", "attempt-2-$order_id", 'CAPTURED', true);
+supcheckout_cert_assert($known_later($order_id) === array("payment-first-$order_id", "payment-second-$order_id"), 'a notification that WooCommerce does not know yet is read from the database');
+wc_get_order($order_id)->delete(true);
 
 // Another plugin refuses only the save with the paid status. WooCommerce has sent its emails by
 // then, so nothing runs the payment a second time.
