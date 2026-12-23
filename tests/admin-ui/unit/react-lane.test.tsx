@@ -1,13 +1,13 @@
 /**
  * The component tests run on the React that each lane names: React 18.3.1
- * (WordPress 6.9 and 7.2 `wp-element`) by default, and React 19.3.0 under
+ * (WordPress 6.9 and 7.2 `wp-element`) by default, and React 19.3.1 under
  * `npm run test:unit:react19` (`SUP_REACT=19`).
  */
 import { isValidElement, version as reactVersion } from 'react';
 import { version as reactDomVersion } from 'react-dom';
 import { createElement } from '@wordpress/element';
 
-const expected = process.env.SUP_REACT === '19' ? '19.3.0' : '18.3.1';
+const expected = process.env.SUP_REACT === '19' ? '19.3.1' : '18.3.1';
 
 test( 'react and react-dom are the lane React', () => {
 	expect( reactVersion ).toBe( expected );
