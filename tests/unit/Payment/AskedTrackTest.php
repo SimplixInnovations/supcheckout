@@ -53,6 +53,9 @@ final class AskedTrackTest extends TestCase {
     /** @var array<int,string> */
     private $scheduled_after_answer = array();
 
+    /** @var array<string,mixed> */
+    private $meta_after_answer = array();
+
     public static function paths(): array {
         $names = array(
             'notification', 'return of the customer', '60-second check', '60-second check of an answered track',
@@ -148,6 +151,22 @@ final class AskedTrackTest extends TestCase {
             }
         }
         self::assertSame(array(), $wrong);
+    }
+
+    /** A full queue drops a payment that UPayments reported as pending before one it did not answer about. */
+    public function test_the_track_moves_to_the_queue_at_once_and_with_its_reason(): void {
+        $reasons = array('no answer' => 'retry', 'CAPTURED' => 'retry', 'pending' => 'pending', 'decline that is not final' => 'pending');
+        foreach (array('new attempt', 'payment method changed') as $event) {
+            foreach ($reasons as $answer => $kind) {
+                $this->run_cell('notification', $event, $answer, 1);
+                $meta = $this->meta_after_answer;
+                self::assertSame(array(array('track-1', $kind)), array_map(static function ($entry) {
+                    return array($entry['track'], $entry['kind']);
+                }, $meta[self::QUEUE] ?? array()), "$event, $answer");
+                self::assertArrayNotHasKey('_simplixpay_upayments_unverified_track_v1', $meta, "$event, $answer");
+                self::assertCount(1, $this->scheduled_after_answer, "$event, $answer");
+            }
+        }
     }
 
     /** Another process has settled the track during the request, so nothing is left to check. */
@@ -309,6 +328,7 @@ final class AskedTrackTest extends TestCase {
         }
         self::assertTrue($is_asked, "$path, $event, $answer: UPayments was asked");
         $this->scheduled_after_answer = array_keys($GLOBALS['supcheckout_test_cron']);
+        $this->meta_after_answer = \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'] ?? array();
         $was_thrown = $event === 'exception while saving'
             && \SUPCheckout_Test_Lost_Callback_Order::$saves >= \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save;
         \SUPCheckout_Test_Lost_Callback_Order::$throw_at_save = null;
