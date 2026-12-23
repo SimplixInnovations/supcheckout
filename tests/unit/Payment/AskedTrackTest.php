@@ -169,6 +169,15 @@ final class AskedTrackTest extends TestCase {
         }
     }
 
+    /** Another process still works on the order: the track is queued, and the cursors are not touched under its hands. */
+    public function test_a_busy_order_only_gets_the_track_into_its_queue(): void {
+        $this->run_cell('notification', 'new attempt, and its lock is busy', 'no answer', 1);
+
+        self::assertSame(array('track-1'), array_column($this->meta_after_answer[self::QUEUE], 'track'));
+        self::assertSame('track-1', $this->meta_after_answer['_simplixpay_upayments_unverified_track_v1']);
+        self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
+    }
+
     /** Another process has settled the track during the request, so nothing is left to check. */
     public function test_a_track_that_was_settled_meanwhile_gets_no_new_check(): void {
         foreach (array('its check ended', 'refunded, and payment method changed') as $event) {
@@ -359,6 +368,10 @@ final class AskedTrackTest extends TestCase {
         switch ($event) {
             case 'new attempt':
                 $this->start_attempt('attempt-3', 'one_time');
+                return;
+            case 'new attempt, and its lock is busy':
+                $this->start_attempt('attempt-3', 'one_time');
+                self::assertNotNull(OrderLock::acquire(self::ID));
                 return;
             case 'payment method changed':
                 $saved['payment_method'] = 'cod';
