@@ -331,7 +331,7 @@ tranches:
     dependency_batch_package_sha256: 82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5
     crash_fix_branch: fix/track-saved-first
     current_package_files: 169
-    current_package_sha256: 8aa39a1689a6d63732cfdd9bdc741826594180306d41b0dc08442c643d6f8538
+    current_package_sha256: 2c826b3e9872ca949c1b248d5ec86b28517ff4c089d2c645ab3cf3febde7b016
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

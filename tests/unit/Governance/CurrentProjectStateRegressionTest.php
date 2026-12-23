@@ -44,7 +44,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
     /** The current development package: the crash fix, on top of the dependency batch, built twice, byte-identical. */
     private const CURRENT_PACKAGE_FILES = 169;
-    private const CURRENT_PACKAGE_SHA256 = '8aa39a1689a6d63732cfdd9bdc741826594180306d41b0dc08442c643d6f8538';
+    private const CURRENT_PACKAGE_SHA256 = '2c826b3e9872ca949c1b248d5ec86b28517ff4c089d2c645ab3cf3febde7b016';
     /** The dependency-batch package (#264); history once the crash fix changed distributable bytes. */
     private const DEPENDENCY_BATCH_PACKAGE_FILES = 169;
     private const DEPENDENCY_BATCH_PACKAGE_SHA256 = '82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5';
