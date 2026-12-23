@@ -6,6 +6,14 @@ The project is still in pre-release engineering hardening. Entries below are eng
 
 ## [Unreleased]
 
+### A server that stops while a payment is being saved
+
+- **A payment is no longer lost when the server stops in the middle of saving it.** WooCommerce writes an order row by row. SUPCheckout removed the track ID the notification had brought in the same step that stored the confirmed one. A process killed between these rows left an order without any track: it stayed unpaid, no automatic check found it again, WooCommerce could cancel it, and the customer could pay a second time. Now the first copy stays until the confirmed one is stored, so the hourly check finishes the payment, once. With the classic order storage this could happen to every payment, with WooCommerce's own order tables (HPOS) to one that UPayments first reported as not paid yet or as a decline that is not final.
+- **The same for a payment of an earlier attempt, or a second try on the same payment page.** Its confirmed track ID is saved before the payment is recorded. This is one more save of the order, for these payments only.
+- **A check of such a payment that never ran is scheduled again.** When the server stops before the check is scheduled, or while it runs, the next hourly check schedules it anew, for orders of the last 48 hours. This adds one order search per hour and asks UPayments nothing by itself.
+- **Nothing else changes:** a payment is still recorded only after UPayments confirms it, and the emails, notes, stock and number of saves of an ordinary payment are the same.
+- **Limits:** a stop after WooCommerce has written the paid status can still leave out the stock reduction or an email, as with every payment method. A stop before the notification is kept is like a notification that never came: the lookup of the payment session then finds the payment, except for a second try on the same payment page.
+
 ### The signature of UPayments notifications
 
 - **SUPCheckout now checks the UPayments signature of a payment notification, as extra protection.** It never decides a payment: every payment is still confirmed by asking UPayments directly. A notification without a signature, or with a wrong or expired one, is processed and answered exactly as before, because UPayments does not send a notification again.

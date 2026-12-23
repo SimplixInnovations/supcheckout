@@ -129,13 +129,6 @@ $cases = array(
         $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", 'CAPTURED', true);
         return array(static function () use ($id, $notify) { $notify($id, "first-$id", "attempt-2-$id"); }, "first-$id");
     },
-    'a payment that is not completed yet' => static function ($id) use (&$answers, $transaction, $notify) {
-        $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", null, false);
-        return array(static function () use ($id, $notify, &$answers, $transaction) {
-            $notify($id, "first-$id", "attempt-2-$id");
-            $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", 'CAPTURED', true);
-        }, "first-$id");
-    },
     'a decline that is not final' => static function ($id) use (&$answers, $transaction, $notify) {
         $answers["first-$id"] = $transaction($id, "first-$id", "attempt-2-$id", 'NOT CAPTURED', false);
         return array(static function () use ($id, $notify, &$answers, $transaction) {

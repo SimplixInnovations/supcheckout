@@ -253,6 +253,18 @@ For authenticated unresolved states or retryable status-query failures with a sa
 
 The hourly sweep looks up at most 10 orders per run, each at most once every 6 hours, for 48 hours after the order was created: pending orders first, then failed orders whose callback was never verified, then declines whose payment link has settled. An order whose re-check is still scheduled is left to it and keeps its place. The conditions reach the order query on both WooCommerce order storages (`OrderMetaQuery`): as the `meta_query` argument with HPOS, and through `woocommerce_order_data_store_cpt_get_orders_query` on the legacy post storage, which ignores that argument.
 
+### A server that stops while an order is saved
+
+WooCommerce writes an order without a database transaction. The post storage writes the meta rows first (existing rows, then new ones in the order they were added) and the status after them; HPOS writes the status first and gives no fixed order for existing meta rows. A process can end between any two writes, so:
+
+- The unverified cursor leaves the order only in a save after the one that stored the trusted cursor: with the final result, or with the save that counts the next re-check. Until then an order can carry both, and the trusted one is used.
+- The provider order identity of the trusted cursor is added before its track, because a track without it is refused.
+- A kept track without its provider order identity is taken as one of the current attempt. The answer must still name that attempt.
+- On the capture-only path nothing on the order names the track, so a confirmed capture is put into the queue before it is recorded and taken out with it. A full queue is left as it is.
+- The hourly sweep schedules the check of a queue that has none (at most 50 orders of the last 48 hours, whatever their status or payment method). It does so only while UPayments can be asked.
+
+A stop before the notification is kept equals a notification that never arrived.
+
 ### Missing or refused credentials
 
 `credentials_missing`, `signing_secret_missing`, `signing_unsignable` and `signature_rejected` (`CredentialRecheck::REASONS`) say nothing about the payment, so such a check is not a check:

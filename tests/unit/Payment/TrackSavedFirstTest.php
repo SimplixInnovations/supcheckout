@@ -6,6 +6,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Payment\ChargeLookup;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 use Simplixi\SUPCheckout\Takeover\TakeoverState;
@@ -15,12 +16,14 @@ use Simplixi\SUPCheckout\Takeover\TakeoverState;
  * the order can be left with some rows only. Wherever that happens, the checks that need
  * nobody (WP-Cron and the hourly sweep) must still record the payment, once.
  *
- * The orders have no payment session to look up, so nothing but the kept track can help.
+ * Without a payment session to look up nothing but the kept track can help. With one the
+ * payment must be found even when the server stops before the first write.
  */
 #[RunTestsInSeparateProcesses]
 #[PreserveGlobalState(false)]
 final class TrackSavedFirstTest extends TestCase {
     private const START = 1800000000;
+    private const SESSION = '11111111';
     private const ID = 42;
     private const QUEUE = '_simplixpay_upayments_secondary_pending_v1';
     private const UNVERIFIED = '_simplixpay_upayments_unverified_track_v1';
@@ -51,7 +54,8 @@ final class TrackSavedFirstTest extends TestCase {
         $this->at(0);
         $this->answers = array();
         $GLOBALS['supcheckout_test_http_response'] = function ($url) {
-            $track = (string) preg_replace('#^.*/#', '', $url);
+            $has_session = strpos($url, '?session_id=' . self::SESSION) !== false;
+            $track = $has_session ? 'track-1' : (string) preg_replace('#^.*/#', '', $url);
             if (!isset($this->answers[$track])) {
                 return array('response' => array('code' => 500), 'body' => '');
             }
@@ -66,6 +70,7 @@ final class TrackSavedFirstTest extends TestCase {
                 'reference' => (string) self::ID,
                 'payment_id' => 'payment-' . $track,
                 'payment_type' => 'knet',
+                'session_id' => self::SESSION,
             )))));
         };
         \SUPCheckout_Test_Lost_Callback_Order::create(self::ID, 'attempt-1', array('created' => self::START - 600));
@@ -92,6 +97,13 @@ final class TrackSavedFirstTest extends TestCase {
         $meta = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta'];
         $meta['_simplixpay_upayments_prior_requested_v1'] = array($meta['UPayments_order_id']);
         $meta['UPayments_order_id'] = $requested;
+    }
+
+    /** The payment page of the first attempt can be looked up. */
+    private function know_the_session(): void {
+        $order = new \SUPCheckout_Test_Lost_Callback_Order(self::ID);
+        ChargeLookup::remember($order, 'attempt-1', array('session' => self::SESSION, 'track' => null), self::START - 600);
+        $order->save();
     }
 
     private function run_due_events(): void {
@@ -131,6 +143,15 @@ final class TrackSavedFirstTest extends TestCase {
             case 'first notification':
                 $this->captured('track-1', 'attempt-1');
                 return array(function () { $this->notify('track-1', 'attempt-1'); }, 'track-1', 1);
+            case 'first notification, known session':
+                $this->know_the_session();
+                $this->captured('track-1', 'attempt-1');
+                return array(function () { $this->notify('track-1', 'attempt-1'); }, 'track-1', 0);
+            case 'earlier attempt, known session':
+                $this->know_the_session();
+                $this->charge_again('attempt-2');
+                $this->captured('track-1', 'attempt-1');
+                return array(function () { $this->notify('track-1', 'attempt-1'); }, 'track-1', 0);
             case 'not paid yet':
                 $this->answers['track-1'] = array('attempt-1', null, false);
                 return array(function () {
@@ -192,7 +213,7 @@ final class TrackSavedFirstTest extends TestCase {
     public static function payments(): array {
         $cases = array();
         foreach (array(
-            'first notification', 'not paid yet', 'decline that is not final', 're-check', 'hourly check',
+            'first notification', 'first notification, known session', 'earlier attempt, known session', 'not paid yet', 'decline that is not final', 're-check', 'hourly check',
             'new attempt replaces a kept track', 'new attempt replaces a checked track', 'queued earlier attempt',
             'earlier attempt', 'second try on the payment page',
         ) as $name) {
@@ -310,6 +331,34 @@ final class TrackSavedFirstTest extends TestCase {
         \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['created'] = self::START - ReconciliationSweep::LOOKBACK_SECONDS - 1;
         ReconciliationSweep::run();
         self::assertArrayNotHasKey($event, $GLOBALS['supcheckout_test_cron'], 'after 48 hours it ends');
+    }
+
+    /** The retry of a queued track that lost its check brings the check back. */
+    public function test_a_notification_of_a_queued_track_brings_its_check_back(): void {
+        $this->fresh_store(false);
+        $this->charge_again('attempt-2');
+        $this->notify('track-1', 'attempt-1');
+        self::assertCount(1, $GLOBALS['supcheckout_test_cron'], 'UPayments was down');
+        $GLOBALS['supcheckout_test_cron'] = array();
+
+        $this->notify('track-1', 'attempt-1');
+
+        self::assertCount(1, $GLOBALS['supcheckout_test_cron']);
+        self::assertCount(1, $this->saved()['meta'][self::QUEUE]);
+    }
+
+    public function test_a_second_payment_of_a_paid_order_is_not_queued(): void {
+        $this->fresh_store(false);
+        $this->charge_again('attempt-2');
+        $this->captured('track-2', 'attempt-2');
+        $this->notify('track-2', 'attempt-2');
+        $saves = \SUPCheckout_Test_Lost_Callback_Order::$saves;
+        $this->captured('track-1', 'attempt-1');
+        $this->notify('track-1', 'attempt-1');
+
+        self::assertSame(2, \SUPCheckout_Test_Lost_Callback_Order::$saves - $saves, 'the counted check, and the note with its mark');
+        self::assertStringContainsString('payment ID payment-track-1', implode($this->saved()['notes']));
+        self::assertSame(array('payment-track-2'), $this->saved()['completed_with']);
     }
 
     /** A full queue keeps its tracks: the proven one is recorded without a place in it. */
