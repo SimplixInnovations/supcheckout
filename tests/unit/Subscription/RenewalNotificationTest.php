@@ -6,6 +6,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
+use Simplixi\SUPCheckout\Payment\OrderMetaQuery;
 use Simplixi\SUPCheckout\Payment\PaymentLifecycle;
 use Simplixi\SUPCheckout\Payment\ReconciliationSweep;
 use Simplixi\SUPCheckout\Payment\StatusRateGate;
@@ -25,6 +26,7 @@ use Simplixi\SUPCheckout\Subscription\RenewalSettlement;
 final class RenewalNotificationTest extends TestCase {
     private const PARENT = 70;
     private const RENEWAL = 501;
+    private const SWEPT = '_supcheckout_sweep_checked_at_v1';
     private const FORMS = array('unsigned', 'valid', 'wrong');
 
     protected function setUp(): void {
@@ -44,11 +46,11 @@ final class RenewalNotificationTest extends TestCase {
 
     /** wc_get_orders() for the sweep: status, created_via and metadata. */
     public static function orders(array $args): array {
-        $meta_query = \supcheckout_test_effective_meta_query($args, array(), true);
+        $meta_query = \supcheckout_test_effective_meta_query($args, array(array(OrderMetaQuery::class, 'filter_posts_query')));
         return array_keys(array_filter(\WC_Order::$saved, static function ($state) use ($args, $meta_query) {
             return in_array($state['status'], (array) ($args['status'] ?? $state['status']), true)
                 && (!isset($args['created_via']) || $state['via'] === $args['created_via'])
-                && \supcheckout_test_meta_matches(array_filter($state['meta']), $meta_query);
+                && ($meta_query === array() || \supcheckout_test_meta_matches(array_filter($state['meta']), $meta_query));
         }));
     }
 
@@ -191,6 +193,12 @@ final class RenewalNotificationTest extends TestCase {
             self::assertSame(array('held', 'result_unknown', 'on-hold'), array(\supcheckout_test_claim()['state'], \supcheckout_test_claim()['hold_reason'], \WC_Order::$saved[self::RENEWAL]['status']), $form);
             self::assertSame('track-1', \WC_Order::meta(self::RENEWAL, '_simplixpay_upayments_unverified_track_v1'), $form . ': still kept');
 
+            // The merchant saves other keys that do not work either; the next correction is not too soon.
+            ReconciliationSweep::run('credentials');
+            self::assertSame('on-hold', \WC_Order::$saved[self::RENEWAL]['status'], $form);
+            if (\WC_Order::meta(self::RENEWAL, self::SWEPT) !== null) {
+                \WC_Order::$saved[self::RENEWAL]['meta'][self::SWEPT] = array(time() - 60);
+            }
             self::correct_the_keys();
             \supcheckout_test_status('CAPTURED', true, array('track_id' => 'track-1'));
             // The hourly run leaves a renewal to its own settlement.
