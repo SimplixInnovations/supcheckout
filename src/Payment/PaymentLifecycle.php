@@ -1205,11 +1205,10 @@ final class PaymentLifecycle {
             }
             $is_settled = self::is_no_payment($order, $track_id, $verification);
             if (self::is_verified_capture($order)) {
-                self::clear_reconciliation($order, $is_settled ? $track_id : null);
+                $is_noted = self::note_unapplied_result($order, $track_id, $verification);
+                self::clear_reconciliation($order, $is_settled || $is_noted ? $track_id : null);
                 return;
             }
-            $is_captured = self::verified_capture_payment_id($verification) !== null;
-            $kind = $is_captured || empty($verification['bound']) ? 'retry' : 'pending';
             if (!self::is_gateway_switched_order($order, $gateway) && self::retry_cursor_matches($order, $track_id)) {
                 // UnpaidOrderHold keeps the order while the credentials are why there is no answer,
                 // and the next check follows the new ones (CredentialRecheck).
@@ -1219,15 +1218,19 @@ final class PaymentLifecycle {
                 // An order that was marked as paid by hand gets no check of its own any more, for
                 // example after a decline. Only a capture still matters, so the queue asks.
                 $is_closed = $order->is_paid() && !self::has_scheduled_reconciliation($order_id);
+                $has_moved_money = self::verified_capture_payment_id($verification) !== null || self::is_unapplied_result($verification);
+                if (!$has_moved_money && self::owns_open_final_result($order, $is_closed)) {
+                    return;
+                }
                 if (!$is_closed && (self::schedule_reconciliation($order, $reason, $track_id)
-                    || !$is_captured || (string) Keys::read_order_meta($order, self::CAPTURE_APPLY_FAILED_META) === '1')
+                    || !$has_moved_money || (string) Keys::read_order_meta($order, self::CAPTURE_APPLY_FAILED_META) === '1')
                 ) {
                     return;
                 }
-                self::enqueue_secondary($order, $track_id, $requested, $kind);
+                self::note_or_queue($order, $track_id, $requested, $verification);
                 return;
             }
-            self::move_to_queue($gateway, $order, $track_id, $requested, $is_settled, $kind);
+            self::move_to_queue($gateway, $order, $track_id, $requested, $is_settled, $verification);
         } catch (\Throwable $e) {
             self::log('asked_track_exception', 'warning');
         }
@@ -1239,12 +1242,12 @@ final class PaymentLifecycle {
      * is working on it: the next check of the order removes them then. A trusted track without its
      * attempt is not known to be stale, so it stays as it is.
      */
-    private static function move_to_queue($gateway, $order, $track_id, $requested, $is_settled, $kind) {
+    private static function move_to_queue($gateway, $order, $track_id, $requested, $is_settled, array $verification) {
         $order_id = (int) $order->get_id();
         $lock_token = OrderLock::acquire($order_id);
         try {
             if (!$is_settled) {
-                self::enqueue_secondary($order, $track_id, $requested, $kind);
+                self::note_or_queue($order, $track_id, $requested, $verification);
             }
             $order = $lock_token === null ? null : self::stored_order($order_id);
             if ($order === null) {
@@ -1264,22 +1267,73 @@ final class PaymentLifecycle {
         }
     }
 
-    /** Whether UPayments has said for good that this track is no payment of this order. */
+    /** A final answer that money has moved is noted at once. After any other one the queue asks again. */
+    private static function note_or_queue($order, $track_id, $requested, array $verification) {
+        if (!self::note_unapplied_result($order, $track_id, $verification)) {
+            self::enqueue_secondary($order, $track_id, $requested, self::queue_kind($verification));
+        }
+    }
+
+    /**
+     * Why a track goes to the queue: 'pending' after an answer that it is not completed, 'unknown'
+     * after one that nobody knows, else 'retry'.
+     */
+    private static function queue_kind(array $verification) {
+        if (empty($verification['bound']) || $verification['classification'] === ProviderResult::CAPTURED) {
+            return 'retry';
+        }
+        return $verification['classification'] !== ProviderResult::INDETERMINATE || ProviderResult::is_open($verification['transaction']['result'])
+            ? 'pending'
+            : 'unknown';
+    }
+
+    /**
+     * Whether UPayments has said for good that this track is no payment of this order: a final
+     * decline or cancellation, another payment, or money that moved otherwise and is noted.
+     * RenewalSettlement asks about a renewal order, so there every final result counts.
+     */
     private static function is_no_payment($order, $track_id, array $verification) {
         if (!empty($verification['bound'])) {
             if ($verification['classification'] === ProviderResult::CAPTURED) {
                 return false;
             }
-            if (!empty($verification['terminal'])) {
+            if (!empty($verification['terminal']) && (self::is_negative($verification['classification']) || RenewalOrder::is_renewal($order))) {
                 return true;
             }
         } elseif (!empty($verification['authenticated']) && !self::is_retryable_verification_reason($verification['reason'])) {
             return true;
         }
         // An older answer can come after the final one.
-        return Keys::read_order_meta($order, self::TRUSTED_TRACK_META) === $track_id
-            && self::stored_result_is_final($order)
-            && Keys::read_order_meta($order, self::PROVIDER_RESULT_META) !== 'CAPTURED';
+        return Keys::read_order_meta($order, self::TRUSTED_TRACK_META) === $track_id && self::stored_result_is_settled($order);
+    }
+
+    /** Whether the stored result of the trusted track is final and leaves nothing to record or to note. */
+    private static function stored_result_is_settled($order) {
+        $result = Keys::read_order_meta($order, self::PROVIDER_RESULT_META);
+        return self::stored_result_is_final($order) && $result !== 'CAPTURED'
+            && (self::is_negative(ProviderResult::classify($result)) || RenewalOrder::is_renewal($order)
+                || (ProviderResult::has_moved_money($result) && in_array(Keys::read_order_meta($order, self::TRUSTED_TRACK_META), self::claimed_tracks($order, self::SECONDARY_NOTED_META), true)));
+    }
+
+    /**
+     * Whether the current attempt has stored a result that UPayments flags as final but that can
+     * still become CAPTURED. Its own four checks and the hourly one go on, so it needs no other,
+     * unless the order was marked as paid by hand before their note.
+     */
+    private static function owns_open_final_result($order, $is_closed) {
+        $result = Keys::read_order_meta($order, self::PROVIDER_RESULT_META);
+        return self::stored_result_is_final($order) && $result !== 'CAPTURED' && !ProviderResult::has_moved_money($result)
+            && (!$is_closed || (string) $order->get_meta(self::SWEEP_PARKED_META) !== '');
+    }
+
+    private static function is_negative($classification) {
+        return $classification === ProviderResult::FAILED || $classification === ProviderResult::CANCELLED;
+    }
+
+    /** Whether money has moved for good, but not as a capture. */
+    private static function is_unapplied_result(array $verification) {
+        return !empty($verification['bound']) && !empty($verification['terminal'])
+            && ProviderResult::has_moved_money($verification['transaction']['result']);
     }
 
     /**
@@ -1321,7 +1375,8 @@ final class PaymentLifecycle {
                 // Paid by another track between verification and the lock. A different
                 // verified capture is a second charge: record it for manual refund.
                 $duplicate_payment_id = self::verified_capture_payment_id($verification);
-                self::clear_reconciliation($fresh_order, $duplicate_payment_id !== null || !empty($verification['terminal']) ? $track_id : null);
+                $is_noted = self::note_unapplied_result($fresh_order, $track_id, $verification);
+                self::clear_reconciliation($fresh_order, $duplicate_payment_id !== null || $is_noted || self::is_no_payment($fresh_order, $track_id, $verification) ? $track_id : null);
                 if ($duplicate_payment_id !== null
                     && !hash_equals((string) $fresh_order->get_transaction_id(), $duplicate_payment_id)
                 ) {
@@ -1399,9 +1454,6 @@ final class PaymentLifecycle {
                 return self::keep_final_result($fresh_order, $track_id);
             }
 
-            $refund_known = self::stored_result_is_final($fresh_order)
-                && ProviderResult::is_refund(Keys::read_order_meta($fresh_order, self::PROVIDER_RESULT_META));
-
             // Promotion to trusted occurs only after authenticated status response
             // + exact fresh-order rebound. Pair the track with provider order identity
             // so a later Charge attempt on the same Woo order can be distinguished.
@@ -1448,12 +1500,12 @@ final class PaymentLifecycle {
                 return self::outcome('unchanged', 'payment_complete_failed');
             }
 
-            if ($classification === ProviderResult::FAILED || $classification === ProviderResult::CANCELLED) {
+            if (self::is_negative($classification)) {
                 return self::settle_negative($fresh_order, $track_id, $classification, (string) $transaction['result'], $is_final);
             }
 
             if ($is_final && ProviderResult::is_refund($transaction['result'])) {
-                return self::settle_refund($fresh_order, $track_id, $refund_known);
+                return self::settle_refund($fresh_order, $track_id, $transaction);
             }
 
             // PENDING and INDETERMINATE remain unpaid.
@@ -1624,7 +1676,7 @@ final class PaymentLifecycle {
      * Only an authenticated, bound CAPTURED result has an effect. It completes a
      * still-unpaid UPayments order, or is recorded for manual refund when the
      * order is already paid or was switched to another gateway. Non-captured
-     * results never change the order.
+     * results never change the order; a final one after which money has moved is noted.
      */
     public static function process_secondary_capture($gateway, $order, $track_id, $requested_order_id, $source = 'webhook') {
         $outcome = self::attempt_secondary_capture($gateway, $order, $track_id, $requested_order_id, $source);
@@ -1638,13 +1690,13 @@ final class PaymentLifecycle {
 
     /**
      * Why a queued secondary track is retried: 'pending' when the provider bound it
-     * as not yet completed, 'retry' when its state is unknown (transport, lock or
-     * apply failure, or never looked up). Drives eviction order and the exhaustion note.
+     * as not yet completed, 'unknown' when it answered with a result nobody knows, 'retry'
+     * when its state is unknown (transport, lock or apply failure, or never looked up).
+     * Drives eviction order and the exhaustion note.
      */
     private static function secondary_kind($outcome) {
-        return is_array($outcome) && isset($outcome['reason']) && $outcome['reason'] === 'secondary_pending'
-            ? 'pending'
-            : 'retry';
+        $kinds = array('secondary_pending' => 'pending', 'secondary_unknown_result' => 'unknown');
+        return is_array($outcome) && isset($outcome['reason'], $kinds[$outcome['reason']]) ? $kinds[$outcome['reason']] : 'retry';
     }
 
     /**
@@ -1738,7 +1790,7 @@ final class PaymentLifecycle {
             'track' => $track_id,
             'requested' => $requested_order_id,
             'runs' => 0,
-            'kind' => $kind === 'pending' ? 'pending' : 'retry',
+            'kind' => in_array($kind, array('pending', 'unknown'), true) ? $kind : 'retry',
         );
     }
 
@@ -1841,7 +1893,9 @@ final class PaymentLifecycle {
      * lock on a fresh read and saves. Each track is noted at most once:
      * - state unknown: the merchant must check the dashboard for a capture;
      * - provider still reports it not completed: a calmer note on an unpaid order,
-     *   and only a log entry on a paid one, where there is nothing to act on.
+     *   and only a log entry on a paid one, where there is nothing to act on;
+     * - a result nobody knows: the calmer note on both, unless the order was paid with this
+     *   track, or this is the current attempt and its own checks ended with a note.
      */
     private static function notify_expired_secondary($order, array $entries) {
         if (empty($entries) || !is_object($order)) {
@@ -1851,7 +1905,10 @@ final class PaymentLifecycle {
         $unverified = array();
         $not_completed = array();
         foreach ($entries as $entry) {
-            if ($entry['kind'] === 'pending' && $paid) {
+            $is_told = $entry['kind'] === 'unknown' && (self::is_verified_capture($order)
+                ? self::is_paid_track($order, $entry['track'])
+                : self::retry_cursor_matches($order, $entry['track']) && (string) Keys::read_order_meta($order, self::RECONCILE_EXHAUSTED_META) === '1');
+            if ($is_told || ($entry['kind'] === 'pending' && $paid)) {
                 self::log('secondary_pending_exhausted');
                 continue;
             }
@@ -1860,7 +1917,7 @@ final class PaymentLifecycle {
             }
             // Tracks come from untrusted callbacks; WooCommerce renders notes through
             // wp_kses_post, so they are escaped to stay inert text.
-            if ($entry['kind'] === 'pending') {
+            if ($entry['kind'] !== 'retry') {
                 $not_completed[] = esc_html($entry['track']);
             } else {
                 $unverified[] = esc_html($entry['track']);
@@ -1918,15 +1975,22 @@ final class PaymentLifecycle {
             return self::outcome('unchanged', $reason);
         }
         $classification = (string) $verification['classification'];
-        $is_negative = $classification === ProviderResult::FAILED || $classification === ProviderResult::CANCELLED;
+        // Nothing is left to say about a payment that the merchant was already told to refund.
+        $is_known = $classification !== ProviderResult::CAPTURED && !RenewalOrder::is_renewal($order)
+            && self::is_noted_capture($order, $verification['transaction']);
+        if ($is_known || self::note_unapplied_result($order, $track_id, $verification)) {
+            return self::outcome('unchanged', 'secondary_not_captured');
+        }
         if ($classification === ProviderResult::PENDING || $classification === ProviderResult::INDETERMINATE
-            || ($is_negative && empty($verification['terminal']))
+            || (self::is_negative($classification) && empty($verification['terminal']))
         ) {
-            // The provider can still flip a NULL/pending result (KNET cron, ~13 min), or a
-            // decline or cancellation that is not final, to CAPTURED; keep it for the
-            // bounded secondary retry.
-            self::log('secondary_pending');
-            return self::outcome('unchanged', 'secondary_pending');
+            // The provider can still flip a NULL/pending result (KNET cron, ~13 min), also when
+            // it flags it as final, or a decline or cancellation that is not final, to CAPTURED;
+            // keep it for the bounded secondary retry.
+            $is_pending = self::queue_kind($verification) === 'pending' || RenewalOrder::is_renewal($order);
+            $reason = $is_pending ? 'secondary_pending' : 'secondary_unknown_result';
+            self::log($reason);
+            return self::outcome('unchanged', $reason);
         }
         if ($classification !== ProviderResult::CAPTURED) {
             self::log('secondary_not_captured');
@@ -2145,6 +2209,7 @@ final class PaymentLifecycle {
         // MAX_SECONDARY_CYCLE_RUNS), then notes the merchant once per track.
         return $reason === 'order_lock_contention'
             || $reason === 'secondary_pending'
+            || $reason === 'secondary_unknown_result'
             || $reason === 'renewal_not_final'
             || $reason === 'payment_complete_failed'
             || $reason === 'binding_changed_under_lock'
@@ -2170,7 +2235,7 @@ final class PaymentLifecycle {
                     'track' => (string) $entry['track'],
                     'requested' => (string) $entry['requested'],
                     'runs' => max(0, min($runs, self::MAX_RECONCILE_ATTEMPTS)),
-                    'kind' => isset($entry['kind']) && $entry['kind'] === 'pending' ? 'pending' : 'retry',
+                    'kind' => isset($entry['kind']) && in_array($entry['kind'], array('pending', 'unknown'), true) ? $entry['kind'] : 'retry',
                 );
             }
         }
@@ -2203,14 +2268,23 @@ final class PaymentLifecycle {
     /**
      * A new Charge attempt is about to replace this trusted cursor. The earlier attempt
      * may still capture, so its track moves to the bounded capture-only queue, unless
-     * UPayments has already given it a final result that is not a capture.
+     * UPayments has already said for good that it never will. A stored result that money has
+     * moved otherwise is noted here, so it takes no place in the queue.
      */
     private static function enqueue_replaced_attempt($order, $track_id, $requested_order_id, $recording = null) {
-        $captured = Keys::read_order_meta($order, self::PROVIDER_RESULT_META) === 'CAPTURED';
-        if (!$captured && self::stored_result_is_final($order)) {
+        if (self::stored_result_is_settled($order)) {
             return;
         }
-        self::enqueue_secondary($order, $track_id, $requested_order_id, $captured ? 'retry' : 'pending', $recording);
+        $result = Keys::read_order_meta($order, self::PROVIDER_RESULT_META);
+        $stored = array(
+            'bound' => true,
+            'terminal' => self::stored_result_is_final($order),
+            'classification' => ProviderResult::classify($result),
+            'transaction' => array('result' => $result === 'NULL' || $result === '' ? null : $result),
+        );
+        if (!self::note_unapplied_result($order, $track_id, $stored)) {
+            self::enqueue_secondary($order, $track_id, $requested_order_id, self::queue_kind($stored), $recording);
+        }
     }
 
     /**
@@ -2356,21 +2430,25 @@ final class PaymentLifecycle {
         if (!is_object($order) || !method_exists($order, 'get_meta') || !method_exists($order, 'update_meta_data') || !method_exists($order, 'add_order_note')) {
             return false;
         }
-        // _supcheckout_* names are already canonical; legacy names go through Keys.
-        $canonical = strpos($meta_key, '_supcheckout_') === 0;
-        $noted = $canonical ? $order->get_meta($meta_key) : Keys::read_order_meta($order, $meta_key);
-        $noted = is_array($noted) ? array_values(array_filter($noted, 'is_string')) : array();
+        $noted = self::claimed_tracks($order, $meta_key);
         if (in_array((string) $track_id, $noted, true)) {
             return false;
         }
         $noted[] = (string) $track_id;
         $noted = array_slice($noted, -self::MAX_SECONDARY_NOTED);
-        if ($canonical) {
+        if (strpos($meta_key, '_supcheckout_') === 0) {
             $order->update_meta_data($meta_key, $noted);
         } else {
             Keys::update_order_meta($order, $meta_key, $noted);
         }
         return true;
+    }
+
+    /** @return array<int, string> The tracks in the per-track list $meta_key. */
+    private static function claimed_tracks($order, $meta_key) {
+        // _supcheckout_* names are already canonical; legacy names go through Keys.
+        $noted = strpos($meta_key, '_supcheckout_') === 0 ? $order->get_meta($meta_key) : Keys::read_order_meta($order, $meta_key);
+        return is_array($noted) ? array_values(array_filter($noted, 'is_string')) : array();
     }
 
     /**
@@ -2416,6 +2494,51 @@ final class PaymentLifecycle {
             $message = __('UPayments reported a transaction for another payment attempt on this order (track %s) whose amount or currency no longer matches the order. SUPCheckout did not apply it. Review it in the UPayments merchant dashboard.', 'supcheckout');
         }
         self::note_track_once($order, self::SECONDARY_NOTED_META, $track_id, sprintf($message, esc_html((string) $track_id)));
+    }
+
+    /**
+     * Settles an is_unapplied_result() answer for a track that is not the current one any more, or
+     * on an order of another gateway. Private note, once per track, unless the order names the
+     * payment already. The caller may hold the order lock. Not for a renewal order, see
+     * RenewalSettlement.
+     *
+     * @return bool Whether it was such an answer.
+     */
+    private static function note_unapplied_result($order, $track_id, array $verification) {
+        if (!self::is_unapplied_result($verification) || RenewalOrder::is_renewal($order)) {
+            return false;
+        }
+        $stored = self::stored_order((int) $order->get_id());
+        if ($stored === null || self::is_refunded($stored) || self::is_noted_capture($stored, $verification['transaction'])
+            || (self::is_verified_capture($stored) && self::is_paid_track($stored, $track_id))
+        ) {
+            return true;
+        }
+        self::log('secondary_unapplied_result', 'warning');
+        $result = $verification['transaction']['result'];
+        $message = ProviderResult::is_refund($result) ? self::refund_message($track_id) : sprintf(
+            /* translators: 1: UPayments track ID. 2: UPayments payment result, for example Partially Captured. */
+            __('UPayments reports a final result for another payment attempt on this order (track %1$s): %2$s. SUPCheckout does not apply it automatically and left the order unchanged. Review it in the UPayments merchant dashboard.', 'supcheckout'),
+            esc_html((string) $track_id),
+            esc_html((string) $result)
+        );
+        self::note_track_once($stored, self::SECONDARY_NOTED_META, $track_id, $message);
+        return true;
+    }
+
+    /** Whether the merchant was already told to refund this payment (record_unapplied_capture()). */
+    private static function is_noted_capture($order, array $transaction) {
+        $payment_id = isset($transaction['payment_id']) && is_scalar($transaction['payment_id']) ? (string) $transaction['payment_id'] : '';
+        return $payment_id !== '' && in_array($payment_id, self::claimed_tracks($order, self::UNAPPLIED_CAPTURES_META), true);
+    }
+
+    private static function refund_message($track_id) {
+        return sprintf(
+            /* translators: %s: UPayments track ID. */
+            __('UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard.', 'supcheckout'),
+            // WooCommerce renders notes through wp_kses_post; keep the track inert text.
+            esc_html((string) $track_id)
+        );
     }
 
     /**
@@ -2806,19 +2929,13 @@ final class PaymentLifecycle {
      *
      * @return array{state:string,reason:string}
      */
-    private static function settle_refund($order, $track_id, $already_noted) {
+    private static function settle_refund($order, $track_id, array $transaction) {
+        // Before the saves: when one fails, the note is written a second time rather than never.
+        if (!self::is_noted_capture($order, $transaction) && self::claim_track_once($order, self::SECONDARY_NOTED_META, $track_id)) {
+            $order->add_order_note(self::refund_message($track_id));
+        }
         self::park_from_sweep($order, $track_id);
         self::clear_reconciliation($order, $track_id);
-        if (!$already_noted && method_exists($order, 'add_order_note')) {
-            $order->add_order_note(
-                sprintf(
-                    /* translators: %s: UPayments track ID. */
-                    __('UPayments reports this payment (track %s) as refunded, but SUPCheckout never recorded it as paid. SUPCheckout left the order status unchanged and stopped checking this payment. Review it in the UPayments merchant dashboard.', 'supcheckout'),
-                    // WooCommerce renders notes through wp_kses_post; keep the track inert text.
-                    esc_html((string) $track_id)
-                )
-            );
-        }
         self::log('provider_refunded', 'warning');
         return self::outcome('unchanged', 'provider_refunded');
     }
@@ -2953,13 +3070,17 @@ final class PaymentLifecycle {
     }
 
     private static function mark_reconciliation_exhausted($order, $reason) {
-        if ((string) Keys::read_order_meta($order, self::RECONCILE_EXHAUSTED_META) === '1') {
+        $result = (string) Keys::read_order_meta($order, self::PROVIDER_RESULT_META);
+        $final_unapplied = self::stored_result_is_final($order) && $result !== 'CAPTURED';
+        $has_moved_money = $final_unapplied && ProviderResult::has_moved_money($result);
+        // Such a result can come after the note that there was none yet.
+        if ((string) Keys::read_order_meta($order, self::RECONCILE_EXHAUSTED_META) === '1'
+            && (!$has_moved_money || self::stored_result_is_settled($order))
+        ) {
             return;
         }
         Keys::update_order_meta($order, self::RECONCILE_EXHAUSTED_META, 1);
         Keys::update_order_meta($order, self::RECONCILE_REASON_META, self::safe_code($reason));
-        $result = (string) Keys::read_order_meta($order, self::PROVIDER_RESULT_META);
-        $final_unapplied = self::stored_result_is_final($order) && $result !== 'CAPTURED';
         if ($final_unapplied) {
             // The answer will not change, so the hourly sweep has nothing to wait for.
             $order->update_meta_data(self::SWEEP_PARKED_META, (string) $order->get_meta(self::PROVIDER_TERMINAL_META));
@@ -2968,7 +3089,8 @@ final class PaymentLifecycle {
         // A decline has its own note, whether or not the order is still young enough for the
         // sweep, and so has a capture that WooCommerce could not record.
         $already_noted = $reason === self::NEGATIVE_RECHECK_REASON
-            || ($still_checked && $reason === 'capture_apply_failed');
+            || ($still_checked && $reason === 'capture_apply_failed')
+            || ($has_moved_money && !self::claim_track_once($order, self::SECONDARY_NOTED_META, $order->get_meta(self::PROVIDER_TERMINAL_META)));
         if (!$already_noted && method_exists($order, 'add_order_note')) {
             if ($final_unapplied) {
                 $note = sprintf(

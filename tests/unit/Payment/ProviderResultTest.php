@@ -37,6 +37,24 @@ final class ProviderResultTest extends TestCase {
         }
     }
 
+    public function test_only_the_documented_results_say_that_money_moved_without_a_capture(): void {
+        foreach (array('Partially Captured', 'VOIDED', 'REFUND', 'Partially Refunded') as $result) {
+            self::assertTrue(ProviderResult::has_moved_money($result), $result);
+        }
+        foreach (array('CAPTURED', 'NOT CAPTURED', 'CANCELED', 'PENDING', 'AUTHORIZED', 'APPROVED', 'Processing', 'a new result', 'voided', 'NULL', '', null, true, array('VOIDED')) as $result) {
+            self::assertFalse(ProviderResult::has_moved_money($result), (string) json_encode($result));
+        }
+    }
+
+    public function test_the_results_that_are_known_to_be_open(): void {
+        foreach (array(null, 'Pending', 'Processing', 'PENDING', 'AUTHORIZED', 'APPROVED') as $result) {
+            self::assertTrue(ProviderResult::is_open($result), (string) $result);
+        }
+        foreach (array('CAPTURED', 'NOT CAPTURED', 'VOIDED', 'a new result', '', false, 0) as $result) {
+            self::assertFalse(ProviderResult::is_open($result), (string) $result);
+        }
+    }
+
     public function test_unknown_or_malformed_results_remain_indeterminate(): void {
         self::assertSame(ProviderResult::INDETERMINATE, ProviderResult::classify('Processing'));
         self::assertSame(ProviderResult::INDETERMINATE, ProviderResult::classify('REFUND'));

@@ -85,6 +85,28 @@ final class ProviderResult {
         return $result === 'REFUND' || $result === 'Partially Refunded';
     }
 
+    /**
+     * Whether money has moved, but not as a capture. When UPayments flags such a result as final,
+     * nothing is left to check and the merchant must be told. The one list of these results: any
+     * other one, flagged or not, can still become CAPTURED unless it is a decline or cancellation.
+     *
+     * @param mixed $result Provider transaction result.
+     * @return bool
+     */
+    public static function has_moved_money($result) {
+        return $result === 'Partially Captured' || $result === 'VOIDED' || self::is_refund($result);
+    }
+
+    /**
+     * Whether UPayments documents this result as one that waits for the customer or the bank.
+     *
+     * @param mixed $result Provider transaction result.
+     * @return bool
+     */
+    public static function is_open($result) {
+        return in_array($result, array(null, 'Pending', 'Processing'), true) || self::classify($result) === self::PENDING;
+    }
+
     private function __construct() {
     }
 }

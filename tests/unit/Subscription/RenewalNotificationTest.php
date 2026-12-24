@@ -118,6 +118,35 @@ final class RenewalNotificationTest extends TestCase {
         }
     }
 
+    /** The capture-only path writes its note about a final result that is no capture for ordinary orders only. */
+    public function test_a_final_result_that_is_no_capture_is_checked_again_for_a_renewal(): void {
+        self::charged(true);
+        \supcheckout_test_status('Partially Captured', true);
+        // Also when the payment is already noted.
+        \WC_Order::$saved[self::RENEWAL]['meta']['_simplixpay_upayments_unapplied_captures_v1'] = array(array('pay-1'));
+
+        $outcome = PaymentLifecycle::process_secondary_capture(self::gateway(), \wc_get_order(self::RENEWAL), 'track-1', \supcheckout_test_claim()['provider_order_id']);
+
+        self::assertSame('secondary_pending', $outcome['reason']);
+    }
+
+    /** RenewalSettlement decides about a renewal, so for the checks of ordinary orders its final result is always settled. */
+    public function test_any_final_result_of_a_renewal_is_settled_for_the_checks_of_ordinary_orders(): void {
+        self::charged(true);
+        $state = &\WC_Order::$saved[self::RENEWAL];
+        foreach (array('NULL', 'Partially Captured') as $result) {
+            $state['meta'] = array(
+                '_simplixpay_upayments_status_track_v1' => 'track-1', '_supcheckout_provider_terminal_v1' => 'track-1',
+                '_simplixpay_upayments_provider_result_v1' => $result,
+            ) + $state['meta'];
+            $order = \wc_get_order(self::RENEWAL);
+            self::assertTrue((new \ReflectionMethod(PaymentLifecycle::class, 'stored_result_is_settled'))->invoke(null, $order), $result);
+
+            $answer = array('bound' => true, 'terminal' => true, 'classification' => 'INDETERMINATE', 'transaction' => array('result' => $result === 'NULL' ? null : $result));
+            self::assertTrue((new \ReflectionMethod(PaymentLifecycle::class, 'is_no_payment'))->invoke(null, $order, 'track-2', $answer), $result);
+        }
+    }
+
     /** @return array<string, array{0: bool, 1: string}> */
     public static function answers(): array {
         return array('final' => array(true, 'processing'), 'not final' => array(false, 'on-hold'));
