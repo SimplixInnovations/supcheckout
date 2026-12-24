@@ -162,7 +162,7 @@ final class AskedTrackTest extends TestCase {
                 $is_silent = in_array($event, array('refunded', 'the same payment recorded'), true)
                     || ($is_paid && $answer !== 'unknown, flagged as final')
                     || self::is_at_the_limit($path, $event, $answer);
-                if ($told !== ($is_silent ? 0 : 1)) {
+                if ($told !== ($is_silent ? 0 : 1) || strpos($notes, 'could not verify a callback') !== false) {
                     $wrong[] = "$event, $answer: $told: $notes";
                 }
             }
@@ -252,9 +252,15 @@ final class AskedTrackTest extends TestCase {
             $ask = $this->prepare('notification');
             $this->answers['track-1'] = array('attempt-1', self::ANSWERS[$answer][0], true);
             $ask();
+            // The merchant has a note about the amount of this payment, from before the total was corrected.
+            \SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID]['meta']['_simplixpay_upayments_secondary_noted_v1'] = array('track-1');
             $this->start_attempt('attempt-3', 'one_time');
             $this->notify('track-3', 'attempt-3');
             self::assertSame(array('track-1'), $this->queued_tracks(), $answer);
+            $kind = $answer === 'unknown, flagged as final' ? 'unknown' : 'pending';
+            self::assertSame($kind, $this->saved()['meta'][self::QUEUE][0]['kind'], $answer);
+            $queue = (new \ReflectionMethod(PaymentLifecycle::class, 'secondary_pending'))->invoke(null, new \SUPCheckout_Test_Lost_Callback_Order(self::ID));
+            self::assertSame($kind, $queue[0]['kind'], $answer);
             $this->captured('track-1', 'attempt-1');
             for ($round = 1; $round <= 10; $round++) {
                 $this->at(10 * $round);
@@ -292,6 +298,51 @@ final class AskedTrackTest extends TestCase {
         self::assertSame(array('payment-track-1'), $this->saved()['completed_with']);
     }
 
+    /** The merchant has the note about an open result. The money moves later, and that is news. */
+    public function test_money_that_moves_after_the_note_about_an_open_result_is_noted(): void {
+        $ask = $this->prepare('notification');
+        $this->answers['track-1'] = array('attempt-1', null, true);
+        $ask();
+        for ($round = 1; $round <= 6; $round++) {
+            $this->at(10 * $round);
+            $this->run_due_events();
+        }
+        self::assertStringContainsString('final result for this payment (NULL)', implode(' | ', $this->saved()['notes']));
+        $this->answers['track-1'] = array('attempt-1', 'Partially Captured', true);
+        $this->start_attempt('attempt-3', 'one_time');
+        $this->at(70);
+        $this->notify('track-1', 'attempt-1');
+
+        self::assertSame(1, substr_count(implode(' | ', $this->saved()['notes']), '(track track-1): Partially Captured.'));
+        self::assertSame(array(), $this->queued_tracks());
+    }
+
+    /** Without the flag UPayments has not said its last word about a voided or refunded payment either. */
+    public function test_money_that_moved_is_no_last_word_without_the_flag(): void {
+        foreach (array('Partially Captured', 'VOIDED', 'REFUND') as $result) {
+            $ask = $this->prepare('queue check');
+            $this->answers['track-1'] = array('attempt-1', $result, false);
+            $ask();
+            self::assertSame(array('track-1'), $this->queued_tracks(), $result);
+            self::assertStringNotContainsString('track-1', implode(' | ', $this->saved()['notes']), $result);
+        }
+    }
+
+    /** An older answer comes after the final one, and then only such answers: the merchant still hears about the money. */
+    public function test_an_older_answer_does_not_stop_the_note_about_a_final_result(): void {
+        $ask = $this->prepare('notification');
+        $this->answers['track-1'] = array('attempt-1', 'Partially Captured', true);
+        $ask();
+        $this->answers['track-1'] = array('attempt-1', null, false);
+        for ($round = 1; $round <= 10; $round++) {
+            $this->at(10 * $round);
+            $this->run_due_events();
+        }
+
+        self::assertSame(1, substr_count(implode(' | ', $this->saved()['notes']), 'final result for this payment (Partially Captured)'));
+        self::assertSame(array(), $GLOBALS['supcheckout_test_cron']);
+    }
+
     /** The merchant was told to refund the second payment. UPayments' notification about that refund is no news. */
     public function test_the_refund_of_a_noted_second_payment_gets_no_second_note(): void {
         foreach (array('another payment recorded', 'payment method changed') as $event) {
@@ -304,6 +355,17 @@ final class AskedTrackTest extends TestCase {
             self::assertSame($notes, $this->saved()['notes'], $event);
             self::assertSame(array(), $this->queued_tracks(), $event);
         }
+
+        // The merchant has set the order back to UPayments, so it is the payment of the current attempt.
+        $this->run_cell('notification', 'payment method changed', 'CAPTURED', 1);
+        $saved = &\SUPCheckout_Test_Lost_Callback_Order::$saved[self::ID];
+        $saved = array('payment_method' => 'upayments', 'status' => 'pending') + $saved;
+        $notes = $saved['notes'];
+        $this->answers['track-1'] = array('attempt-1', 'REFUND', true);
+        $this->at(400);
+        $this->notify('track-1', 'attempt-1');
+        self::assertSame('REFUND', $saved['meta']['_simplixpay_upayments_provider_result_v1'] ?? '');
+        self::assertSame($notes, $saved['notes']);
     }
 
     /** The final result comes after the note that there was none yet: it is noted, and the hourly check ends. */
@@ -497,7 +559,11 @@ final class AskedTrackTest extends TestCase {
         foreach (self::MONEY_MOVED as $answer) {
             $this->run_cell('notification', 'another payment recorded, not cleaned up', $answer, 1);
             self::assertSame(1, substr_count(implode(' | ', $this->saved()['notes']), '(track track-1)'), $answer);
+            self::assertArrayNotHasKey(self::QUEUE, $this->meta_after_answer, $answer);
         }
+        $this->run_cell('notification', 'another payment recorded, not cleaned up, and its lock is busy', 'voided', 1);
+        self::assertArrayNotHasKey(self::QUEUE, $this->meta_after_answer);
+        self::assertSame(1, substr_count(implode(' | ', $this->saved()['notes']), '(track track-1): VOIDED.'));
         // This one is no payment of the order, so nothing is left to check.
         $this->run_cell('notification', 'another payment recorded, not cleaned up', 'another payment request', 1);
         self::assertSame(array(), $this->scheduled_after_answer);
@@ -718,6 +784,9 @@ final class AskedTrackTest extends TestCase {
             case 'refunded':
                 $saved['status'] = $event;
                 return;
+            case 'another payment recorded, not cleaned up, and its lock is busy':
+                self::assertNotNull(OrderLock::acquire(self::ID));
+                // No break.
             case 'another payment recorded, not cleaned up':
                 $saved = array('status' => 'processing', 'transaction_id' => 'payment-track-2') + $saved;
                 $saved['meta'] = array(
