@@ -330,8 +330,13 @@ tranches:
     dependency_batch_package_files: 169
     dependency_batch_package_sha256: 82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5
     crash_fix_branch: fix/track-saved-first
+    crash_fix_merged_main: c2fb06bbac9281941f77e36e9e82a87e114c4b47
+    crash_fix_package_files: 169
+    crash_fix_package_sha256: e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812
+    final_package_sha256: e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812
+    final_answer_notes_branch: fix/final-answer-notes
     current_package_files: 169
-    current_package_sha256: e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812
+    current_package_sha256: 73d5ebb4599736380fd49fc18c80b40fe599c719a4252a480ba7d3d4a037a29d
     current_package_owner_accepted: false
     superseded_gate_2026_10_23: hardening_program_audit_fix_loop
     superseded_gate_2026_10_24: owner_staging_verification_hardened_package

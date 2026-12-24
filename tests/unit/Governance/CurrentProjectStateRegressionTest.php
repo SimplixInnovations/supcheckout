@@ -42,9 +42,15 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     private const HARDENING_PACKAGE_SHA256 = 'f16aeecbc19642324573bc6e174414d6776c16ac07a0955d0fd2d7b2e27d7ba9';
     /** PR #228 squash-merged batches 5 and 6 to main (97/97 checks at exact head 2769200). */
     private const BATCH_5_6_MERGED_MAIN = '9837386e627fbbc32785525695e9d4e04e886840';
-    /** The current development package: the crash fix, on top of the dependency batch, built twice, byte-identical. */
+    /** The current development package: the follow-up for final answers, on top of #265, built twice, byte-identical. */
     private const CURRENT_PACKAGE_FILES = 169;
-    private const CURRENT_PACKAGE_SHA256 = 'e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812';
+    private const CURRENT_PACKAGE_SHA256 = '73d5ebb4599736380fd49fc18c80b40fe599c719a4252a480ba7d3d4a037a29d';
+    /** The crash-fix package (#265): the final package for the staging test and the live switch. */
+    private const CRASH_FIX_PACKAGE_FILES = 169;
+    private const CRASH_FIX_PACKAGE_SHA256 = 'e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812';
+    /** PR #265 squash-merged the crash fix to main. */
+    private const CRASH_FIX_MERGED_MAIN = 'c2fb06bbac9281941f77e36e9e82a87e114c4b47';
+    private const CRASH_FIX_MERGED_MAIN_SHORT = 'c2fb06bb';
     /** The dependency-batch package (#264); history once the crash fix changed distributable bytes. */
     private const DEPENDENCY_BATCH_PACKAGE_FILES = 169;
     private const DEPENDENCY_BATCH_PACKAGE_SHA256 = '82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5';
@@ -129,7 +135,9 @@ final class CurrentProjectStateRegressionTest extends TestCase {
     /** The first 2026-12 maintenance package (WooCommerce 11.3), superseded inside the same PR by the WooCommerce 11.4 change. */
     private const SUPERSEDED_MAINTENANCE_PACKAGE_SHA256 = '0d9efaf10d0feb1bf4762d5087fcf4cfdf2f4624907647c6a4d6c8c1dd518549';
     /** The last change of the current package that changes distributable bytes. */
-    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the crash fix (what a payment needs is saved before anything it replaces is deleted, and a second payment of an order is no longer overlooked)';
+    private const CURRENT_PACKAGE_LAST_BYTE_CHANGE = 'the follow-up for final answers (one private note when money moved without a capture, and an unsettled result on an earlier payment page is checked again)';
+    /** The last change of the crash-fix package that changed distributable bytes. */
+    private const CRASH_FIX_PACKAGE_LAST_BYTE_CHANGE = 'the crash fix (what a payment needs is saved before anything it replaces is deleted, and a second payment of an order is no longer overlooked)';
     /** The last change of the dependency-batch package that changed distributable bytes. */
     private const DEPENDENCY_BATCH_PACKAGE_LAST_BYTE_CHANGE = 'the dependency batch of 2026-12-23 (only reference lines of the language files)';
     /** The last change of the renewal-settlement package that changed distributable bytes. */
@@ -1150,6 +1158,7 @@ final class CurrentProjectStateRegressionTest extends TestCase {
             $content = self::read_repository_file($path);
             // The current package is the maintenance build; batches 5 and 6 merged through #228.
             self::assertStringContainsString(self::CURRENT_PACKAGE_SHA256, $content, $path);
+            self::assertStringContainsString(self::CRASH_FIX_PACKAGE_SHA256, $content, $path);
             self::assertStringContainsString('UPayments request signing', $content, $path);
             self::assertStringContainsString('Secret Key (HMAC)', $content, $path);
             self::assertStringContainsString('#238', $content, $path);
@@ -1203,9 +1212,14 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         // Package record.
         $release = self::read_repository_file('docs/project/RELEASE-ENGINEERING.md');
         self::assertStringContainsString(
-            '**Revamp development package (NOT owner accepted):** The crash fix for payments being saved: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
+            '**Revamp development package (NOT owner accepted):** The follow-up for final answers: **' . self::CURRENT_PACKAGE_FILES . ' files**, SHA-256 `' . self::CURRENT_PACKAGE_SHA256 . '`',
             $release
         );
+        self::assertStringContainsString(
+            'Historical crash-fix package (#265, the final package for the owner\'s staging test and live switch; merged to `main` as `' . self::CRASH_FIX_MERGED_MAIN_SHORT . '`): **' . self::CRASH_FIX_PACKAGE_FILES . ' files**, SHA-256 `' . self::CRASH_FIX_PACKAGE_SHA256 . '`',
+            $release
+        );
+        self::assertStringContainsString('**Last change of the crash-fix package that changed distributable bytes:** ' . self::CRASH_FIX_PACKAGE_LAST_BYTE_CHANGE, $release);
         self::assertStringContainsString(
             'Historical dependency-batch package (#264, superseded by the crash-fix package; merged to `main` as `' . self::DEPENDENCY_BATCH_MERGED_MAIN_SHORT . '`): **' . self::DEPENDENCY_BATCH_PACKAGE_FILES . ' files**, SHA-256 `' . self::DEPENDENCY_BATCH_PACKAGE_SHA256 . '`',
             $release
@@ -1316,6 +1330,10 @@ final class CurrentProjectStateRegressionTest extends TestCase {
         self::assertStringContainsString('    current_package_files: ' . self::CURRENT_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    current_package_sha256: ' . self::CURRENT_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    current_package_owner_accepted: false', $contract);
+        self::assertStringContainsString('    crash_fix_merged_main: ' . self::CRASH_FIX_MERGED_MAIN, $contract);
+        self::assertStringContainsString('    crash_fix_package_files: ' . self::CRASH_FIX_PACKAGE_FILES, $contract);
+        self::assertStringContainsString('    crash_fix_package_sha256: ' . self::CRASH_FIX_PACKAGE_SHA256, $contract);
+        self::assertStringContainsString('    final_package_sha256: ' . self::CRASH_FIX_PACKAGE_SHA256, $contract);
         self::assertStringContainsString('    dependency_batch_merged_main: ' . self::DEPENDENCY_BATCH_MERGED_MAIN, $contract);
         self::assertStringContainsString('    dependency_batch_package_files: ' . self::DEPENDENCY_BATCH_PACKAGE_FILES, $contract);
         self::assertStringContainsString('    dependency_batch_package_sha256: ' . self::DEPENDENCY_BATCH_PACKAGE_SHA256, $contract);

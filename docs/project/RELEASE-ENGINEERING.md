@@ -23,10 +23,16 @@ Sections below labeled Historical are retained audit evidence and are not curren
 **Accepted package:** `supcheckout-0.1.0.zip` — **62 files**, SHA-256 `8ef8869421807d0370089c03a3766964274da44213cec3a2a9729119f30bc156`
 **Historical Approach 3 (superseded):** `146d65a1c182630c1acc651cacafe30cff5f6b79` / 62 files / `0f9c4b6004b31c80b837bd1adca8cf0226abc67fc2c87d6bc3da937b1552d1dd`
 **Historical Approach 2 (superseded):** `0c883d609906676966002eb022a82a9656eeacc5` / 51 files / `58eba75019416f39a09211c87e7ccbcbb635834fb20bc890e9efbd5fec859655`
-**Revamp development package (NOT owner accepted):** The crash fix for payments being saved: **169 files**, SHA-256 `e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812` (on top of the dependency-batch package of #264; see `CHANGELOG.md`, "A second payment for the same order" and "A server that stops while a payment is being saved"). The merge of the crash fix makes it the final package for the owner's staging test and live switch.
+**Revamp development package (NOT owner accepted):** The follow-up for final answers: **169 files**, SHA-256 `73d5ebb4599736380fd49fc18c80b40fe599c719a4252a480ba7d3d4a037a29d` (on top of the crash-fix package of #265; branch `fix/final-answer-notes`). It is not the final package.
 
-- **Build (crash fix):** `scripts/build-release.sh`, run twice at the `fix/track-saved-first` head (on top of #264); the two archives are byte-identical, and `scripts/verify-release.sh` verified the archive.
-- **Last change that changes distributable bytes:** the crash fix (what a payment needs is saved before anything it replaces is deleted, and a second payment of an order is no longer overlooked).
+- **Build (final-answer follow-up):** `scripts/build-release.sh`, run twice at the `fix/final-answer-notes` head (on top of #265); the two archives are byte-identical, and `scripts/verify-release.sh` verified the archive.
+- **Last change that changes distributable bytes:** the follow-up for final answers (one private note when money moved without a capture, and an unsettled result on an earlier payment page is checked again).
+- **Against the crash-fix package:** 169 files against 169; the manifest differs only in `languages/` (`supcheckout.pot`, `supcheckout-ar.po`, `supcheckout-ar.mo`) and files under `src/`.
+
+Historical crash-fix package (#265, the final package for the owner's staging test and live switch; merged to `main` as `c2fb06bb`): **169 files**, SHA-256 `e43376bdbb07671e94f460d27ad13a4ee954bb247be8447549349ad4f1d8e812` (on top of the dependency-batch package of #264; see `CHANGELOG.md`, "A second payment for the same order" and "A server that stops while a payment is being saved").
+
+- **Build (crash fix):** `scripts/build-release.sh`, run twice from `main` at `c2fb06bb`; the two archives are byte-identical, and `scripts/verify-release.sh` verified the archive.
+- **Last change of the crash-fix package that changed distributable bytes:** the crash fix (what a payment needs is saved before anything it replaces is deleted, and a second payment of an order is no longer overlooked).
 - **Against the dependency-batch package:** 169 files against 169; the manifest differs only in files under `src/`.
 
 Historical dependency-batch package (#264, superseded by the crash-fix package; merged to `main` as `6ba23de1`): **169 files**, SHA-256 `82ac5828fa8c8c7909ad1524582f5c91af216b89757d8a86ec1d4946835c05a5` (on top of the renewal-settlement package of #263; no plugin code changed).
