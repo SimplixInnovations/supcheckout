@@ -122,6 +122,8 @@ final class RenewalNotificationTest extends TestCase {
     public function test_a_final_result_that_is_no_capture_is_checked_again_for_a_renewal(): void {
         self::charged(true);
         \supcheckout_test_status('Partially Captured', true);
+        // Also when the payment is already noted.
+        \WC_Order::$saved[self::RENEWAL]['meta']['_simplixpay_upayments_unapplied_captures_v1'] = array(array('pay-1'));
 
         $outcome = PaymentLifecycle::process_secondary_capture(self::gateway(), \wc_get_order(self::RENEWAL), 'track-1', \supcheckout_test_claim()['provider_order_id']);
 

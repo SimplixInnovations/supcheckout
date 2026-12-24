@@ -1894,7 +1894,8 @@ final class PaymentLifecycle {
      * - state unknown: the merchant must check the dashboard for a capture;
      * - provider still reports it not completed: a calmer note on an unpaid order,
      *   and only a log entry on a paid one, where there is nothing to act on;
-     * - a result nobody knows: the calmer note on both.
+     * - a result nobody knows: the calmer note on both, unless the order was paid with this
+     *   track, or this is the current attempt and its own checks ended with a note.
      */
     private static function notify_expired_secondary($order, array $entries) {
         if (empty($entries) || !is_object($order)) {
@@ -1904,8 +1905,10 @@ final class PaymentLifecycle {
         $unverified = array();
         $not_completed = array();
         foreach ($entries as $entry) {
-            $is_recorded = $entry['kind'] === 'unknown' && self::is_verified_capture($order) && self::is_paid_track($order, $entry['track']);
-            if ($is_recorded || ($entry['kind'] === 'pending' && $paid)) {
+            $is_told = $entry['kind'] === 'unknown' && (self::is_verified_capture($order)
+                ? self::is_paid_track($order, $entry['track'])
+                : self::retry_cursor_matches($order, $entry['track']) && (string) Keys::read_order_meta($order, self::RECONCILE_EXHAUSTED_META) === '1');
+            if ($is_told || ($entry['kind'] === 'pending' && $paid)) {
                 self::log('secondary_pending_exhausted');
                 continue;
             }
@@ -1972,7 +1975,10 @@ final class PaymentLifecycle {
             return self::outcome('unchanged', $reason);
         }
         $classification = (string) $verification['classification'];
-        if (self::note_unapplied_result($order, $track_id, $verification)) {
+        // Nothing is left to say about a payment that the merchant was already told to refund.
+        $is_known = $classification !== ProviderResult::CAPTURED && !RenewalOrder::is_renewal($order)
+            && self::is_noted_capture($order, $verification['transaction']);
+        if ($is_known || self::note_unapplied_result($order, $track_id, $verification)) {
             return self::outcome('unchanged', 'secondary_not_captured');
         }
         if ($classification === ProviderResult::PENDING || $classification === ProviderResult::INDETERMINATE
@@ -1981,8 +1987,8 @@ final class PaymentLifecycle {
             // The provider can still flip a NULL/pending result (KNET cron, ~13 min), also when
             // it flags it as final, or a decline or cancellation that is not final, to CAPTURED;
             // keep it for the bounded secondary retry.
-            $is_known = self::queue_kind($verification) === 'pending' || RenewalOrder::is_renewal($order);
-            $reason = $is_known ? 'secondary_pending' : 'secondary_unknown_result';
+            $is_pending = self::queue_kind($verification) === 'pending' || RenewalOrder::is_renewal($order);
+            $reason = $is_pending ? 'secondary_pending' : 'secondary_unknown_result';
             self::log($reason);
             return self::outcome('unchanged', $reason);
         }

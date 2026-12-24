@@ -580,6 +580,19 @@ foreach (array('stays', 'changes') as $method) {
             ? $order->is_paid() && $order->get_transaction_id() === "payment-own-$order_id" && count($completed) === 1
             : $order->get_payment_method() === 'cod' && $order->get_transaction_id() === '' && substr_count($notes, "payment-own-$order_id") === 1;
         supcheckout_cert_assert($is_right && strpos($notes, 'final result') === false && !$is_kept_in_queue($order_id), 'a payment of an earlier page that UPayments answers with ' . wp_json_encode($result) . ' and the final flag is found by the next check, and the payment method ' . $method . '; notes: ' . $notes);
+        if ($method === 'changes') {
+            // The merchant refunds it as the note says, and UPayments answers without the flag.
+            $answers["own-$order_id"] = array('result' => $result === null ? 'REFUND' : 'VOIDED', 'isTerminalStatus' => false) + $captured;
+            $new_request();
+            $notify($order_id, "own-$order_id", "earlier-$order_id");
+            for ($i = 0; $i < 5; $i++) {
+                $new_request();
+                $run_events($order_id);
+            }
+            $new_request();
+            $later = implode(' ', wp_list_pluck(wc_get_order_notes(array('order_id' => $order_id)), 'content'));
+            supcheckout_cert_assert(strlen($later) === strlen($notes) && !$is_kept_in_queue($order_id), 'the refund of a payment that the merchant was told to refund adds no note; notes: ' . $later);
+        }
         $order->delete(true);
     }
 }
